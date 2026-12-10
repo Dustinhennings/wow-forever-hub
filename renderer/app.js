@@ -670,10 +670,14 @@ async function askGeminiAboutCurrentPage() {
       ? `Analyze this highlighted excerpt from a WoW: Forever page for my ${c.raceClass || "Alliance Holy Priest"}:`
       : `I'm reading this WoW: Forever page inside my companion app. Summarize the most actionable takeaways for my ${c.raceClass || "Alliance Holy Priest"} (plus any Shadow crossover or gold-saving tips):`;
 
+  const pixNote = isSim
+    ? (ctx.pixCount > 0 ? ` · ${ctx.pixCount} Pix Xizzix rows` : ` · 0 Pix Xizzix rows`)
+    : "";
+
   const label = isSelection
     ? "Highlighted Selection"
     : isSim
-      ? `MythicSim (${ctx.charCount || 0} chars)`
+      ? `MythicSim (${ctx.charCount || 0} chars${pixNote})`
       : `Page Context (${ctx.charCount || 0} chars)`;
 
   const prompt = [

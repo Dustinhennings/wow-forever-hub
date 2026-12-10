@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.2.6";
+const APP_VERSION = "1.2.7";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -863,52 +863,60 @@ ipcMain.handle("web:get-context", async () => {
   const wc = webView.webContents;
   const url = wc.getURL() || "";
   const title = wc.getTitle() || url;
-  let result = { snippet: "", mode: "page", charCount: 0 };
+  let result = { snippet: "", mode: "page", charCount: 0, pixCount: 0 };
 
   try {
     result = await wc.executeJavaScript(`(() => {
-      const MAX_CHARS = 8500;
       const host = (location.hostname || '').toLowerCase();
+      const isMythicSim = host.includes('mythicsim.com');
+      const MAX_CHARS = isMythicSim ? 12000 : 8500;
 
       // 1. If the user highlighted specific text, send that exact selection!
       const sel = (window.getSelection && window.getSelection().toString() || '').trim();
       if (sel.length >= 25) {
         const cleanSel = sel.replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').slice(0, MAX_CHARS);
-        return { snippet: cleanSel, mode: 'selection', charCount: cleanSel.length };
+        return { snippet: cleanSel, mode: 'selection', charCount: cleanSel.length, pixCount: 0 };
       }
 
-      // Helper: serialize visible tables cleanly into pipe-delimited rows
-      function extractTablesText(root) {
+      // Helper: serialize tables cleanly into pipe-delimited rows (optional includeHidden for collapsed accordions)
+      function extractTableRows(root, includeHidden = false) {
         const tables = [...root.querySelectorAll('table')];
-        const blocks = [];
+        const allRows = [];
         for (const tbl of tables) {
-          if (tbl.offsetParent === null) continue;
+          if (!includeHidden && tbl.offsetParent === null) continue;
           const rows = [...tbl.querySelectorAll('tr')].map(tr => {
             const cells = [...tr.querySelectorAll('th, td')]
-              .map(c => (c.innerText || '').replace(/\\s+/g, ' ').trim())
+              .map(c => (c.innerText || c.textContent || '').replace(/\\s+/g, ' ').trim())
               .filter(Boolean);
             return cells.join(' | ');
           }).filter(Boolean);
-          if (rows.length >= 2) blocks.push(rows.join('\\n'));
+          if (rows.length >= 2) {
+            allRows.push(...rows);
+          }
         }
-        return blocks.join('\\n\\n');
+        return allRows;
       }
 
       const root = document.querySelector('main, article, .guide-body, .text, #main-contents') || document.body;
-      if (!root) return { snippet: '', mode: 'page', charCount: 0 };
+      if (!root) return { snippet: '', mode: 'page', charCount: 0, pixCount: 0 };
 
-      // 2. MythicSim-aware smart extractor (strips boilerplate so ranked Droptimizer / Best Gear / Best Enchants rows fit!)
-      if (host.includes('mythicsim.com')) {
+      // 2. MythicSim-aware smart extractor:
+      //    - Strips methodology & FAQ boilerplate
+      //    - Scans the ENTIRE DOM (even past truncation & inside collapsed sections) for Pix Xizzix / Vendor rows
+      //      and pins them right beneath SIM SUMMARY so Real gear deltas are never truncated!
+      //    - Avoids duplicating table + raw text dumps so far more ranked rows fit in the 12,000-char budget
+      if (isMythicSim) {
         const rawText = (root.innerText || '').replace(/\\r/g, '');
         const lines = rawText
           .split('\\n')
           .map(l => l.replace(/[ \\t]+/g, ' ').trim())
           .filter(Boolean);
 
-        // Skip verbose methodology & FAQ boilerplate lines
         const BOILERPLATE_RE = /^(How the healing sim works|How the sim works|Every heal lands on a target|Shields count in full|Prayer of Mending and Chain Heal|Those rates are an estimate|Your HPS is what your mana|Burst HPS, experimental|The shares come from level|Simmed at level 60|A ring or trinket shows|Your picks held|A quick estimate picked|Crafted, reputation, PvP|Each row names the standing|Items marked Classic data|Runs on the MythicSim Rust engine|What do I paste|Where do I get the MythicSim|What does the sim assume|Edit and re-sim|Share$|Experimental\\.?$)/i;
 
-        // Grab compact header metrics + #1 upgrade summary + ranked rows
+        // Matches Pix Xizzix vendor tag (all classes) + specific caster/healer Real items
+        const PIX_RE = /(Pix Xizzix|Undermine Real|Serenity Field|Weakness Analyzer|Blessed Band of Light|Channeler'?s Ring|Drape of Recovery|Arcanoweave Cloak|Penitent'?s Cinch|Magician'?s Cord)/i;
+
         const summaryLines = [];
         const resultLines = [];
         let inResults = false;
@@ -917,7 +925,6 @@ ipcMain.handle("web:get-context", async () => {
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
 
-          // Detect start of ranked table/list section
           if (/^(Rank by (HPS|DPS) gain|By source|By slot|Best Enchants|Top Gear|Best Gear results|Upgrade|Source\\s+Item)/i.test(line)) {
             inResults = true;
           }
@@ -927,12 +934,10 @@ ipcMain.handle("web:get-context", async () => {
             continue;
           }
 
-          // Skip long explanatory sentences (>150 chars without a stat/gain number)
           if (!inResults && seenBoilerplate && line.length > 140 && !/[+-]\\d+(\\.\\d+)?\\s*(HPS|DPS|%)/i.test(line)) {
             continue;
           }
 
-          // Always keep headline upgrade callout like "+40.3 HPS +4.42% from Mindtap Talisman..."
           if (!inResults) {
             if (summaryLines.length < 18 || /[+-]\\d+(\\.\\d+)?\\s*(HPS|DPS|%)|Equipped (HPS|DPS)|Burst HPS|Droptimizer/i.test(line)) {
               summaryLines.push(line);
@@ -942,22 +947,78 @@ ipcMain.handle("web:get-context", async () => {
           }
         }
 
-        // Also check for structured HTML tables inside MythicSim results
-        const tableDump = extractTablesText(root);
+        // Pull structured table rows (visible + hidden/collapsed)
+        const visibleTableRows = extractTableRows(root, false);
+        const allTableRows = extractTableRows(root, true);
 
-        let bodyParts = [];
+        // Extract every Pix Xizzix / Undermine Real row anywhere on the page before truncation!
+        const pixSeen = new Set();
+        const pixRows = [];
+        function addPixRow(str) {
+          const norm = str.replace(/\\s+/g, ' ').trim();
+          if (!norm || norm.length < 4 || BOILERPLATE_RE.test(norm)) return;
+          const key = norm.toLowerCase();
+          if (!pixSeen.has(key)) {
+            pixSeen.add(key);
+            pixRows.push(norm);
+          }
+        }
+
+        // 2a. Check all HTML table rows (including inside collapsed <details> / hidden sections)
+        for (const row of allTableRows) {
+          if (PIX_RE.test(row)) addPixRow(row);
+        }
+
+        // 2b. Check card/div/list row containers in the DOM (MythicSim Droptimizer often renders flex/grid rows instead of <table>)
+        if (pixRows.length === 0) {
+          const rowCandidates = [...root.querySelectorAll('li, [role="row"], details, tr, a')];
+          for (const el of rowCandidates) {
+            const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (txt.length >= 6 && txt.length <= 260 && PIX_RE.test(txt)) {
+              // If it's just an <a> with the item name, grab its immediate parent row so HPS/DPS delta stays attached
+              if (el.tagName === 'A' && el.parentElement) {
+                const pTxt = (el.parentElement.innerText || el.parentElement.textContent || '').replace(/\\s+/g, ' ').trim();
+                if (pTxt.length <= 260) {
+                  addPixRow(pTxt);
+                  continue;
+                }
+              }
+              addPixRow(txt);
+            }
+          }
+        }
+
+        // 2c. Final fallback: scan resultLines with +/-2 line context window so multi-line cards keep their +HPS/+% numbers
+        if (pixRows.length === 0 && resultLines.length) {
+          for (let i = 0; i < resultLines.length; i++) {
+            if (PIX_RE.test(resultLines[i])) {
+              const start = Math.max(0, i - 1);
+              const end = Math.min(resultLines.length, i + 4);
+              addPixRow(resultLines.slice(start, end).join(' | '));
+            }
+          }
+        }
+
+        const bodyParts = [];
         if (summaryLines.length) {
           bodyParts.push('--- SIM SUMMARY ---\\n' + summaryLines.slice(0, 22).join('\\n'));
         }
-        if (tableDump && tableDump.length > 120) {
-          bodyParts.push('--- RANKED TABLE ---\\n' + tableDump);
+
+        if (pixRows.length > 0) {
+          bodyParts.push('--- PIX XIZZIX / UNDERMINE REAL ITEMS IN THIS SIM ---\\n' + pixRows.slice(0, 25).join('\\n'));
+        } else {
+          bodyParts.push('--- PIX XIZZIX / UNDERMINE REAL ITEMS IN THIS SIM ---\\n(None found in DOM — either Vendor / Quest & World sources were unchecked in Droptimizer, the Vendor group is unmounted until expanded, or no Pix Xizzix items ranked as upgrades.)');
         }
-        if (resultLines.length) {
-          // Avoid duplicating if tableDump already captured the exact same rows
-          const joinedRes = resultLines.join('\\n');
-          if (!tableDump || joinedRes.length > tableDump.length * 1.15) {
-            bodyParts.push('--- RANKED UPGRADES ---\\n' + joinedRes);
-          }
+
+        // Choose ONE primary ranked dump (table OR lines — never duplicate both!)
+        const tableDump = visibleTableRows.join('\\n');
+        const linesDump = resultLines.join('\\n');
+        const primaryDump = (tableDump.length >= 200 && tableDump.length >= linesDump.length * 0.6)
+          ? tableDump
+          : (linesDump || tableDump);
+
+        if (primaryDump) {
+          bodyParts.push('--- RANKED UPGRADES ---\\n' + primaryDump);
         }
 
         let out = bodyParts.join('\\n\\n').trim();
@@ -965,14 +1026,13 @@ ipcMain.handle("web:get-context", async () => {
           out = lines.filter(l => !BOILERPLATE_RE.test(l)).join('\\n');
         }
         out = out.slice(0, MAX_CHARS);
-        return { snippet: out, mode: 'mythicsim', charCount: out.length };
+        return { snippet: out, mode: 'mythicsim', charCount: out.length, pixCount: pixRows.length };
       }
 
       // 3. General webpage extractor (preserves newlines & strips nav/footer clutter)
       const clone = root.cloneNode(true);
       clone.querySelectorAll('script, style, noscript, nav, footer, .sidebar, .ad-wrapper, .blocks-ad, [role="navigation"]').forEach(el => el.remove());
 
-      // Convert table rows inside clone to pipe-delimited lines so BiS tables stay readable
       clone.querySelectorAll('tr').forEach(tr => {
         const cells = [...tr.querySelectorAll('th, td')]
           .map(c => (c.innerText || c.textContent || '').replace(/\\s+/g, ' ').trim())
@@ -990,7 +1050,7 @@ ipcMain.handle("web:get-context", async () => {
         .join('\\n')
         .slice(0, MAX_CHARS);
 
-      return { snippet: clean, mode: 'page', charCount: clean.length };
+      return { snippet: clean, mode: 'page', charCount: clean.length, pixCount: 0 };
     })()`);
   } catch (_) {}
 
@@ -999,7 +1059,8 @@ ipcMain.handle("web:get-context", async () => {
     title,
     snippet: (result && result.snippet) || "",
     mode: (result && result.mode) || "page",
-    charCount: (result && result.charCount) || 0
+    charCount: (result && result.charCount) || 0,
+    pixCount: (result && result.pixCount) || 0
   };
 });
 
