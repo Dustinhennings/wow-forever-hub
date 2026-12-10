@@ -45,18 +45,84 @@ const DEFAULT_SITES = [
   { id: "site_yt", icon: "▶️", label: "YouTube", url: "https://www.youtube.com/" }
 ];
 
-// Ground-Truth Anchor injected into AI prompts to prevent Classic Era / SoD drift
-const FOREVER_RULES_ANCHOR = `=== WOW: FOREVER PHASE 1 GROUND-TRUTH RULES (DO NOT HALLUCINATE CLASSIC/SoD ITEMS) ===
-- Current Phase (Dec 2026): Phase 1 raids ONLY — Barrow Deeps (10p, 8 bosses; 3 behind Watchers rep), Hyjal Summit (20p, 13 bosses), and Onyxia's Lair (40p). Molten Core, ZG, AQ, and AV Exalted (e.g., Lei of the Lifegiver) are NOT available unless explicitly verified in Forever Phase 1.
-- Pix Xizzix (Booty Bay, 250 Real Cap) DOES NOT sell SoD Tier 1 or T0.5 tokens. Exact caster/healer items:
-  • Trinkets (125 Reals, ilvl 65, Unique-Equipped 1): Serenity Field (Holy BiS) | Weakness Analyzer (Shadow/Dual)
-  • Rings (75 Reals, ilvl 65): Blessed Band of Light (Holy BiS) | Channeler's Ring (Shadow)
-  • Cloaks (75 Reals, ilvl 65): Drape of Recovery (Holy) | Arcanoweave Cloak (Shadow)
-  • Belts (100 Reals, ilvl 60): Penitent's Cinch (Holy BiS) | Magician's Cord (Shadow)
-- Unified Ratings: 10 Hit = 1%, 14 Crit = 1%, 10 Haste = 1%. +Healing converts ~35% to Spell Damage. Shadow Hit cap = 70 Hit Rating on gear (+5/5 Shadow Focus).
-- Forever Enchants exist for Neck (Healing/Spell Power), Weapon (Insight / Revelation / 2H Spellblasting +65 SP), Off-Hand (Wisdom), Boots (Speed), Gloves (Minor Haste / Mystic Rugged Armor Kit +6 SP & Heal).
-- World buffs & Darkmoon Faire buffs drop on raid entry. Drakefire Amulet only needs to be in bags for Onyxia.
-=======================================================================================`;
+// Dynamic Ground-Truth Anchor injected into AI prompts (auto-pipes equipped & owned items to block duplicate recommendations)
+const PIX_XIZZIX_CASTER_ITEMS = [
+  { id: 272439, name: "Serenity Field", role: "Holy BiS" },
+  { id: 272438, name: "Weakness Analyzer", role: "Shadow/Dual" },
+  { id: 272407, name: "Blessed Band of Light", role: "Holy BiS" },
+  { id: 272406, name: "Channeler's Ring", role: "Shadow" },
+  { id: 272413, name: "Drape of Recovery", role: "Holy" },
+  { id: 272411, name: "Arcanoweave Cloak", role: "Shadow" },
+  { id: 272394, name: "Penitent's Cinch", role: "Holy BiS" },
+  { id: 272393, name: "Magician's Cord", role: "Shadow" }
+];
+
+function collectOwnedCharacterItems() {
+  const c = (state && state.character) || {};
+  const loadouts = c.loadouts || {};
+  const ownedIds = new Set();
+  const ownedLowerNames = new Set();
+  const orderedNames = [];
+
+  function addItem(it) {
+    if (!it) return;
+    if (it.id) ownedIds.add(Number(it.id));
+    const nm = (it.name || "").trim();
+    if (nm && !/^Item #\d+$/i.test(nm)) {
+      const low = nm.toLowerCase();
+      if (!ownedLowerNames.has(low)) {
+        ownedLowerNames.add(low);
+        orderedNames.push(nm);
+      }
+    } else if (it.id) {
+      const pix = PIX_XIZZIX_CASTER_ITEMS.find(p => p.id === Number(it.id));
+      if (pix && !ownedLowerNames.has(pix.name.toLowerCase())) {
+        ownedLowerNames.add(pix.name.toLowerCase());
+        orderedNames.push(pix.name);
+      }
+    }
+  }
+
+  // Prioritize active loadout first, then remaining loadouts, then unique bag items
+  const activeKey = c.activeLoadout || "holy";
+  const order = [activeKey, ...["holy", "shadow", "fr"].filter(k => k !== activeKey)];
+  order.forEach(lk => {
+    const map = loadouts[lk] || {};
+    GEAR_SLOTS.forEach(s => addItem(map[s.id]));
+  });
+  (c.bagItems || []).forEach(addItem);
+
+  return { ownedIds, ownedLowerNames, orderedNames };
+}
+
+function buildForeverRulesAnchor() {
+  const { ownedIds, ownedLowerNames, orderedNames } = collectOwnedCharacterItems();
+
+  function pixLabel(itemId, fallbackName, role) {
+    const isOwned = ownedIds.has(itemId) || ownedLowerNames.has(fallbackName.toLowerCase());
+    return `${fallbackName} (${role}${isOwned ? " — ALREADY OWNED" : ""})`;
+  }
+
+  const lines = [
+    `=== WOW: FOREVER PHASE 1 GROUND-TRUTH RULES (DO NOT HALLUCINATE CLASSIC/SoD ITEMS) ===`,
+    `- Current Phase (Dec 2026): Phase 1 raids ONLY — Barrow Deeps (10p, 8 bosses; 3 behind Watchers rep), Hyjal Summit (20p, 13 bosses), and Onyxia's Lair (40p). Molten Core, ZG, AQ, and AV Exalted (e.g., Lei of the Lifegiver) are NOT available unless explicitly verified in Forever Phase 1.`,
+    `- Pix Xizzix (Booty Bay, 250 Real Cap) DOES NOT sell SoD Tier 1 or T0.5 tokens. Exact caster/healer items:`,
+    `  • Trinkets (125 Reals, ilvl 65, Unique-Equipped 1): ${pixLabel(272439, "Serenity Field", "Holy BiS")} | ${pixLabel(272438, "Weakness Analyzer", "Shadow/Dual")}`,
+    `  • Rings (75 Reals, ilvl 65): ${pixLabel(272407, "Blessed Band of Light", "Holy BiS")} | ${pixLabel(272406, "Channeler's Ring", "Shadow")}`,
+    `  • Cloaks (75 Reals, ilvl 65): ${pixLabel(272413, "Drape of Recovery", "Holy")} | ${pixLabel(272411, "Arcanoweave Cloak", "Shadow")}`,
+    `  • Belts (100 Reals, ilvl 60): ${pixLabel(272394, "Penitent's Cinch", "Holy BiS")} | ${pixLabel(272393, "Magician's Cord", "Shadow")}`,
+    `- Unified Ratings: 10 Hit = 1%, 14 Crit = 1%, 10 Haste = 1%. +Healing converts ~35% to Spell Damage. Shadow Hit cap = 70 Hit Rating on gear (+5/5 Shadow Focus).`,
+    `- Forever Enchants exist for Neck (Healing/Spell Power), Weapon (Insight / Revelation / 2H Spellblasting +65 SP), Off-Hand (Wisdom), Boots (Speed), Gloves (Minor Haste / Mystic Rugged Armor Kit +6 SP & Heal).`,
+    `- World buffs & Darkmoon Faire buffs drop on raid entry. Drakefire Amulet only needs to be in bags for Onyxia.`
+  ];
+
+  if (orderedNames.length) {
+    lines.push(`- ALREADY OWNED / EQUIPPED (DO NOT RECOMMEND): ${orderedNames.join(", ")}.`);
+  }
+  lines.push(`- DUPLICATE GUARDRAIL: Never recommend any Pix Xizzix item or drop listed in ALREADY OWNED. If a vendor item does not appear as a positive upgrade in the Droptimizer, assume I already own it or it is not an upgrade.`);
+  lines.push(`=======================================================================================`);
+  return lines.join("\n");
+}
 
 const IN_DEMAND_ROTATIONS = {
   elven: {
@@ -559,7 +625,7 @@ async function submitGearReviewPrompt() {
   };
 
   const prompt = [
-    FOREVER_RULES_ANCHOR,
+    buildForeverRulesAnchor(),
     ``,
     `**Character:** ${c.name || "Alliance Priest"} | ${c.raceClass || "Gnome Priest (Level 60)"}`,
     `**Professions:** ${c.profs || "300 Herbalism / 299 Alchemy"}`,
@@ -588,6 +654,16 @@ async function askGeminiAboutCurrentPage() {
   const c = state.character || {};
   const isSelection = ctx.mode === "selection";
 
+  // Ensure equipped item names are resolved before injecting ALREADY OWNED into WoW/MythicSim prompts
+  if (isWowSite) {
+    const needsResolve = ["holy", "shadow", "fr"].some(lk =>
+      Object.values((c.loadouts && c.loadouts[lk]) || {}).some(it => it && it.id && (!it.name || /^Item #\d+$/i.test(it.name)))
+    );
+    if (needsResolve) {
+      await resolveAllCharacterItems(true);
+    }
+  }
+
   const lead = isSim
     ? `I just ran a MythicSim simulation / Droptimizer for my ${c.raceClass || "Alliance Priest (Level 60)"} (${c.profs || "300 Herbalism / Alchemy"}, ${c.reals || 0} Undermine Reals, ${c.gold || 0}g). Using the ranked upgrades below, group the best realistic upgrades into my fastest dungeon, quest, and Pix Xizzix farming route (flag any items marked Classic data that may not exist in Forever):`
     : isSelection
@@ -601,7 +677,7 @@ async function askGeminiAboutCurrentPage() {
       : `Page Context (${ctx.charCount || 0} chars)`;
 
   const prompt = [
-    isWowSite ? FOREVER_RULES_ANCHOR : "",
+    isWowSite ? buildForeverRulesAnchor() : "",
     isWowSite ? "" : null,
     lead,
     ``,
@@ -633,7 +709,7 @@ function askGeminiRaidAudit() {
   CONSUME_BUCKETS.forEach(b => b.items.forEach(it => { if (state.consumeChecked[it.id]) stockedNames.push(it.name); }));
 
   const prompt = [
-    FOREVER_RULES_ANCHOR,
+    buildForeverRulesAnchor(),
     ``,
     `Audit my WoW: Forever Phase 1 Raid Prep for Alliance Holy Priest:`,
     `- **Onyxia FR:** ${unbuffed} Unbuffed / ${buffed} Buffed (+60 Paladin Aura)`,
