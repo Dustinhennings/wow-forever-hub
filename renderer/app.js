@@ -112,7 +112,7 @@ function buildForeverRulesAnchor() {
     `  • Cloaks (75 Reals, ilvl 65): ${pixLabel(272413, "Drape of Recovery", "Holy")} | ${pixLabel(272411, "Arcanoweave Cloak", "Shadow")}`,
     `  • Belts (100 Reals, ilvl 60): ${pixLabel(272394, "Penitent's Cinch", "Holy BiS")} | ${pixLabel(272393, "Magician's Cord", "Shadow")}`,
     `- Unified Ratings: 10 Hit = 1%, 14 Crit = 1%, 10 Haste = 1%. +Healing converts ~35% to Spell Damage. Shadow Hit cap = 70 Hit Rating on gear (+5/5 Shadow Focus).`,
-    `- Forever Enchants exist for Neck (Healing/Spell Power), Weapon (Insight / Revelation / 2H Spellblasting +65 SP), Off-Hand (Wisdom), Boots (Speed), Gloves (Minor Haste / Mystic Rugged Armor Kit +6 SP & Heal).`,
+    `- Verified WoW: Forever Phase 1 Caster/Healer Enchants: Neck (Healing Power +11 Heal/+4 SP | Spell Power +6 SP), Weapon (Insight | Recovery | Revelation | Healing Power +55 | Spell Power +30), Off-Hand (Wisdom), Chest (Greater Stats +4 All | Major Intellect +10 Int | Major Mana +100), Bracer (Healing Power +24 | Mana Regen +4 MP5), Gloves (Healing Power +35 Heal/+12 SP | Minor Haste +1% | Shadow Power +20), Boots (Minor Speed), Back (Greater Resistance +5 All | Subtlety | Greater Fire Resistance +15 FR), Head/Legs (Lesser Arcanum of Voracity / Rumination).`,
     `- World buffs & Darkmoon Faire buffs drop on raid entry. Drakefire Amulet only needs to be in bags for Onyxia.`
   ];
 
@@ -125,18 +125,58 @@ function buildForeverRulesAnchor() {
 }
 
 
-// Structured JSON footer appended to MythicSim & Gear Review prompts so Gemini's output saves cleanly into Upgrade Route
-function buildRouteJsonInstruction(specHint) {
+// Compact equipped enchant audit block injected into MythicSim Droptimizer prompts
+function buildCurrentEnchantsAuditBlock(specHint) {
   const sp = specHint === "shadow" ? "shadow" : "holy";
+  const c = (state && state.character) || {};
+  const loadouts = c.loadouts || {};
+  const map = (loadouts[sp] && Object.keys(loadouts[sp]).length) ? loadouts[sp] : (loadouts.holy || {});
+
+  const lines = [];
+  let missingCount = 0;
+  let filledSlots = 0;
+
+  GEAR_SLOTS.filter(s => s.enchantable).forEach(s => {
+    const it = map[s.id];
+    if (!it || (!it.name && !it.id)) {
+      lines.push(`- ${s.label}: (empty slot)`);
+      return;
+    }
+    filledSlots++;
+    const nm = it.name || `Item #${it.id}`;
+    const ilvl = it.ilvl ? ` (ilvl ${it.ilvl})` : "";
+    if (it.enchant && String(it.enchant).trim()) {
+      lines.push(`- ${s.label}: ${nm}${ilvl} [Current Enchant: ${it.enchant}]`);
+    } else {
+      missingCount++;
+      lines.push(`- ${s.label}: ${nm}${ilvl} [NO ENCHANT]`);
+    }
+  });
+
+  if (!filledSlots) return "";
+  return [
+    `=== CURRENT EQUIPPED ENCHANTS AUDIT (${sp.toUpperCase()} — ${missingCount} SLOT${missingCount === 1 ? "" : "S"} MISSING ENCHANT) ===`,
+    ...lines,
+    `Note: MythicSim Droptimizer evaluates item drops, NOT enchants. Review the slots above alongside the Droptimizer upgrades—recommend immediate WoW: Forever Phase 1 enchants for keeper/long-term slots and flag slots where I should hold off until a top Droptimizer upgrade drops.`,
+    `=======================================================================================`
+  ].join("\n");
+}
+
+// Structured JSON footer appended to MythicSim & Gear Review prompts so Gemini's output saves cleanly into Upgrade Route
+function buildRouteJsonInstruction(specHint, includeEnchants = true) {
+  const sp = specHint === "shadow" ? "shadow" : "holy";
+  const enchHint = includeEnchants
+    ? ` Include every recommended missing or upgraded enchant from the Current Equipped Enchants Audit as its own step with "category": "Enchant", "slot" set to the gear slot (e.g. "Chest", "Feet", "Off-Hand", "Gloves"), "item" set to the exact enchant name, "source": "Enchanter / AH", and "notes" stating whether to apply now or hold for a specific drop.`
+    : "";
   return [
     ``,
     `--- APP TRACKER EXPORT (INCLUDE AT THE VERY END OF YOUR REPLY) ---`,
-    `After your normal readable farming route, append ONE valid JSON code block labeled \`wowhub-route\` so my WoW Forever Hub app can save and track these targets in its Upgrade Route tab:`,
+    `After your normal readable farming route and enchant audit, append ONE valid JSON code block labeled \`wowhub-route\` so my WoW Forever Hub app can save and track both gear targets and enchants in its Upgrade Route tab:`,
     "```wowhub-route",
     `{`,
     `  "spec": "${sp}",`,
     `  "equippedScore": "e.g. 912 HPS",`,
-    `  "summary": "1-2 sentence preferred farming order",`,
+    `  "summary": "1-2 sentence preferred farming order + top enchant priority",`,
     `  "steps": [`,
     `    {`,
     `      "priority": 1,`,
@@ -147,11 +187,21 @@ function buildRouteJsonInstruction(specHint) {
     `      "gain": "+40.3 HPS (+4.42%)",`,
     `      "notes": "Short route or reset tip",`,
     `      "classicData": false`,
+    `    },`,
+    `    {`,
+    `      "priority": 10,`,
+    `      "item": "Enchant Boots - Minor Speed",`,
+    `      "slot": "Feet",`,
+    `      "source": "Enchanter / AH",`,
+    `      "category": "Enchant",`,
+    `      "gain": "+8% Run Speed (Raid Survival)",`,
+    `      "notes": "Apply now — cheap mandatory raid movement enchant",`,
+    `      "classicData": false`,
     `    }`,
     `  ]`,
     `}`,
     "```",
-    `Valid category values: "Dungeon", "Quest", "Pix Xizzix", "Raid", "Crafted / AH", "Enchant", "Reputation". Exclude items already in ALREADY OWNED. Output valid JSON with no comments or trailing commas.`
+    `Valid category values: "Dungeon", "Quest", "Pix Xizzix", "Raid", "Crafted / AH", "Enchant", "Reputation".${enchHint} Exclude gear items already in ALREADY OWNED and exclude enchants already applied on the current slot. Output valid JSON with no comments or trailing commas.`
   ].join("\n");
 }
 
@@ -700,24 +750,36 @@ async function askGeminiAboutCurrentPage() {
   const c = state.character || {};
   const isSelection = ctx.mode === "selection";
 
-  // Ensure equipped item names are resolved before injecting ALREADY OWNED into WoW/MythicSim prompts
+  // Ensure equipped item names & enchant names are resolved before injecting ALREADY OWNED / Enchants Audit
   if (isWowSite) {
     const needsResolve = ["holy", "shadow", "fr"].some(lk =>
-      Object.values((c.loadouts && c.loadouts[lk]) || {}).some(it => it && it.id && (!it.name || /^Item #\d+$/i.test(it.name)))
+      Object.values((c.loadouts && c.loadouts[lk]) || {}).some(it =>
+        it && it.id && (
+          !it.name ||
+          /^Item #\d+$/i.test(it.name) ||
+          (it.enchant && /^Enchant\s*#\d+$/i.test(it.enchant))
+        )
+      )
     );
     if (needsResolve) {
       await resolveAllCharacterItems(true);
     }
   }
 
+  const detectedSimSpec = /shadow/i.test(ctx.title + " " + (ctx.snippet || "").slice(0, 300))
+    ? "shadow"
+    : (c.activeLoadout === "shadow" ? "shadow" : "holy");
+
+  const enchAuditBlock = isSim ? buildCurrentEnchantsAuditBlock(detectedSimSpec) : "";
+
   const lead = isSim
-    ? `I just ran a MythicSim simulation / Droptimizer for my ${c.raceClass || "Alliance Priest (Level 60)"} (${c.profs || "300 Herbalism / Alchemy"}, ${c.reals || 0} Undermine Reals, ${c.gold || 0}g). Using the ranked upgrades below, group the best realistic upgrades into my fastest dungeon, quest, and Pix Xizzix farming route (flag any items marked Classic data that may not exist in Forever):`
+    ? `I just ran a MythicSim simulation / Droptimizer for my ${c.raceClass || "Alliance Priest (Level 60)"} (${c.profs || "300 Herbalism / Alchemy"}, ${c.reals || 0} Undermine Reals, ${c.gold || 0}g). Using the ranked upgrades below AND my Current Equipped Enchants Audit:\n1. Group the best realistic gear upgrades into my fastest dungeon, quest, and Pix Xizzix farming route (flag any items marked Classic data that may not exist in Forever).\n2. Audit my missing or upgradeable enchants using verified WoW: Forever Phase 1 enchants—tell me which enchants to apply right now on keeper slots vs. hold until a top Droptimizer drop lands, and include them as "category": "Enchant" steps in the wowhub-route JSON block:`
     : isSelection
       ? `Analyze this highlighted excerpt from a WoW: Forever page for my ${c.raceClass || "Alliance Holy Priest"}:`
       : `I'm reading this WoW: Forever page inside my companion app. Summarize the most actionable takeaways for my ${c.raceClass || "Alliance Holy Priest"} (plus any Shadow crossover or gold-saving tips):`;
 
   const pixNote = isSim
-    ? (ctx.pixCount > 0 ? ` · ${ctx.pixCount} Pix Xizzix rows` : ` · 0 Pix Xizzix rows`)
+    ? (ctx.pixCount > 0 ? ` · ${ctx.pixCount} Pix Xizzix · +Enchants` : ` · +Enchants`)
     : "";
 
   const label = isSelection
@@ -728,13 +790,13 @@ async function askGeminiAboutCurrentPage() {
 
   const prompt = [
     isWowSite ? buildForeverRulesAnchor() : "",
-    isWowSite ? "" : null,
+    enchAuditBlock,
     lead,
     ``,
     `**Page Title:** ${ctx.title}`,
     `**URL:** ${ctx.url}`,
     ctx.snippet ? `\n**${isSelection ? "Selected Text" : isSim ? "Extracted Sim Results" : "Visible Page Content"}:**\n${ctx.snippet}` : "",
-    isSim ? buildRouteJsonInstruction(/shadow/i.test(ctx.title + " " + (ctx.snippet || "").slice(0, 300)) ? "shadow" : (c.activeLoadout === "shadow" ? "shadow" : "holy")) : ""
+    isSim ? buildRouteJsonInstruction(detectedSimSpec, true) : ""
   ].filter(x => x !== null && x !== "").join("\n");
 
   sendContextToGemini(prompt, label);
@@ -1973,13 +2035,61 @@ function getOwnedGearLookup() {
   return { equippedSet, bagSet };
 }
 
+function normalizeEnchantCore(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/\([^\x29]*\)/g, "")
+    .replace(/^enchant\s+(head|neck|necklace|shoulder|back|cloak|chest|bracer|wrist|gloves?|hands?|legs?|boots?|feet|weapon|2h\s*weapon|off[- ]?hand)\s*[-—:]\s*/i, "")
+    .replace(/^(lesser\s+)?arcanum\s+of\s+/i, "")
+    .replace(/[^a-z0-9+]+/g, " ")
+    .trim();
+}
+
+function isEnchantAppliedOnLoadout(step, loadoutMap) {
+  if (!loadoutMap) return false;
+  const targetFull = normalizeItemKey(step.item);
+  const targetCore = normalizeEnchantCore(step.item);
+  if (!targetCore || targetCore.length < 4) return false;
+
+  const slotId = step.slot ? mapSlotName(step.slot) : null;
+  const candidates = slotId
+    ? [loadoutMap[slotId]].filter(Boolean)
+    : Object.values(loadoutMap).filter(Boolean);
+
+  for (const eq of candidates) {
+    if (!eq.enchant) continue;
+    const eqFull = normalizeItemKey(eq.enchant);
+    const eqCore = normalizeEnchantCore(eq.enchant);
+    if (
+      (targetFull && eqFull && (eqFull === targetFull || eqFull.includes(targetFull) || targetFull.includes(eqFull))) ||
+      (eqCore && (eqCore === targetCore || eqCore.includes(targetCore) || targetCore.includes(eqCore)))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function syncUpgradeRouteWithOwnedGear(showFeedback = false) {
   const ur = ensureUpgradeRoutesState();
   const { equippedSet, bagSet } = getOwnedGearLookup();
+  const loadouts = (state && state.character && state.character.loadouts) || {};
   const newlyFound = [];
 
   ["holy", "shadow"].forEach(sp => {
+    const specMap = loadouts[sp] || {};
     (ur[sp].steps || []).forEach(step => {
+      if (step.category === "Enchant") {
+        if (isEnchantAppliedOnLoadout(step, specMap)) {
+          if (!step.done) newlyFound.push(step.item);
+          step.done = true;
+          step.ownedStatus = "applied";
+        } else {
+          step.ownedStatus = "";
+        }
+        return;
+      }
+
       const k = normalizeItemKey(step.item);
       if (!k) return;
       if (equippedSet.has(k)) {
@@ -2000,9 +2110,9 @@ function syncUpgradeRouteWithOwnedGear(showFeedback = false) {
     renderUpgradeRoute();
     scheduleSave();
     if (newlyFound.length) {
-      showToast(`🎉 Detected ${newlyFound.length} owned route item(s): ${newlyFound.slice(0, 3).join(", ")}`);
+      showToast(`🎉 Detected ${newlyFound.length} completed route item/enchant(s): ${newlyFound.slice(0, 3).join(", ")}`);
     } else {
-      showToast("Route is up to date with your current equipped gear & bags.");
+      showToast("Route is up to date with your current equipped gear, enchants & bags.");
     }
   }
   return newlyFound;
@@ -2012,8 +2122,8 @@ function syncRouteWithGearUI() {
   syncUpgradeRouteWithOwnedGear(true);
 }
 
-function normalizeRouteCategory(rawCat, sourceStr) {
-  const s = `${rawCat || ""} ${sourceStr || ""}`.toLowerCase();
+function normalizeRouteCategory(rawCat, sourceStr, itemStr = "") {
+  const s = `${rawCat || ""} ${sourceStr || ""} ${itemStr || ""}`.toLowerCase();
   if (/pix xizzix|undermine real|real vendor/i.test(s)) return "Pix Xizzix";
   if (/hyjal|barrow deeps|onyxia|raid/i.test(s)) return "Raid";
   if (/enchant|arcanum|libram|armor kit/i.test(s)) return "Enchant";
@@ -2066,7 +2176,7 @@ function parseAiRoutePayload(rawInput, extraCodeBlocks = []) {
               item: String(st.item || st.name).trim(),
               slot: String(st.slot || "").trim(),
               source: src,
-              category: normalizeRouteCategory(st.category, src),
+              category: normalizeRouteCategory(st.category, src, st.item || st.name || ""),
               gain: String(st.gain || st.delta || "").trim(),
               notes: String(st.notes || st.tip || "").trim(),
               classicData: !!(st.classicData || st.classicFlag || /classic data/i.test(String(st.notes || "") + " " + src)),
@@ -2299,9 +2409,11 @@ function renderRouteRowHtml(s) {
   const catClass = getCategoryTagClass(s.category);
   const ownedBadge = s.ownedStatus === "equipped"
     ? `<span class="tag green" style="margin-left:5px;">Equipped ✓</span>`
-    : s.ownedStatus === "bags"
-      ? `<span class="tag accent" style="margin-left:5px;">In Bags ✓</span>`
-      : "";
+    : s.ownedStatus === "applied"
+      ? `<span class="tag shadow" style="margin-left:5px;">Applied ✓</span>`
+      : s.ownedStatus === "bags"
+        ? `<span class="tag accent" style="margin-left:5px;">In Bags ✓</span>`
+        : "";
   const classicBadge = s.classicData
     ? `<span class="tag fire" style="margin-left:5px;" title="Flagged as Classic data — verify drop exists in WoW: Forever">⚠ Classic data</span>`
     : "";
@@ -2348,6 +2460,12 @@ function renderUpgradeRoute() {
   const doneCount = steps.filter(s => s.done).length;
   const progTag = document.getElementById("routeProgressTag");
   if (progTag) progTag.textContent = `${doneCount} / ${steps.length} obtained`;
+  const enchBtn = document.getElementById("routeEnchFilterBtn");
+  if (enchBtn) {
+    const openEnch = steps.filter(s => s.category === "Enchant" && !s.done).length;
+    const totalEnch = steps.filter(s => s.category === "Enchant").length;
+    enchBtn.textContent = totalEnch > 0 ? `Enchants (${openEnch}/${totalEnch})` : "Enchants";
+  }
   updateRouteBadge();
 
   // Summary Banner

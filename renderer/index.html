@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.3.0</span>
+        <span class="ver-pill" id="appVersionBadge">v1.3.1</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -282,7 +282,7 @@
                     <button class="pill-tab" onclick="setRouteFilter('Pix Xizzix', this)">Pix Xizzix</button>
                     <button class="pill-tab" onclick="setRouteFilter('Raid', this)">Raids</button>
                     <button class="pill-tab" onclick="setRouteFilter('Crafted / AH', this)">Crafted / AH</button>
-                    <button class="pill-tab" onclick="setRouteFilter('Enchant', this)">Enchants</button>
+                    <button class="pill-tab" id="routeEnchFilterBtn" onclick="setRouteFilter('Enchant', this)">Enchants</button>
                   </div>
                   <div style="display:flex;gap:6px;align-items:center;">
                     <div class="pill-tabs">
