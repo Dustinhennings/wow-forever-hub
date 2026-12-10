@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.2.7";
+const APP_VERSION = "1.3.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -1098,6 +1098,78 @@ ipcMain.handle("gemini:open-url", (_e, url) => {
   if (!geminiView || !url) return;
   geminiLoaded = true;
   geminiView.webContents.loadURL(url);
+});
+
+ipcMain.handle("gemini:capture-response", async () => {
+  if (!geminiView || !geminiLoaded) {
+    return { ok: false, error: "Open the Gemini AI drawer and run a review first (or use Paste AI Route)." };
+  }
+  const wc = geminiView.webContents;
+  const url = wc.getURL() || "";
+  if (!/gemini\.google\.com/i.test(url)) {
+    return { ok: false, error: "Gemini drawer is not currently on gemini.google.com." };
+  }
+
+  try {
+    const res = await wc.executeJavaScript(`(() => {
+      // Find the latest assistant response container in Gemini's live web UI
+      const containerSelectors = [
+        'model-response',
+        'message-content.model-response-text',
+        '.model-response-text',
+        '.response-content',
+        '[data-test-id="model-response"]',
+        'article'
+      ];
+      let latestEl = null;
+      for (const sel of containerSelectors) {
+        const list = [...document.querySelectorAll(sel)].filter(el => (el.innerText || '').trim().length > 30);
+        if (list.length) {
+          latestEl = list[list.length - 1];
+          break;
+        }
+      }
+
+      const scope = latestEl || document.body;
+      const codeBlocks = [...scope.querySelectorAll('pre, code')]
+        .map(el => (el.innerText || el.textContent || '').trim())
+        .filter(txt => txt.length > 20);
+
+      // Clean readable text of latest assistant response
+      let rawText = '';
+      if (latestEl) {
+        const clone = latestEl.cloneNode(true);
+        clone.querySelectorAll('button, mat-icon, .code-block-decoration, .header-formatted').forEach(el => el.remove());
+        rawText = (clone.innerText || clone.textContent || '').replace(/\\r/g, '').trim();
+      } else {
+        rawText = (document.body.innerText || '').replace(/\\r/g, '').trim().slice(-12000);
+      }
+
+      // Also scan document-wide <pre>/<code> in case Gemini nested the code block outside the matched wrapper
+      const allPageCodeBlocks = [...document.querySelectorAll('pre, code')]
+        .map(el => (el.innerText || el.textContent || '').trim())
+        .filter(txt => txt.includes('"steps"') && txt.includes('{') && txt.includes('}'));
+
+      return {
+        rawText: rawText.slice(0, 16000),
+        codeBlocks: codeBlocks.slice(-8),
+        routeCodeBlocks: allPageCodeBlocks.slice(-4)
+      };
+    })()`);
+
+    if (!res || (!res.rawText && !(res.routeCodeBlocks && res.routeCodeBlocks.length))) {
+      return { ok: false, error: "No Gemini response detected yet. Wait for Gemini to finish replying, then click Capture again." };
+    }
+    return {
+      ok: true,
+      url,
+      rawText: res.rawText || "",
+      codeBlocks: res.codeBlocks || [],
+      routeCodeBlocks: res.routeCodeBlocks || []
+    };
+  } catch (err) {
+    return { ok: false, error: err.message || "Could not read Gemini drawer content." };
+  }
 });
 
 ipcMain.handle("gemini:send-prompt", async (_e, payload) => {

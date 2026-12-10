@@ -124,6 +124,37 @@ function buildForeverRulesAnchor() {
   return lines.join("\n");
 }
 
+
+// Structured JSON footer appended to MythicSim & Gear Review prompts so Gemini's output saves cleanly into Upgrade Route
+function buildRouteJsonInstruction(specHint) {
+  const sp = specHint === "shadow" ? "shadow" : "holy";
+  return [
+    ``,
+    `--- APP TRACKER EXPORT (INCLUDE AT THE VERY END OF YOUR REPLY) ---`,
+    `After your normal readable farming route, append ONE valid JSON code block labeled \`wowhub-route\` so my WoW Forever Hub app can save and track these targets in its Upgrade Route tab:`,
+    "```wowhub-route",
+    `{`,
+    `  "spec": "${sp}",`,
+    `  "equippedScore": "e.g. 912 HPS",`,
+    `  "summary": "1-2 sentence preferred farming order",`,
+    `  "steps": [`,
+    `    {`,
+    `      "priority": 1,`,
+    `      "item": "Exact Item Name",`,
+    `      "slot": "Trinket",`,
+    `      "source": "Dire Maul West - Magister Kalendris",`,
+    `      "category": "Dungeon",`,
+    `      "gain": "+40.3 HPS (+4.42%)",`,
+    `      "notes": "Short route or reset tip",`,
+    `      "classicData": false`,
+    `    }`,
+    `  ]`,
+    `}`,
+    "```",
+    `Valid category values: "Dungeon", "Quest", "Pix Xizzix", "Raid", "Crafted / AH", "Enchant", "Reputation". Exclude items already in ALREADY OWNED. Output valid JSON with no comments or trailing commas.`
+  ].join("\n");
+}
+
 const IN_DEMAND_ROTATIONS = {
   elven: {
     short: "In Demand: Dire Maul",
@@ -336,6 +367,12 @@ function defaultState() {
       inDemand: false,
       pvp: false
     },
+    upgradeRoutes: {
+      activeSpec: "holy",
+      viewMode: "ranked",
+      holy: { updatedAt: 0, equippedScore: "", summary: "", sourceUrl: "", rawNotes: "", steps: [], history: [] },
+      shadow: { updatedAt: 0, equippedScore: "", summary: "", sourceUrl: "", rawNotes: "", steps: [], history: [] }
+    },
     watchlist: [],
     bossKills: {},
     bossNotes: {},
@@ -352,6 +389,7 @@ let currentWebUrl = "https://www.wowhead.com/forever";
 let blockedAds = 0;
 let editingSlotId = null;
 let watchFilter = "open";
+let routeFilter = "open";
 let consumeFilter = "all";
 let bossFilter = "all";
 let selectedReviewPreset = "roadmap";
@@ -490,8 +528,15 @@ async function resolveAllCharacterItems(silent = false) {
       });
 
       renderCharacter();
+      const autoHits = syncUpgradeRouteWithOwnedGear(false);
+      renderUpgradeRoute();
       scheduleSave();
-      if (!silent) showToast(`✅ Resolved live Forever names & stats for ${resolvedCount} equipped slots!`);
+      if (!silent) {
+        const hitNote = autoHits.length ? ` · 🎉 Auto-checked ${autoHits.length} Upgrade Route item(s)!` : "";
+        showToast(`✅ Resolved live Forever names & stats for ${resolvedCount} slots!${hitNote}`);
+      } else if (autoHits.length) {
+        showToast(`🎉 Upgrade Route updated: ${autoHits.slice(0, 2).join(", ")} detected in your gear!`);
+      }
     }
   } catch (err) {
     if (!silent) showToast("Could not reach Wowhead tooltip API — check internet connection.");
@@ -637,7 +682,8 @@ async function submitGearReviewPrompt() {
     uniqueBags.length ? `\n**Unique Bag Swaps (excluding Shadow set):** ${uniqueBags.join(", ")}` : "",
     ``,
     `**Task:** ${presetInstructions[selectedReviewPreset] || presetInstructions.roadmap}`,
-    customQ ? `**Extra Constraint / Question:** ${customQ}` : ""
+    customQ ? `**Extra Constraint / Question:** ${customQ}` : "",
+    buildRouteJsonInstruction(selectedReviewPreset === "shadow" ? "shadow" : (c.activeLoadout === "shadow" ? "shadow" : "holy"))
   ].filter(Boolean).join("\n");
 
   sendContextToGemini(prompt, "Resolved Gear Review");
@@ -687,7 +733,8 @@ async function askGeminiAboutCurrentPage() {
     ``,
     `**Page Title:** ${ctx.title}`,
     `**URL:** ${ctx.url}`,
-    ctx.snippet ? `\n**${isSelection ? "Selected Text" : isSim ? "Extracted Sim Results" : "Visible Page Content"}:**\n${ctx.snippet}` : ""
+    ctx.snippet ? `\n**${isSelection ? "Selected Text" : isSim ? "Extracted Sim Results" : "Visible Page Content"}:**\n${ctx.snippet}` : "",
+    isSim ? buildRouteJsonInstruction(/shadow/i.test(ctx.title + " " + (ctx.snippet || "").slice(0, 300)) ? "shadow" : (c.activeLoadout === "shadow" ? "shadow" : "holy")) : ""
   ].filter(x => x !== null && x !== "").join("\n");
 
   sendContextToGemini(prompt, label);
@@ -1168,7 +1215,7 @@ function switchMode(mode) {
   const isWeb = mode === "web";
 
   document.getElementById("webViewport").style.display = isWeb ? "flex" : "none";
-  ["character", "raid", "watchlist", "macros"].forEach(id => {
+  ["character", "route", "raid", "watchlist", "macros"].forEach(id => {
     document.getElementById(`panel-${id}`).classList.toggle("active", mode === id);
     document.getElementById(`nav-${id}`).classList.toggle("active", mode === id);
   });
@@ -1177,6 +1224,7 @@ function switchMode(mode) {
   window.wowHub.setWebVisible(isWeb);
   setTimeout(pushLayoutBounds, 20);
   if (mode === "character") setTimeout(refreshWowhead, 60);
+  if (mode === "route") renderUpgradeRoute();
   scheduleSave();
 }
 
@@ -1493,7 +1541,9 @@ async function saveSlotEdit(e) {
     await resolveAllCharacterItems(true);
     showToast("Gear slot saved & live stats resolved!");
   } else {
-    showToast("Gear slot updated!");
+    const autoHits = syncUpgradeRouteWithOwnedGear(false);
+    renderUpgradeRoute();
+    showToast(autoHits.length ? `Slot updated · 🎉 Checked off ${autoHits[0]} in Upgrade Route!` : "Gear slot updated!");
   }
 }
 
@@ -1860,6 +1910,709 @@ function setConsumeFilter(f, btn) { consumeFilter = f; btn.parentElement.querySe
 function toggleConsume(id, checked) { state.consumeChecked[id] = checked; renderRaidPrepSubtab(); scheduleSave(); }
 function copyPawn(spec) { window.wowHub.copyText(PAWN_STRINGS[spec]); showToast(`Copied ${spec.toUpperCase()} Pawn string!`); }
 
+
+/* ============================================================================
+   UPGRADE ROUTE TRACKER (v1.3.0 — AI Capture, Overwrite, Group-By, Auto-Loot Sync)
+   ============================================================================ */
+function ensureUpgradeRoutesState() {
+  if (!state.upgradeRoutes) {
+    state.upgradeRoutes = defaultState().upgradeRoutes;
+  }
+  ["holy", "shadow"].forEach(sp => {
+    if (!state.upgradeRoutes[sp]) {
+      state.upgradeRoutes[sp] = { updatedAt: 0, equippedScore: "", summary: "", sourceUrl: "", rawNotes: "", steps: [], history: [] };
+    }
+    if (!Array.isArray(state.upgradeRoutes[sp].steps)) state.upgradeRoutes[sp].steps = [];
+    if (!Array.isArray(state.upgradeRoutes[sp].history)) state.upgradeRoutes[sp].history = [];
+  });
+  return state.upgradeRoutes;
+}
+
+function getActiveRouteObj() {
+  const ur = ensureUpgradeRoutesState();
+  const sp = ur.activeSpec === "shadow" ? "shadow" : "holy";
+  return ur[sp];
+}
+
+function normalizeItemKey(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[’'`]/g, "'")
+    .replace(/[^a-z0-9']+/g, " ")
+    .trim();
+}
+
+function getOwnedGearLookup() {
+  const c = (state && state.character) || {};
+  const loadouts = c.loadouts || {};
+  const equippedSet = new Set();
+  const bagSet = new Set();
+
+  ["holy", "shadow", "fr"].forEach(lk => {
+    Object.values(loadouts[lk] || {}).forEach(it => {
+      if (it && it.name && !/^Item #\d+$/i.test(it.name)) {
+        equippedSet.add(normalizeItemKey(it.name));
+      }
+      if (it && it.id) {
+        const pix = PIX_XIZZIX_CASTER_ITEMS.find(p => p.id === Number(it.id));
+        if (pix) equippedSet.add(normalizeItemKey(pix.name));
+      }
+    });
+  });
+
+  (c.bagItems || []).forEach(b => {
+    if (b && b.name && !/^Item #\d+$/i.test(b.name)) {
+      bagSet.add(normalizeItemKey(b.name));
+    }
+    if (b && b.id) {
+      const pix = PIX_XIZZIX_CASTER_ITEMS.find(p => p.id === Number(b.id));
+      if (pix) bagSet.add(normalizeItemKey(pix.name));
+    }
+  });
+
+  return { equippedSet, bagSet };
+}
+
+function syncUpgradeRouteWithOwnedGear(showFeedback = false) {
+  const ur = ensureUpgradeRoutesState();
+  const { equippedSet, bagSet } = getOwnedGearLookup();
+  const newlyFound = [];
+
+  ["holy", "shadow"].forEach(sp => {
+    (ur[sp].steps || []).forEach(step => {
+      const k = normalizeItemKey(step.item);
+      if (!k) return;
+      if (equippedSet.has(k)) {
+        if (!step.done) newlyFound.push(step.item);
+        step.done = true;
+        step.ownedStatus = "equipped";
+      } else if (bagSet.has(k)) {
+        if (!step.done) newlyFound.push(step.item);
+        step.done = true;
+        step.ownedStatus = "bags";
+      } else {
+        step.ownedStatus = "";
+      }
+    });
+  });
+
+  if (showFeedback) {
+    renderUpgradeRoute();
+    scheduleSave();
+    if (newlyFound.length) {
+      showToast(`🎉 Detected ${newlyFound.length} owned route item(s): ${newlyFound.slice(0, 3).join(", ")}`);
+    } else {
+      showToast("Route is up to date with your current equipped gear & bags.");
+    }
+  }
+  return newlyFound;
+}
+
+function syncRouteWithGearUI() {
+  syncUpgradeRouteWithOwnedGear(true);
+}
+
+function normalizeRouteCategory(rawCat, sourceStr) {
+  const s = `${rawCat || ""} ${sourceStr || ""}`.toLowerCase();
+  if (/pix xizzix|undermine real|real vendor/i.test(s)) return "Pix Xizzix";
+  if (/hyjal|barrow deeps|onyxia|raid/i.test(s)) return "Raid";
+  if (/enchant|arcanum|libram|armor kit/i.test(s)) return "Enchant";
+  if (/quest|azshara|in dreams|kirtonos|tribute quest/i.test(s)) return "Quest";
+  if (/craft|tailor|alchemy|auction|boe|world drop|ah\b/i.test(s)) return "Crafted / AH";
+  if (/reputation|honored|revered|exalted|argent|timbermaw|watchers|cenarion/i.test(s)) return "Reputation";
+  return "Dungeon";
+}
+
+function parseAiRoutePayload(rawInput, extraCodeBlocks = []) {
+  const text = String(rawInput || "").trim();
+  const candidateJsonStrings = [];
+
+  // 1. Check fenced ```wowhub-route or ```json blocks in raw text
+  const fenceMatches = [...text.matchAll(/```(?:wowhub-route|json)?\s*([\s\S]*?)```/gi)];
+  for (const m of fenceMatches) {
+    if (m[1] && m[1].includes('"steps"')) candidateJsonStrings.push(m[1].trim());
+  }
+  // 2. Check extra code blocks captured directly from Gemini DOM
+  for (const blk of (extraCodeBlocks || [])) {
+    if (blk && blk.includes('"steps"')) candidateJsonStrings.push(blk.trim());
+  }
+  // 3. Check raw JSON object pasted directly
+  const firstBrace = text.indexOf("{");
+  const lastBrace = text.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const slice = text.slice(firstBrace, lastBrace + 1);
+    if (slice.includes('"steps"')) candidateJsonStrings.push(slice);
+  }
+
+  // Strip fenced JSON from readable prose notes so the saved writeup stays clean
+  const cleanProse = text
+    .replace(/```(?:wowhub-route|json)?\s*[\s\S]*?```/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  for (const cand of candidateJsonStrings) {
+    try {
+      // Tolerate trailing commas before closing delimiters
+      const cleaned = cand.replace(/,\s*([\x7d\x5d])/g, "$1");
+      const obj = JSON.parse(cleaned);
+      if (obj && Array.isArray(obj.steps) && obj.steps.length > 0) {
+        const steps = obj.steps
+          .filter(st => st && (st.item || st.name))
+          .map((st, idx) => {
+            const src = String(st.source || "Unspecified").trim();
+            return {
+              id: "rs_" + Date.now() + "_" + idx,
+              priority: parseInt(st.priority, 10) || (idx + 1),
+              item: String(st.item || st.name).trim(),
+              slot: String(st.slot || "").trim(),
+              source: src,
+              category: normalizeRouteCategory(st.category, src),
+              gain: String(st.gain || st.delta || "").trim(),
+              notes: String(st.notes || st.tip || "").trim(),
+              classicData: !!(st.classicData || st.classicFlag || /classic data/i.test(String(st.notes || "") + " " + src)),
+              done: false,
+              ownedStatus: ""
+            };
+          });
+        if (steps.length > 0) {
+          return {
+            parsedJson: true,
+            spec: /shadow/i.test(String(obj.spec || "")) ? "shadow" : "holy",
+            equippedScore: String(obj.equippedScore || obj.equippedHps || obj.equippedDps || "").trim(),
+            summary: String(obj.summary || "").trim(),
+            steps,
+            rawNotes: cleanProse || text
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 4. Fallback heuristic parser for plain-text/Markdown AI responses without JSON
+  const steps = [];
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  let currentSource = "";
+  let prio = 1;
+
+  for (const line of lines) {
+    // Detect section headings like "### Dire Maul West" or "1. Dire Maul West"
+    if (/^#{1,4}\s+/.test(line)) {
+      const h = line.replace(/^#{1,4}\s+/, "").replace(/\*\*/g, "").trim();
+      if (h.length > 2 && h.length < 70 && !/summary|overview|how to|prevent|note/i.test(h)) {
+        currentSource = h;
+      }
+      continue;
+    }
+
+    // Match bulleted/numbered lines mentioning an HPS/DPS gain or bold item name
+    const bullet = line.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
+    if (!bullet) continue;
+    const body = bullet[1].trim();
+    const gainMatch = body.match(/([+-]\d+(?:\.\d+)?\s*(?:HPS|DPS)(?:\s*\/\s*[+-]?\d+(?:\.\d+)?%|\s*\([+-]?\d+(?:\.\d+)?%\))?|[+-]\d+(?:\.\d+)?%)/i);
+    const boldMatch = body.match(/\*\*([^*]{3,55})\*\*/);
+
+    if (gainMatch || (boldMatch && currentSource)) {
+      let itemName = boldMatch ? boldMatch[1].trim() : body.split(/[-—:(]/)[0].replace(/\*\*/g, "").trim();
+      itemName = itemName.replace(/^(Item|Target|Upgrade):\s*/i, "").trim();
+      if (!itemName || itemName.length < 3 || itemName.length > 60) continue;
+      if (/^(Fastest Route|Source|Priority|Immediate|Step \d+|Note|Summary|Top \d)/i.test(itemName)) continue;
+
+      const src = currentSource || "AI Route";
+      steps.push({
+        id: "rs_" + Date.now() + "_" + prio,
+        priority: prio++,
+        item: itemName,
+        slot: "",
+        source: src,
+        category: normalizeRouteCategory("", body + " " + src),
+        gain: gainMatch ? gainMatch[1].trim() : "",
+        notes: body.replace(/\*\*/g, "").slice(0, 180),
+        classicData: /classic data/i.test(body),
+        done: false,
+        ownedStatus: ""
+      });
+    }
+  }
+
+  return {
+    parsedJson: false,
+    spec: /shadow/i.test(text.slice(0, 400)) ? "shadow" : (state.character.activeLoadout === "shadow" ? "shadow" : "holy"),
+    equippedScore: (text.match(/(\d{3,4}(?:\.\d+)?\s*(?:HPS|DPS))/i) || [])[1] || "",
+    summary: "",
+    steps,
+    rawNotes: cleanProse || text
+  };
+}
+
+let pendingRouteCodeBlocks = [];
+
+async function captureRouteFromGemini() {
+  const res = await window.wowHub.captureGeminiResponse();
+  if (!res || !res.ok) {
+    showToast((res && res.error) || "Couldn't read Gemini drawer — opening Paste AI Route instead.");
+    openPasteRouteModal();
+    return;
+  }
+
+  pendingRouteCodeBlocks = [...(res.routeCodeBlocks || []), ...(res.codeBlocks || [])];
+  const combinedText = res.rawText || (pendingRouteCodeBlocks[pendingRouteCodeBlocks.length - 1] || "");
+  document.getElementById("riRawInput").value = combinedText;
+
+  const parsed = parseAiRoutePayload(combinedText, pendingRouteCodeBlocks);
+  document.getElementById("riSpecSelect").value = parsed.spec || ensureUpgradeRoutesState().activeSpec || "holy";
+  document.getElementById("riModeSelect").value = "overwrite";
+  previewRouteImportText();
+  openModal("routeImportModal");
+}
+
+function openPasteRouteModal() {
+  pendingRouteCodeBlocks = [];
+  document.getElementById("riSpecSelect").value = ensureUpgradeRoutesState().activeSpec || "holy";
+  document.getElementById("riModeSelect").value = "overwrite";
+  document.getElementById("riRawInput").value = "";
+  previewRouteImportText();
+  openModal("routeImportModal");
+}
+
+function previewRouteImportText() {
+  const raw = document.getElementById("riRawInput").value.trim();
+  const banner = document.getElementById("riPreviewBanner");
+  if (!raw) {
+    banner.innerHTML = `<span style="color:var(--muted);">Waiting for AI route text or <code>wowhub-route</code> JSON...</span>`;
+    return;
+  }
+  const parsed = parseAiRoutePayload(raw, pendingRouteCodeBlocks);
+  if (parsed.parsedJson) {
+    banner.innerHTML = `<strong style="color:var(--green);">✅ Structured wowhub-route JSON detected!</strong> Found <strong>${parsed.steps.length}</strong> upgrade targets${parsed.equippedScore ? ` (Baseline: ${esc(parsed.equippedScore)})` : ""}.${parsed.summary ? `<div style="margin-top:3px;color:var(--muted);">${esc(parsed.summary)}</div>` : ""}`;
+  } else if (parsed.steps.length > 0) {
+    banner.innerHTML = `<strong style="color:var(--gold);">⚡ Parsed ${parsed.steps.length} targets from plain text</strong> (no JSON block found, so your full readable AI writeup will also be saved underneath).`;
+  } else {
+    banner.innerHTML = `<strong style="color:var(--accent);">📄 Full AI Route Notes Ready</strong> — no individual JSON targets found, so this will save your full readable writeup cleanly into the Upgrade Route tab (and you can add checklist targets anytime).`;
+  }
+}
+
+function confirmSaveRouteImport() {
+  const raw = document.getElementById("riRawInput").value.trim();
+  if (!raw) {
+    showToast("Paste or capture a Gemini response first.");
+    return;
+  }
+
+  const ur = ensureUpgradeRoutesState();
+  const targetSpec = document.getElementById("riSpecSelect").value === "shadow" ? "shadow" : "holy";
+  const mode = document.getElementById("riModeSelect").value;
+  const parsed = parseAiRoutePayload(raw, pendingRouteCodeBlocks);
+  const slotObj = ur[targetSpec];
+
+  // Archive existing route snapshot before overwriting (keep last 5)
+  if (slotObj.steps.length > 0 || slotObj.rawNotes) {
+    slotObj.history = slotObj.history || [];
+    slotObj.history.unshift({
+      savedAt: slotObj.updatedAt || Date.now(),
+      equippedScore: slotObj.equippedScore || "",
+      summary: slotObj.summary || "",
+      stepCount: slotObj.steps.length,
+      doneCount: slotObj.steps.filter(s => s.done).length,
+      rawNotes: slotObj.rawNotes || "",
+      steps: JSON.parse(JSON.stringify(slotObj.steps))
+    });
+    slotObj.history = slotObj.history.slice(0, 5);
+  }
+
+  if (mode === "merge" && slotObj.steps.length > 0) {
+    const existingByKey = new Map();
+    slotObj.steps.forEach(s => existingByKey.set(normalizeItemKey(s.item), s));
+    parsed.steps.forEach(ns => {
+      const k = normalizeItemKey(ns.item);
+      if (existingByKey.has(k)) {
+        const old = existingByKey.get(k);
+        old.priority = ns.priority;
+        if (ns.gain) old.gain = ns.gain;
+        if (ns.source && ns.source !== "Unspecified") old.source = ns.source;
+        if (ns.notes) old.notes = ns.notes;
+      } else {
+        slotObj.steps.push(ns);
+      }
+    });
+    slotObj.steps.sort((a, b) => (a.priority || 99) - (b.priority || 99));
+  } else {
+    slotObj.steps = parsed.steps;
+  }
+
+  slotObj.updatedAt = Date.now();
+  slotObj.equippedScore = parsed.equippedScore || slotObj.equippedScore || "";
+  slotObj.summary = parsed.summary || (parsed.steps.length ? `Top target: ${parsed.steps[0].item} (${parsed.steps[0].source})` : "Saved AI upgrade notes");
+  slotObj.rawNotes = parsed.rawNotes || raw;
+  ur.activeSpec = targetSpec;
+
+  // Auto-mark any items the character already wears or holds
+  syncUpgradeRouteWithOwnedGear(false);
+
+  pendingRouteCodeBlocks = [];
+  closeAllModals();
+  renderUpgradeRoute();
+  scheduleSave();
+  switchMode("route");
+  showToast(`🗺️ Saved ${slotObj.steps.length} target(s) to ${targetSpec.toUpperCase()} Upgrade Route!`);
+}
+
+function switchRouteSpec(sp) {
+  const ur = ensureUpgradeRoutesState();
+  ur.activeSpec = sp === "shadow" ? "shadow" : "holy";
+  renderUpgradeRoute();
+  scheduleSave();
+}
+
+function setRouteFilter(f, btn) {
+  routeFilter = f;
+  document.querySelectorAll("#routeCategoryFilters .pill-tab").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  renderUpgradeRoute();
+}
+
+function setRouteViewMode(mode) {
+  const ur = ensureUpgradeRoutesState();
+  ur.viewMode = mode === "grouped" ? "grouped" : "ranked";
+  renderUpgradeRoute();
+  scheduleSave();
+}
+
+function updateRouteBadge() {
+  const ur = ensureUpgradeRoutesState();
+  const active = ur[ur.activeSpec || "holy"];
+  const total = (active.steps || []).length;
+  const open = (active.steps || []).filter(s => !s.done).length;
+  const badge = document.getElementById("badge-route");
+  if (badge) badge.textContent = total === 0 ? "0" : (open === 0 ? "✓" : `${open}/${total}`);
+}
+
+function getCategoryTagClass(cat) {
+  if (cat === "Pix Xizzix") return "holy";
+  if (cat === "Raid") return "fire";
+  if (cat === "Quest") return "green";
+  if (cat === "Enchant") return "shadow";
+  if (cat === "Crafted / AH") return "muted";
+  return "accent";
+}
+
+function renderRouteRowHtml(s) {
+  const catClass = getCategoryTagClass(s.category);
+  const ownedBadge = s.ownedStatus === "equipped"
+    ? `<span class="tag green" style="margin-left:5px;">Equipped ✓</span>`
+    : s.ownedStatus === "bags"
+      ? `<span class="tag accent" style="margin-left:5px;">In Bags ✓</span>`
+      : "";
+  const classicBadge = s.classicData
+    ? `<span class="tag fire" style="margin-left:5px;" title="Flagged as Classic data — verify drop exists in WoW: Forever">⚠ Classic data</span>`
+    : "";
+  const whSearchUrl = `https://www.wowhead.com/forever/search?q=${encodeURIComponent(s.item)}`;
+
+  return `
+    <tr class="${s.done ? "done" : ""}">
+      <td style="width:36px;text-align:center;" class="keep-bright">
+        <input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleRouteStep('${s.id}', this.checked)" />
+      </td>
+      <td style="width:48px;"><span class="route-prio-pill">#${s.priority || "?"}</span></td>
+      <td>
+        <strong style="color:#fff;">${esc(s.item)}</strong>${s.slot ? ` <span class="tag muted">${esc(s.slot)}</span>` : ""}${ownedBadge}${classicBadge}
+        ${s.notes ? `<div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${esc(s.notes)}</div>` : ""}
+      </td>
+      <td><span class="tag ${catClass}">${esc(s.category || "Dungeon")}</span></td>
+      <td style="color:#cbd5e1;">${esc(s.source || "—")}</td>
+      <td class="route-gain">${esc(s.gain || "—")}</td>
+      <td class="keep-bright" style="text-align:right;white-space:nowrap;">
+        <button class="mini-btn accent" onclick="openSite('${esc(whSearchUrl)}')" title="Look up on Wowhead Forever">🔍</button>
+        <button class="mini-btn gold" onclick="sendRouteStepToWatchlist('${s.id}')" title="Copy target to Watchlist & To-Do">📌</button>
+        <button class="mini-btn danger" onclick="deleteRouteStep('${s.id}')" title="Remove target">×</button>
+      </td>
+    </tr>
+  `;
+}
+
+function renderUpgradeRoute() {
+  const ur = ensureUpgradeRoutesState();
+  const sp = ur.activeSpec === "shadow" ? "shadow" : "holy";
+  const route = ur[sp];
+  const viewMode = ur.viewMode === "grouped" ? "grouped" : "ranked";
+
+  ["holy", "shadow"].forEach(k => {
+    const el = document.getElementById(`routeSpec-${k}`);
+    if (el) el.classList.toggle("active", k === sp);
+  });
+  const vr = document.getElementById("routeView-ranked");
+  const vg = document.getElementById("routeView-grouped");
+  if (vr) vr.classList.toggle("active", viewMode === "ranked");
+  if (vg) vg.classList.toggle("active", viewMode === "grouped");
+
+  const steps = route.steps || [];
+  const doneCount = steps.filter(s => s.done).length;
+  const progTag = document.getElementById("routeProgressTag");
+  if (progTag) progTag.textContent = `${doneCount} / ${steps.length} obtained`;
+  updateRouteBadge();
+
+  // Summary Banner
+  const sumMount = document.getElementById("routeSummaryMount");
+  if (steps.length > 0 || route.rawNotes) {
+    const whenStr = route.updatedAt
+      ? new Date(route.updatedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+      : "Just now";
+    sumMount.innerHTML = `
+      <div class="route-summary-banner">
+        <div>
+          <strong style="color:#fff;">Active ${sp.toUpperCase()} Upgrade Route</strong>
+          ${route.equippedScore ? `<span class="tag accent" style="margin-left:6px;">Sim Baseline: ${esc(route.equippedScore)}</span>` : ""}
+          <span class="tag muted" style="margin-left:6px;">Updated ${esc(whenStr)}</span>
+          ${route.summary ? `<p>${esc(route.summary)}</p>` : ""}
+        </div>
+        <button class="mini-btn purple" onclick="launchMythicSimWithCopy()">📊 Re-Sim in MythicSim</button>
+      </div>
+    `;
+  } else {
+    sumMount.innerHTML = `
+      <div class="route-summary-banner">
+        <div>
+          <strong style="color:#fff;">No ${sp.toUpperCase()} Upgrade Route Saved Yet</strong>
+          <p>Run MythicSim Droptimizer → click <strong>📄 Ask Page</strong> (or <strong>🧠 AI Gear Review</strong>) → once Gemini replies, click <strong>💾 Route</strong> in the Gemini header or <strong>📥 Pull Latest from Gemini</strong> above to save and track it here!</p>
+        </div>
+        <button class="bar-btn gold" onclick="launchMythicSimWithCopy()">📊 Launch MythicSim</button>
+      </div>
+    `;
+  }
+
+  // Filter steps
+  const filtered = steps.filter(s => {
+    if (routeFilter === "open" && s.done) return false;
+    if (routeFilter !== "all" && routeFilter !== "open" && s.category !== routeFilter) return false;
+    return true;
+  });
+
+  const mount = document.getElementById("routeStepsMount");
+  if (!filtered.length) {
+    mount.innerHTML = `
+      <div class="card">
+        <div class="card-body" style="text-align:center;color:var(--muted);padding:22px;">
+          ${steps.length ? "No route targets match this filter (great job if you checked them all off!)." : "Your saved AI upgrade targets will appear here as an interactive checklist."}
+        </div>
+      </div>
+    `;
+  } else if (viewMode === "ranked") {
+    mount.innerHTML = `
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:36px;text-align:center;">Got</th>
+              <th style="width:48px;">Rank</th>
+              <th>Upgrade Item &amp; Route Tip</th>
+              <th>Type</th>
+              <th>Source / Boss</th>
+              <th>Sim Gain</th>
+              <th style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered.map(renderRouteRowHtml).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else {
+    // Grouped by Instance / Source (cleanly extracts base instance name before "—" or "-")
+    const groups = new Map();
+    filtered.forEach(s => {
+      const baseSrc = String(s.source || "Other").split(/\s+[—–-]\s+/)[0].trim() || "Other";
+      if (!groups.has(baseSrc)) groups.set(baseSrc, []);
+      groups.get(baseSrc).push(s);
+    });
+
+    mount.innerHTML = [...groups.entries()].map(([srcName, list]) => {
+      const openCnt = list.filter(x => !x.done).length;
+      return `
+        <div class="route-group-card">
+          <div class="route-group-head">
+            <strong style="color:#fff;font-size:13.5px;">📍 ${esc(srcName)}</strong>
+            <span class="tag ${openCnt === 0 ? "green" : "gold"}">${openCnt} open / ${list.length} total</span>
+          </div>
+          <table>
+            <tbody>
+              ${list.map(renderRouteRowHtml).join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }).join("");
+  }
+
+  // Raw Notes Card
+  const notesCard = document.getElementById("routeRawNotesCard");
+  if (route.rawNotes) {
+    notesCard.style.display = "block";
+    document.getElementById("routeRawNotesPre").textContent = route.rawNotes;
+  } else {
+    notesCard.style.display = "none";
+  }
+
+  // History Card
+  const hist = route.history || [];
+  const histCard = document.getElementById("routeHistoryCard");
+  if (hist.length) {
+    histCard.style.display = "block";
+    document.getElementById("routeHistoryCount").textContent = String(hist.length);
+    document.getElementById("routeHistoryList").innerHTML = hist.map((h, idx) => {
+      const dt = h.savedAt ? new Date(h.savedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Earlier";
+      return `
+        <div class="route-history-row">
+          <div>
+            <strong style="color:#fff;">${esc(dt)}</strong>
+            ${h.equippedScore ? `<span class="tag accent" style="margin-left:6px;">${esc(h.equippedScore)}</span>` : ""}
+            <span class="tag muted" style="margin-left:6px;">${h.doneCount || 0}/${h.stepCount || 0} obtained</span>
+            ${h.summary ? `<div style="color:var(--muted);font-size:11.5px;margin-top:2px;">${esc(h.summary)}</div>` : ""}
+          </div>
+          <button class="mini-btn accent" onclick="restoreRouteHistory(${idx})">Restore</button>
+        </div>
+      `;
+    }).join("");
+  } else {
+    histCard.style.display = "none";
+  }
+}
+
+function toggleRouteStep(stepId, done) {
+  const route = getActiveRouteObj();
+  const s = (route.steps || []).find(x => x.id === stepId);
+  if (s) {
+    s.done = done;
+    renderUpgradeRoute();
+    scheduleSave();
+  }
+}
+
+function deleteRouteStep(stepId) {
+  const route = getActiveRouteObj();
+  route.steps = (route.steps || []).filter(x => x.id !== stepId);
+  renderUpgradeRoute();
+  scheduleSave();
+}
+
+function sendRouteStepToWatchlist(stepId) {
+  const route = getActiveRouteObj();
+  const s = (route.steps || []).find(x => x.id === stepId);
+  if (!s) return;
+  state.watchlist.unshift({
+    id: "wl_" + Date.now(),
+    title: `${s.item}${s.gain ? ` (${s.gain})` : ""} — ${s.source}`,
+    category: s.category === "Quest" ? "Quest / Attunement" : "Gear / Drop",
+    priority: (s.priority && s.priority <= 3) ? "High" : "Normal",
+    url: `https://www.wowhead.com/forever/search?q=${encodeURIComponent(s.item)}`,
+    way: "",
+    notes: s.notes || "",
+    done: false
+  });
+  renderWatchlist();
+  scheduleSave();
+  showToast(`📌 Added "${s.item}" to Watchlist!`);
+}
+
+function openAddRouteStepModal() {
+  const route = getActiveRouteObj();
+  document.getElementById("rsItemInput").value = "";
+  document.getElementById("rsSlotInput").value = "";
+  document.getElementById("rsSourceInput").value = "";
+  document.getElementById("rsCategoryInput").value = "Dungeon";
+  document.getElementById("rsGainInput").value = "";
+  document.getElementById("rsPrioInput").value = (route.steps || []).length + 1;
+  document.getElementById("rsNotesInput").value = "";
+  document.getElementById("rsClassicFlag").checked = false;
+  openModal("routeStepModal");
+}
+
+function saveManualRouteStep(e) {
+  e.preventDefault();
+  const route = getActiveRouteObj();
+  route.steps.push({
+    id: "rs_" + Date.now(),
+    priority: parseInt(document.getElementById("rsPrioInput").value, 10) || (route.steps.length + 1),
+    item: document.getElementById("rsItemInput").value.trim(),
+    slot: document.getElementById("rsSlotInput").value.trim(),
+    source: document.getElementById("rsSourceInput").value.trim(),
+    category: document.getElementById("rsCategoryInput").value,
+    gain: document.getElementById("rsGainInput").value.trim(),
+    notes: document.getElementById("rsNotesInput").value.trim(),
+    classicData: document.getElementById("rsClassicFlag").checked,
+    done: false,
+    ownedStatus: ""
+  });
+  route.steps.sort((a, b) => (a.priority || 99) - (b.priority || 99));
+  route.updatedAt = Date.now();
+  closeAllModals();
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
+  scheduleSave();
+  showToast("Added target to Upgrade Route!");
+}
+
+function clearActiveRoute() {
+  const route = getActiveRouteObj();
+  if (!route.steps.length && !route.rawNotes) return;
+  route.history = route.history || [];
+  route.history.unshift({
+    savedAt: route.updatedAt || Date.now(),
+    equippedScore: route.equippedScore || "",
+    summary: route.summary || "",
+    stepCount: route.steps.length,
+    doneCount: route.steps.filter(s => s.done).length,
+    rawNotes: route.rawNotes || "",
+    steps: JSON.parse(JSON.stringify(route.steps))
+  });
+  route.history = route.history.slice(0, 5);
+  route.steps = [];
+  route.summary = "";
+  route.equippedScore = "";
+  route.rawNotes = "";
+  route.updatedAt = 0;
+  renderUpgradeRoute();
+  scheduleSave();
+  showToast("Cleared active route (archived to History below).");
+}
+
+function restoreRouteHistory(idx) {
+  const route = getActiveRouteObj();
+  const snap = route.history && route.history[idx];
+  if (!snap) return;
+  route.steps = JSON.parse(JSON.stringify(snap.steps || []));
+  route.equippedScore = snap.equippedScore || "";
+  route.summary = snap.summary || "";
+  route.rawNotes = snap.rawNotes || "";
+  route.updatedAt = snap.savedAt || Date.now();
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
+  scheduleSave();
+  showToast("Restored previous route snapshot!");
+}
+
+function toggleRouteRawNotes() {
+  const body = document.getElementById("routeRawNotesBody");
+  const btn = document.getElementById("btnToggleRouteNotes");
+  const show = body.style.display === "none";
+  body.style.display = show ? "block" : "none";
+  btn.textContent = show ? "Hide Writeup" : "Show Full Writeup";
+}
+
+function copyActiveRouteNotes() {
+  const route = getActiveRouteObj();
+  if (!route.rawNotes) return;
+  window.wowHub.copyText(route.rawNotes);
+  showToast("Copied saved AI route writeup!");
+}
+
+function toggleRouteHistory() {
+  const body = document.getElementById("routeHistoryBody");
+  const btn = document.getElementById("btnToggleRouteHistory");
+  const show = body.style.display === "none";
+  body.style.display = show ? "block" : "none";
+  btn.textContent = show ? "Hide History" : "Show History";
+}
+
 /* ============================================================================
    WATCHLIST & MACROS
    ============================================================================ */
@@ -1966,6 +2719,12 @@ async function init() {
         lesserReadyAt: sanitizeReadyAtMs(loaded.transmutes && loaded.transmutes.lesserReadyAt, 3)
       },
       weeklyQuests: { ...defaultState().weeklyQuests, ...(loaded.weeklyQuests || {}) },
+      upgradeRoutes: {
+        ...defaultState().upgradeRoutes,
+        ...(loaded.upgradeRoutes || {}),
+        holy: { ...defaultState().upgradeRoutes.holy, ...((loaded.upgradeRoutes && loaded.upgradeRoutes.holy) || {}) },
+        shadow: { ...defaultState().upgradeRoutes.shadow, ...((loaded.upgradeRoutes && loaded.upgradeRoutes.shadow) || {}) }
+      },
       character: {
         ...defaultState().character,
         ...(loaded.character || {}),
@@ -2016,6 +2775,8 @@ async function init() {
   updatePinGeminiButton();
   renderPinnedSites();
   renderCharacter();
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
   renderWatchlist();
   renderRaidBosses();
   renderRaidPrepSubtab();

@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.2.7</span>
+        <span class="ver-pill" id="appVersionBadge">v1.3.0</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -68,6 +68,10 @@
             <button class="side-item" id="nav-character" onclick="switchMode('character')">
               <span class="side-item-left"><span>🧙</span><span class="side-item-label">My Character</span></span>
               <span class="side-badge" id="badge-char">0/17</span>
+            </button>
+            <button class="side-item" id="nav-route" onclick="switchMode('route')">
+              <span class="side-item-left"><span>🗺️</span><span class="side-item-label">Upgrade Route</span></span>
+              <span class="side-badge" id="badge-route">0</span>
             </button>
             <button class="side-item" id="nav-raid" onclick="switchMode('raid')">
               <span class="side-item-left"><span>⚔️</span><span class="side-item-label">Raid Prep Hub</span></span>
@@ -133,6 +137,7 @@
                 <p>Sends your resolved gear, Reals, gold &amp; Forever Phase 1 rules directly into your Gemini drawer with zero Classic/SoD drift.</p>
                 <div class="sim-step-actions">
                   <button class="bar-btn purple" onclick="openGearReviewModal()">🧠 AI Gear Review...</button>
+                  <button class="bar-btn green" onclick="switchMode('route')">🗺️ Upgrade Route</button>
                   <button class="bar-btn" onclick="openArmoryForChar()">🛡️ Armory</button>
                 </div>
               </div>
@@ -244,6 +249,77 @@
                 <button class="mini-btn danger" onclick="clearBagItems()">Clear</button>
               </div>
               <div class="card-body" id="bagItemsList" style="display:flex;flex-wrap:wrap;gap:7px;"></div>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- LOCAL PANEL 1B: AI UPGRADE ROUTE TRACKER -->
+        <section class="local-panel" id="panel-route">
+          <div class="panel-inner">
+            <div class="card">
+              <div class="card-head">
+                <h2>🗺️ AI Upgrade &amp; Farming Route <span class="tag green" id="routeProgressTag">0 / 0 obtained</span></h2>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                  <div class="pill-tabs">
+                    <button class="pill-tab active holy" id="routeSpec-holy" onclick="switchRouteSpec('holy')">Holy Route</button>
+                    <button class="pill-tab shadow" id="routeSpec-shadow" onclick="switchRouteSpec('shadow')">Shadow Route</button>
+                  </div>
+                  <button class="bar-btn green" onclick="captureRouteFromGemini()" title="Pull Gemini's latest Droptimizer or Gear Review reply directly into this tab">📥 Pull Latest from Gemini</button>
+                  <button class="bar-btn accent" onclick="openPasteRouteModal()" title="Paste an AI route or wowhub-route JSON manually">📋 Paste AI Route</button>
+                  <button class="bar-btn" onclick="openAddRouteStepModal()">+ Add Target</button>
+                  <button class="bar-btn gold" onclick="syncRouteWithGearUI()" title="Scan your equipped gear & bags and auto-check anything you now own">🔄 Sync w/ Gear</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <div id="routeSummaryMount"></div>
+                <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+                  <div class="pill-tabs" id="routeCategoryFilters">
+                    <button class="pill-tab active" onclick="setRouteFilter('open', this)">Open</button>
+                    <button class="pill-tab" onclick="setRouteFilter('all', this)">All</button>
+                    <button class="pill-tab" onclick="setRouteFilter('Dungeon', this)">Dungeons</button>
+                    <button class="pill-tab" onclick="setRouteFilter('Quest', this)">Quests</button>
+                    <button class="pill-tab" onclick="setRouteFilter('Pix Xizzix', this)">Pix Xizzix</button>
+                    <button class="pill-tab" onclick="setRouteFilter('Raid', this)">Raids</button>
+                    <button class="pill-tab" onclick="setRouteFilter('Crafted / AH', this)">Crafted / AH</button>
+                    <button class="pill-tab" onclick="setRouteFilter('Enchant', this)">Enchants</button>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <div class="pill-tabs">
+                      <button class="pill-tab active" id="routeView-ranked" onclick="setRouteViewMode('ranked')">Ranked</button>
+                      <button class="pill-tab" id="routeView-grouped" onclick="setRouteViewMode('grouped')">By Instance / Source</button>
+                    </div>
+                    <button class="mini-btn danger" onclick="clearActiveRoute()" title="Clear current spec route (saved to history first)">Clear</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="routeStepsMount"></div>
+
+            <!-- Collapsible Full AI Breakdown -->
+            <div class="card" id="routeRawNotesCard" style="display:none;">
+              <div class="card-head">
+                <h2>📄 Saved AI Route Writeup</h2>
+                <div style="display:flex;gap:6px;">
+                  <button class="mini-btn accent" onclick="copyActiveRouteNotes()">Copy Text</button>
+                  <button class="mini-btn" id="btnToggleRouteNotes" onclick="toggleRouteRawNotes()">Show Full Writeup</button>
+                </div>
+              </div>
+              <div class="card-body" id="routeRawNotesBody" style="display:none;">
+                <pre class="route-notes-pre" id="routeRawNotesPre"></pre>
+              </div>
+            </div>
+
+            <!-- Collapsible Previous Snapshots -->
+            <div class="card" id="routeHistoryCard" style="display:none;">
+              <div class="card-head">
+                <h2>🕘 Previous Route Snapshots <span class="tag muted" id="routeHistoryCount">0</span></h2>
+                <button class="mini-btn" id="btnToggleRouteHistory" onclick="toggleRouteHistory()">Show History</button>
+              </div>
+              <div class="card-body" id="routeHistoryBody" style="display:none;">
+                <div id="routeHistoryList"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -478,6 +554,7 @@
           <div class="gemini-controls">
             <button class="mini-btn purple" onclick="openGearReviewModal()" title="AI Gear Review & Upgrade Presets">🧠 Gear</button>
             <button class="mini-btn accent" onclick="askGeminiAboutCurrentPage()" title="Ask about the currently open website/guide">📄 Page</button>
+            <button class="mini-btn green" onclick="captureRouteFromGemini()" title="Save Gemini's latest Droptimizer / Upgrade Route reply directly into your Upgrade Route tab">💾 Route</button>
             <button class="mini-btn" id="btnPinGemini" onclick="togglePinGeminiThread()" title="Pin this ongoing Gemini thread so the app always reopens it">📌 Pin</button>
             <button class="mini-btn" onclick="setGeminiWidth(380)" title="Compact width">S</button>
             <button class="mini-btn" onclick="setGeminiWidth(460)" title="Medium width">M</button>
@@ -872,6 +949,107 @@
         <div class="modal-foot">
           <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
           <button type="submit" class="bar-btn green">Start Countdown</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  
+  <!-- MODAL: IMPORT / OVERWRITE AI UPGRADE ROUTE -->
+  <div class="modal-backdrop" id="routeImportModal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <h3>🗺️ Save AI Upgrade Route</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field">
+            <label>Save Into Spec Tab</label>
+            <select id="riSpecSelect">
+              <option value="holy">Holy Route (Main Spec)</option>
+              <option value="shadow">Shadow Route (Off-Spec)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Update Mode</label>
+            <select id="riModeSelect">
+              <option value="overwrite">Overwrite Active Route (Archives Old Copy)</option>
+              <option value="merge">Merge New Targets (Keep Checked Progress)</option>
+            </select>
+          </div>
+        </div>
+        <div id="riPreviewBanner" style="padding:9px 11px;border-radius:7px;background:#0b0e16;border:1px solid var(--border);font-size:12px;color:#cbd5e1;"></div>
+        <div class="field">
+          <label>AI Response / wowhub-route JSON (Auto-filled from Gemini or paste manually)</label>
+          <textarea id="riRawInput" rows="9" placeholder="Paste Gemini's Droptimizer route response (with or without a wowhub-route JSON block)..." oninput="previewRouteImportText()"></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+        <button type="button" class="bar-btn green" onclick="confirmSaveRouteImport()">💾 Save to Upgrade Route</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD MANUAL UPGRADE ROUTE TARGET -->
+  <div class="modal-backdrop" id="routeStepModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>+ Add Upgrade Target</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveManualRouteStep(event)">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="field">
+              <label>Item Name *</label>
+              <input type="text" id="rsItemInput" required placeholder="e.g. Mindtap Talisman" />
+            </div>
+            <div class="field">
+              <label>Slot</label>
+              <input type="text" id="rsSlotInput" placeholder="e.g. Trinket" />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Source / Boss / Vendor *</label>
+              <input type="text" id="rsSourceInput" required placeholder="e.g. Dire Maul West — Magister Kalendris" />
+            </div>
+            <div class="field">
+              <label>Category</label>
+              <select id="rsCategoryInput">
+                <option value="Dungeon">Dungeon</option>
+                <option value="Quest">Quest</option>
+                <option value="Pix Xizzix">Pix Xizzix</option>
+                <option value="Raid">Raid</option>
+                <option value="Crafted / AH">Crafted / AH</option>
+                <option value="Enchant">Enchant</option>
+                <option value="Reputation">Reputation</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Sim Gain / Delta</label>
+              <input type="text" id="rsGainInput" placeholder="e.g. +40.3 HPS (+4.42%)" />
+            </div>
+            <div class="field">
+              <label>Priority Rank</label>
+              <input type="number" id="rsPrioInput" min="1" max="99" value="1" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Route / Farming Notes</label>
+            <input type="text" id="rsNotesInput" placeholder="e.g. Bring Crescent Key, reset right after Kalendris" />
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="rsClassicFlag" /> Flag as Classic data (verify drop in WoW: Forever)
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Add Target</button>
         </div>
       </form>
     </div>

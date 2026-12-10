@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld("wowHub", {
   getGeminiUrl: () => ipcRenderer.invoke("gemini:get-url"),
   openGeminiUrl: (url) => ipcRenderer.invoke("gemini:open-url", url),
   sendPromptToGemini: (promptText, pinnedUrl) => ipcRenderer.invoke("gemini:send-prompt", { promptText, pinnedUrl }),
+  captureGeminiResponse: () => ipcRenderer.invoke("gemini:capture-response"),
 
   // Layout synchronization
   syncLayout: (layout) => ipcRenderer.send("layout:sync", layout),
