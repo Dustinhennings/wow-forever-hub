@@ -1,10 +1,12 @@
--- WoW Forever Hub Sync v1.0.2 (Interface 16001 / Mainline-based Forever UI)
+-- WoW Forever Hub Sync v1.0.3 (Interface 16001 / Mainline-based Forever UI)
 -- Captures Alchemy Transmute cooldowns (Legionite 47h, Arcanite 47h, Undeath->Water 23h, Lesser 1h),
--- Gold, and Tarnished Undermine Reals. Handles WoW's 32-bit GetTime() wraparound (~49.7d) cleanly.
+-- Gold, and Tarnished Undermine Reals.
+-- v1.0.3 Fix: Never capture on PLAYER_LOGOUT (WoW returns GetMoney() == 0 during logout/reload teardown)
+--             and refresh after PLAYER_ENTERING_WORLD so fresh-login balances are always loaded.
 
 WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
 
-local ADDON_VERSION = "1.0.2"
+local ADDON_VERSION = "1.0.3"
 local UNDERMINE_REAL_CURRENCY_ID = 3469
 local UNDERMINE_REAL_ITEM_ID = 226404
 local UINT32_SEC = 4294967.296      -- 2^32 / 1000 (WoW 32-bit ms clock wraparound)
@@ -27,6 +29,8 @@ local LESSER_TRANSMUTES = {
   { id = 11479, name = "Iron -> Gold" },
   { id = 11480, name = "Mithril -> Truesilver" }
 }
+
+local sessionReady = false
 
 local function EscapeJson(str)
   str = tostring(str or "")
@@ -73,7 +77,6 @@ local function SafeGetSpellRemaining(spellId, maxAllowed)
     end
 
     if start > 0 and duration > 30 then
-      -- Fix WoW 32-bit unsigned ms timer wraparound when cooldown started before OS reboot
       if start > (now + 60) then
         start = start - UINT32_SEC
       end
@@ -101,7 +104,6 @@ local function ScanTradeSkillCooldowns()
   local gRem, gName, lRem, lName = 0, "", 0, ""
   if InCombatLockdown and InCombatLockdown() then return gRem, gName, lRem, lName end
 
-  -- 1. Modern Mainline / WoW Forever C_TradeSkillUI API (primary)
   pcall(function()
     if C_TradeSkillUI and C_TradeSkillUI.GetRecipeInfo and C_TradeSkillUI.GetRecipeCooldown then
       local ids = nil
@@ -130,7 +132,6 @@ local function ScanTradeSkillCooldowns()
     end
   end)
 
-  -- 2. Legacy Classic TradeSkill API fallback
   if gRem == 0 and lRem == 0 then
     pcall(function()
       if GetNumTradeSkills and GetTradeSkillInfo and GetTradeSkillCooldown then
@@ -215,21 +216,39 @@ local function GetUndermineReals()
   return total
 end
 
-local function CaptureSnapshot()
+local function CaptureSnapshot(sourceEvent)
   if InCombatLockdown and InCombatLockdown() then return nil end
 
   local nowSec = time()
   local charName = UnitName("player") or "Unknown"
   local realmName = GetRealmName() or ""
-  local gold = math.floor((GetMoney() or 0) / 10000)
-  local reals = GetUndermineReals()
 
   WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
   local prev = WoWForeverHubSyncDB.last or {}
+  local sameChar = (prev.charName == charName and prev.realm == realmName)
+
+  -- Safely read money: GetMoney() returns 0 before PLAYER_ENTERING_WORLD and during logout teardown
+  local rawCopper = 0
+  pcall(function()
+    if GetMoney then rawCopper = GetMoney() or 0 end
+  end)
+  local gold = math.floor(rawCopper / 10000)
+  local goldVerified = (rawCopper > 0) or (sourceEvent == "PLAYER_MONEY") or (sourceEvent == "MANUAL_HUB" and sessionReady)
+
+  if gold == 0 and not goldVerified and sameChar and type(prev.gold) == "number" and prev.gold > 0 then
+    gold = prev.gold
+  end
+
+  local reals = GetUndermineReals()
+  local realsVerified = (reals > 0) or (sourceEvent == "CURRENCY_DISPLAY_UPDATE") or (sourceEvent == "BAG_UPDATE_DELAYED") or (sourceEvent == "MANUAL_HUB" and sessionReady)
+
+  if reals == 0 and not realsVerified and sameChar and type(prev.reals) == "number" and prev.reals > 0 then
+    reals = prev.reals
+  end
+
   local gRem, gName = 0, ""
   local lRem, lName = 0, ""
 
-  -- Direct spell cooldown scan (with 32-bit wraparound fix)
   for _, sp in ipairs(GREATER_TRANSMUTES) do
     local r = SafeGetSpellRemaining(sp.id, MAX_GREATER_SEC)
     if r > gRem then gRem = r; gName = sp.name end
@@ -239,14 +258,12 @@ local function CaptureSnapshot()
     if r > lRem then lRem = r; lName = sp.name end
   end
 
-  -- Open profession window scan
   local tsGRem, tsGName, tsLRem, tsLName = ScanTradeSkillCooldowns()
   if tsGRem > gRem then gRem = tsGRem; gName = tsGName end
   if tsLRem > lRem then lRem = tsLRem; lName = tsLName end
 
-  -- Preserve valid stored future timer ONLY if within realistic max bounds (purges any old 50d bug!)
   local gReadyAt = (gRem > 0) and (nowSec + gRem) or 0
-  if gReadyAt == 0 and prev.greaterReadyAt and prev.greaterReadyAt > nowSec then
+  if gReadyAt == 0 and sameChar and prev.greaterReadyAt and prev.greaterReadyAt > nowSec then
     local validRem = UnwrapRemaining(prev.greaterReadyAt - nowSec, MAX_GREATER_SEC)
     if validRem > 0 then
       gReadyAt = nowSec + validRem
@@ -256,7 +273,7 @@ local function CaptureSnapshot()
   end
 
   local lReadyAt = (lRem > 0) and (nowSec + lRem) or 0
-  if lReadyAt == 0 and prev.lesserReadyAt and prev.lesserReadyAt > nowSec then
+  if lReadyAt == 0 and sameChar and prev.lesserReadyAt and prev.lesserReadyAt > nowSec then
     local validRem = UnwrapRemaining(prev.lesserReadyAt - nowSec, MAX_LESSER_SEC)
     if validRem > 0 then
       lReadyAt = nowSec + validRem
@@ -266,12 +283,14 @@ local function CaptureSnapshot()
   end
 
   local json = string.format(
-    '{"source":"wowhub-sync","version":1,"charName":"%s","realm":"%s","timestamp":%d,"gold":%d,"reals":%d,"greaterReadyAt":%d,"greaterType":"%s","greaterRemSec":%d,"lesserReadyAt":%d,"lesserType":"%s","lesserRemSec":%d}',
+    '{"source":"wowhub-sync","version":1,"charName":"%s","realm":"%s","timestamp":%d,"gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","greaterRemSec":%d,"lesserReadyAt":%d,"lesserType":"%s","lesserRemSec":%d}',
     EscapeJson(charName),
     EscapeJson(realmName),
     nowSec,
     gold,
+    goldVerified and "true" or "false",
     reals,
+    realsVerified and "true" or "false",
     gReadyAt,
     EscapeJson(gName),
     gRem,
@@ -350,26 +369,25 @@ end
 SLASH_WOWHUBSYNC1 = "/hub"
 SlashCmdList["WOWHUBSYNC"] = function(msg)
   local cmd = tostring(msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-  local json, gRem, gName, lRem, gold, reals = CaptureSnapshot()
+  local json, gRem, gName, lRem, gold, reals = CaptureSnapshot("MANUAL_HUB")
   if not json then
     print("|cffff6666WoW Forever Hub Sync:|r Exit combat first, then run /hub.")
     return
   end
   local gLabel = (gRem > 0) and ((gName ~= "" and gName or "Greater") .. ": " .. FormatSec(gRem)) or "Greater Xmute: READY"
   if cmd == "debug" then
-    print("|cff38bdf8WoW Forever Hub Sync v" .. ADDON_VERSION .. " Debug:|r " .. gLabel .. " | Lesser: " .. FormatSec(lRem) .. " | Gold: " .. gold .. "g | Reals: " .. reals .. " | GetTime=" .. math.floor(GetTime()))
+    local rawC = GetMoney and (GetMoney() or 0) or -1
+    print("|cff38bdf8WoW Forever Hub Sync v" .. ADDON_VERSION .. " Debug:|r " .. gLabel .. " | Lesser: " .. FormatSec(lRem) .. " | Gold: " .. gold .. "g (rawCopper=" .. tostring(rawC) .. ") | Reals: " .. reals .. " | GetTime=" .. math.floor(GetTime()))
     return
   end
   local summary = string.format("%s | Gold: %dg | Reals: %d", gLabel, gold, reals)
   ShowCopyPopup(json, summary)
 end
 
--- Guarded Event Registration
+-- Guarded Event Registration (Intentionally EXCLUDES PLAYER_LOGOUT because GetMoney() returns 0 during teardown!)
 local f = CreateFrame("Frame")
 local EVENTS = {
-  "PLAYER_LOGIN",
   "PLAYER_ENTERING_WORLD",
-  "PLAYER_LOGOUT",
   "TRADE_SKILL_SHOW",
   "TRADE_SKILL_LIST_UPDATE",
   "TRADE_SKILL_DATA_SOURCE_CHANGED",
@@ -385,6 +403,23 @@ end
 
 local greeted = false
 f:SetScript("OnEvent", function(_, event, unit, _, spellId)
+  if event == "PLAYER_ENTERING_WORLD" then
+    sessionReady = true
+    local function finishEntrySync()
+      local _, gRem, gName, _, gold, reals = CaptureSnapshot("PLAYER_ENTERING_WORLD")
+      if not greeted then
+        greeted = true
+        local gStr = (gRem and gRem > 0) and ((gName ~= "" and gName or "Greater") .. " CD: " .. FormatSec(gRem)) or "Xmute: READY"
+        print(string.format("|cff38bdf8WoW Forever Hub Sync v%s loaded.|r %s | %dg | %d Reals — type |cfff5c451/hub|r or |cfff5c451/reload|r", ADDON_VERSION, gStr, gold or 0, reals or 0))
+      end
+    end
+    finishEntrySync()
+    if C_Timer and C_Timer.After then
+      C_Timer.After(2, function() CaptureSnapshot("POST_LOAD_REFRESH") end)
+    end
+    return
+  end
+
   if event == "UNIT_SPELLCAST_SUCCEEDED" then
     if unit ~= "player" then return end
     local nowSec = time()
@@ -405,10 +440,5 @@ f:SetScript("OnEvent", function(_, event, unit, _, spellId)
     end
   end
 
-  local json, gRem, gName, _, gold, reals = CaptureSnapshot()
-  if event == "PLAYER_LOGIN" and not greeted then
-    greeted = true
-    local gStr = (gRem and gRem > 0) and ((gName ~= "" and gName or "Greater") .. " CD: " .. FormatSec(gRem)) or "Xmute: READY"
-    print(string.format("|cff38bdf8WoW Forever Hub Sync v%s loaded.|r %s | %dg | %d Reals — type |cfff5c451/hub|r or |cfff5c451/reload|r", ADDON_VERSION, gStr, gold or 0, reals or 0))
-  end
+  CaptureSnapshot(event)
 end)

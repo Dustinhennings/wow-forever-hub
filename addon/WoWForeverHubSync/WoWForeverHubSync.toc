@@ -2,7 +2,7 @@
 ## Title: WoW Forever Hub Sync
 ## Notes: Syncs Alchemy transmute cooldowns (Legionite, Arcanite, Undeath->Water, Lesser), Gold, and Undermine Reals to WoW Forever Companion Hub. Type /hub to copy live or /reload to auto-sync.
 ## Author: WoWForeverHub
-## Version: 1.0.2
+## Version: 1.0.3
 ## SavedVariables: WoWForeverHubSyncDB
 
 WoWForeverHubSync.lua

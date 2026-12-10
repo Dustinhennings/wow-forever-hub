@@ -814,8 +814,17 @@ function applyWowHubSyncPayload(data, isAuto = false) {
   if (!state.transmutes) state.transmutes = { greaterReadyAt: 0, greaterType: "", lesserReadyAt: 0 };
 
   if (data.charName && !state.character.name) state.character.name = data.charName;
-  if (typeof data.gold === "number" && data.gold >= 0) state.character.gold = data.gold;
-  if (typeof data.reals === "number" && data.reals >= 0) state.character.reals = Math.min(250, data.reals);
+  if (typeof data.gold === "number" && data.gold >= 0) {
+    // Only overwrite non-zero gold with 0 if the addon explicitly verified it during live gameplay (not session teardown)
+    if (data.gold > 0 || data.goldVerified === true || !state.character.gold) {
+      state.character.gold = data.gold;
+    }
+  }
+  if (typeof data.reals === "number" && data.reals >= 0) {
+    if (data.reals > 0 || data.realsVerified === true || !state.character.reals) {
+      state.character.reals = Math.min(250, data.reals);
+    }
+  }
 
   const gReadyMs = sanitizeReadyAtMs(data.greaterReadyAt ? Number(data.greaterReadyAt) * 1000 : 0, 50);
   const lReadyMs = sanitizeReadyAtMs(data.lesserReadyAt ? Number(data.lesserReadyAt) * 1000 : 0, 3);
