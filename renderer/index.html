@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.2.1</span>
+        <span class="ver-pill" id="appVersionBadge">v1.2.3</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -208,13 +208,13 @@
                   <div class="xmute-box" id="greaterXmuteBox">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
                       <strong style="color:#fff;">Greater Transmute (Shared Timer)</strong>
-                      <span class="tag gold" id="greaterXmuteLast">Legionite 48h · Arcanite 48h · Undeath→Water 23h</span>
+                      <span class="tag gold" id="greaterXmuteLast">Legionite 47h · Arcanite 47h · Undeath→Water 23h</span>
                     </div>
                     <div class="xmute-timer" id="greaterXmuteTimer">READY NOW</div>
-                    <div style="font-size:11.5px;color:var(--muted);" id="greaterXmuteSub">Legionite Bar (48h), Arcanite Bar (48h) &amp; Undeath→Water (23h) share this cooldown.</div>
+                    <div style="font-size:11.5px;color:var(--muted);" id="greaterXmuteSub">Legionite Bar (47h), Arcanite Bar (47h) &amp; Undeath→Water (23h) share this cooldown in WoW: Forever.</div>
                     <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                      <button class="mini-btn purple" onclick="startGreaterXmute('Legionite Bar', 48)">Used Legionite (48h)</button>
-                      <button class="mini-btn gold" onclick="startGreaterXmute('Arcanite Bar', 48)">Used Arcanite (48h)</button>
+                      <button class="mini-btn purple" onclick="startGreaterXmute('Legionite Bar', 47)">Used Legionite (47h)</button>
+                      <button class="mini-btn gold" onclick="startGreaterXmute('Arcanite Bar', 47)">Used Arcanite (47h)</button>
                       <button class="mini-btn accent" onclick="startGreaterXmute('Undeath → Water', 23)">Used Undeath→Water (23h)</button>
                       <button class="mini-btn" onclick="openCustomXmuteModal()">⏱ Set Remaining...</button>
                       <button class="mini-btn danger" onclick="clearXmute('greater')">Reset</button>
@@ -851,8 +851,8 @@
           <div class="field">
             <label>Which Transmute Is On Cooldown?</label>
             <select id="xmuteTypeSelect">
-              <option value="Legionite Bar">Transmute: Legionite Bar (48h Greater)</option>
-              <option value="Arcanite Bar">Transmute: Arcanite Bar (48h Greater)</option>
+              <option value="Legionite Bar">Transmute: Legionite Bar (47h Greater)</option>
+              <option value="Arcanite Bar">Transmute: Arcanite Bar (47h Greater)</option>
               <option value="Undeath → Water">Transmute: Undeath to Water (23h Greater)</option>
               <option value="Lesser Transmute">Lesser Transmute (1h Separate CD)</option>
             </select>

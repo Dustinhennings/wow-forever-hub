@@ -1,13 +1,19 @@
--- WoW Forever Hub Sync (Interface 16001)
--- Captures Alchemy Transmute cooldowns (Legionite, Arcanite, Undeath->Water, Lesser),
--- Gold, and Tarnished Undermine Reals. Writes JSON to SavedVariables on /reload or logout,
--- and provides /hub for instant mid-session copy/paste without reloading.
+-- WoW Forever Hub Sync v1.0.2 (Interface 16001 / Mainline-based Forever UI)
+-- Captures Alchemy Transmute cooldowns (Legionite 47h, Arcanite 47h, Undeath->Water 23h, Lesser 1h),
+-- Gold, and Tarnished Undermine Reals. Handles WoW's 32-bit GetTime() wraparound (~49.7d) cleanly.
 
 WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
 
+local ADDON_VERSION = "1.0.2"
+local UNDERMINE_REAL_CURRENCY_ID = 3469
+local UNDERMINE_REAL_ITEM_ID = 226404
+local UINT32_SEC = 4294967.296      -- 2^32 / 1000 (WoW 32-bit ms clock wraparound)
+local MAX_GREATER_SEC = 48 * 3600   -- Forever Greater Transmutes are 47h (1.958d)
+local MAX_LESSER_SEC = 2 * 3600     -- Forever Lesser Transmutes are 1h
+
 local GREATER_TRANSMUTES = {
-  { id = 1317279, name = "Legionite" },
-  { id = 17187,   name = "Arcanite" },
+  { id = 1317279, name = "Legionite Bar" },
+  { id = 17187,   name = "Arcanite Bar" },
   { id = 17560,   name = "Undeath -> Water" },
   { id = 17561,   name = "Water -> Air" },
   { id = 17562,   name = "Life -> Earth" },
@@ -28,23 +34,51 @@ local function EscapeJson(str)
   return str
 end
 
-local function SafeGetSpellRemaining(spellId)
+local function FormatSec(sec)
+  if not sec or sec <= 0 then return "READY" end
+  local h = math.floor(sec / 3600)
+  local m = math.floor((sec % 3600) / 60)
+  return string.format("%dh %dm", h, m)
+end
+
+local function UnwrapRemaining(rawRem, maxAllowed)
+  if type(rawRem) ~= "number" then return 0 end
+  local rem = rawRem
+  if rem > maxAllowed and rem > (UINT32_SEC - 72 * 3600) then
+    rem = rem - UINT32_SEC
+  end
+  if rem > 30 and rem <= maxAllowed then
+    return math.floor(rem)
+  end
+  return 0
+end
+
+local function SafeGetSpellRemaining(spellId, maxAllowed)
   if InCombatLockdown and InCombatLockdown() then return 0 end
   local ok, rem = pcall(function()
+    local now = GetTime()
+    local start, duration = 0, 0
     if C_Spell and C_Spell.GetSpellCooldown then
       local info = C_Spell.GetSpellCooldown(spellId)
-      if info and info.startTime and info.duration and info.startTime > 0 and info.duration > 30 then
-        local left = (info.startTime + info.duration) - GetTime()
-        if left > 0 then return math.floor(left) end
+      if info and type(info.startTime) == "number" and type(info.duration) == "number" then
+        start = info.startTime
+        duration = info.duration
       end
-      return 0
     elseif GetSpellCooldown then
-      local start, duration = GetSpellCooldown(spellId)
-      if start and duration and start > 0 and duration > 30 then
-        local left = (start + duration) - GetTime()
-        if left > 0 then return math.floor(left) end
+      local s, d = GetSpellCooldown(spellId)
+      if type(s) == "number" and type(d) == "number" then
+        start = s
+        duration = d
       end
-      return 0
+    end
+
+    if start > 0 and duration > 30 then
+      -- Fix WoW 32-bit unsigned ms timer wraparound when cooldown started before OS reboot
+      if start > (now + 60) then
+        start = start - UINT32_SEC
+      end
+      local left = (start + duration) - now
+      return UnwrapRemaining(left, math.min(maxAllowed, duration + 60))
     end
     return 0
   end)
@@ -54,24 +88,41 @@ local function SafeGetSpellRemaining(spellId)
   return 0
 end
 
+local function ClassifyTransmuteName(rawName)
+  local clean = tostring(rawName or ""):gsub("^Transmute:%s*", "")
+  local low = clean:lower()
+  if low:find("iron") or low:find("mithril") then
+    return "lesser", clean
+  end
+  return "greater", clean
+end
+
 local function ScanTradeSkillCooldowns()
   local gRem, gName, lRem, lName = 0, "", 0, ""
   if InCombatLockdown and InCombatLockdown() then return gRem, gName, lRem, lName end
 
-  -- Classic TradeSkill API
+  -- 1. Modern Mainline / WoW Forever C_TradeSkillUI API (primary)
   pcall(function()
-    if GetNumTradeSkills and GetTradeSkillInfo and GetTradeSkillCooldown then
-      local n = GetNumTradeSkills() or 0
-      for i = 1, n do
-        local name, skillType = GetTradeSkillInfo(i)
-        if name and skillType ~= "header" and name:lower():find("transmute:") then
-          local cd = GetTradeSkillCooldown(i)
-          if type(cd) == "number" and cd > 30 then
-            local clean = name:gsub("^Transmute:%s*", "")
-            if clean:lower():find("iron") or clean:lower():find("mithril") then
-              if cd > lRem then lRem = math.floor(cd); lName = clean end
+    if C_TradeSkillUI and C_TradeSkillUI.GetRecipeInfo and C_TradeSkillUI.GetRecipeCooldown then
+      local ids = nil
+      if C_TradeSkillUI.GetAllRecipeIDs then
+        ids = C_TradeSkillUI.GetAllRecipeIDs()
+      end
+      if (not ids or #ids == 0) and C_TradeSkillUI.GetFilteredRecipeIDs then
+        ids = C_TradeSkillUI.GetFilteredRecipeIDs()
+      end
+      if type(ids) == "table" then
+        for _, rid in ipairs(ids) do
+          local info = C_TradeSkillUI.GetRecipeInfo(rid)
+          if info and info.name and info.name:lower():find("transmute:") then
+            local rawCd = C_TradeSkillUI.GetRecipeCooldown(rid)
+            local bucket, clean = ClassifyTransmuteName(info.name)
+            if bucket == "lesser" then
+              local cd = UnwrapRemaining(rawCd, MAX_LESSER_SEC)
+              if cd > lRem then lRem = cd; lName = clean end
             else
-              if cd > gRem then gRem = math.floor(cd); gName = clean end
+              local cd = UnwrapRemaining(rawCd, MAX_GREATER_SEC)
+              if cd > gRem then gRem = cd; gName = clean end
             end
           end
         end
@@ -79,41 +130,65 @@ local function ScanTradeSkillCooldowns()
     end
   end)
 
-  -- Modern 12.x C_TradeSkillUI API fallback
-  pcall(function()
-    if C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo and C_TradeSkillUI.GetRecipeCooldown then
-      local ids = C_TradeSkillUI.GetAllRecipeIDs()
-      if type(ids) == "table" then
-        for _, rid in ipairs(ids) do
-          local info = C_TradeSkillUI.GetRecipeInfo(rid)
-          if info and info.name and info.name:lower():find("transmute:") then
-            local cd = C_TradeSkillUI.GetRecipeCooldown(rid)
-            if type(cd) == "number" and cd > 30 then
-              local clean = info.name:gsub("^Transmute:%s*", "")
-              if clean:lower():find("iron") or clean:lower():find("mithril") then
-                if cd > lRem then lRem = math.floor(cd); lName = clean end
-              else
-                if cd > gRem then gRem = math.floor(cd); gName = clean end
-              end
+  -- 2. Legacy Classic TradeSkill API fallback
+  if gRem == 0 and lRem == 0 then
+    pcall(function()
+      if GetNumTradeSkills and GetTradeSkillInfo and GetTradeSkillCooldown then
+        local n = GetNumTradeSkills() or 0
+        for i = 1, n do
+          local name, skillType = GetTradeSkillInfo(i)
+          if name and skillType ~= "header" and name:lower():find("transmute:") then
+            local rawCd = GetTradeSkillCooldown(i)
+            local bucket, clean = ClassifyTransmuteName(name)
+            if bucket == "lesser" then
+              local cd = UnwrapRemaining(rawCd, MAX_LESSER_SEC)
+              if cd > lRem then lRem = cd; lName = clean end
+            else
+              local cd = UnwrapRemaining(rawCd, MAX_GREATER_SEC)
+              if cd > gRem then gRem = cd; gName = clean end
             end
           end
         end
       end
-    end
-  end)
+    end)
+  end
 
   return gRem, gName, lRem, lName
 end
 
 local function GetUndermineReals()
   local total = 0
-  -- 1. Check Currency API
+
+  -- 1. Direct Currency ID lookup (WoW Forever Currency ID 3469)
+  pcall(function()
+    if C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
+      local info = C_CurrencyInfo.GetCurrencyInfo(UNDERMINE_REAL_CURRENCY_ID)
+      if info and type(info.quantity) == "number" and info.quantity > 0 then
+        total = info.quantity
+      end
+    end
+  end)
+  if total > 0 then return total end
+
+  -- 2. Direct Bag/Bank Item Count lookup (WoW Forever Item ID 226404)
+  pcall(function()
+    if C_Item and C_Item.GetItemCount then
+      local cnt = C_Item.GetItemCount(UNDERMINE_REAL_ITEM_ID, true)
+      if type(cnt) == "number" and cnt > 0 then total = cnt end
+    elseif GetItemCount then
+      local cnt = GetItemCount(UNDERMINE_REAL_ITEM_ID, true)
+      if type(cnt) == "number" and cnt > 0 then total = cnt end
+    end
+  end)
+  if total > 0 then return total end
+
+  -- 3. Currency list name scan fallback
   pcall(function()
     if C_CurrencyInfo and C_CurrencyInfo.GetCurrencyListSize and C_CurrencyInfo.GetCurrencyListInfo then
       local n = C_CurrencyInfo.GetCurrencyListSize() or 0
       for i = 1, n do
         local info = C_CurrencyInfo.GetCurrencyListInfo(i)
-        if info and info.name and info.name:lower():find("undermine real") and info.quantity then
+        if info and info.name and info.name:lower():find("undermine real") and type(info.quantity) == "number" then
           total = info.quantity
           break
         end
@@ -122,20 +197,21 @@ local function GetUndermineReals()
   end)
   if total > 0 then return total end
 
-  -- 2. Check Bag item count (Classic/Forever bag item fallback)
+  -- 4. Bag name scan fallback
   pcall(function()
     if C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo then
       for bag = 0, 4 do
         local slots = C_Container.GetContainerNumSlots(bag) or 0
         for slot = 1, slots do
           local info = C_Container.GetContainerItemInfo(bag, slot)
-          if info and info.itemName and info.itemName:lower():find("undermine real") then
+          if info and (info.itemID == UNDERMINE_REAL_ITEM_ID or (info.itemName and info.itemName:lower():find("undermine real"))) then
             total = total + (info.stackCount or 1)
           end
         end
       end
     end
   end)
+
   return total
 end
 
@@ -148,39 +224,45 @@ local function CaptureSnapshot()
   local gold = math.floor((GetMoney() or 0) / 10000)
   local reals = GetUndermineReals()
 
-  -- Preserve previously detected readyAt timestamps if trade skill window isn't open right now
+  WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
   local prev = WoWForeverHubSyncDB.last or {}
   local gRem, gName = 0, ""
   local lRem, lName = 0, ""
 
-  -- Check direct spell cooldowns
+  -- Direct spell cooldown scan (with 32-bit wraparound fix)
   for _, sp in ipairs(GREATER_TRANSMUTES) do
-    local r = SafeGetSpellRemaining(sp.id)
+    local r = SafeGetSpellRemaining(sp.id, MAX_GREATER_SEC)
     if r > gRem then gRem = r; gName = sp.name end
   end
   for _, sp in ipairs(LESSER_TRANSMUTES) do
-    local r = SafeGetSpellRemaining(sp.id)
+    local r = SafeGetSpellRemaining(sp.id, MAX_LESSER_SEC)
     if r > lRem then lRem = r; lName = sp.name end
   end
 
-  -- Check open TradeSkill window
+  -- Open profession window scan
   local tsGRem, tsGName, tsLRem, tsLName = ScanTradeSkillCooldowns()
   if tsGRem > gRem then gRem = tsGRem; gName = tsGName end
   if tsLRem > lRem then lRem = tsLRem; lName = tsLName end
 
-  -- Fallback to stored future timestamp if API didn't expose it while Alchemy window is closed
+  -- Preserve valid stored future timer ONLY if within realistic max bounds (purges any old 50d bug!)
   local gReadyAt = (gRem > 0) and (nowSec + gRem) or 0
   if gReadyAt == 0 and prev.greaterReadyAt and prev.greaterReadyAt > nowSec then
-    gReadyAt = prev.greaterReadyAt
-    gName = prev.greaterType or "Greater"
-    gRem = gReadyAt - nowSec
+    local validRem = UnwrapRemaining(prev.greaterReadyAt - nowSec, MAX_GREATER_SEC)
+    if validRem > 0 then
+      gReadyAt = nowSec + validRem
+      gName = prev.greaterType or "Greater"
+      gRem = validRem
+    end
   end
 
   local lReadyAt = (lRem > 0) and (nowSec + lRem) or 0
   if lReadyAt == 0 and prev.lesserReadyAt and prev.lesserReadyAt > nowSec then
-    lReadyAt = prev.lesserReadyAt
-    lName = prev.lesserType or "Lesser"
-    lRem = lReadyAt - nowSec
+    local validRem = UnwrapRemaining(prev.lesserReadyAt - nowSec, MAX_LESSER_SEC)
+    if validRem > 0 then
+      lReadyAt = nowSec + validRem
+      lName = prev.lesserType or "Lesser"
+      lRem = validRem
+    end
   end
 
   local json = string.format(
@@ -217,15 +299,18 @@ end
 local copyFrame = nil
 local function ShowCopyPopup(jsonStr, summaryText)
   if not copyFrame then
-    copyFrame = CreateFrame("Frame", "WoWForeverHubCopyFrame", UIParent, "BackdropTemplate")
-    copyFrame:SetSize(480, 175)
+    local template = BackdropTemplateMixin and "BackdropTemplate" or nil
+    copyFrame = CreateFrame("Frame", "WoWForeverHubCopyFrame", UIParent, template)
+    copyFrame:SetSize(490, 178)
     copyFrame:SetPoint("CENTER")
-    copyFrame:SetBackdrop({
-      bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-      edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-      tile = true, tileSize = 32, edgeSize = 24,
-      insets = { left = 6, right = 6, top = 6, bottom = 6 }
-    })
+    if copyFrame.SetBackdrop then
+      copyFrame:SetBackdrop({
+        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+        tile = true, tileSize = 32, edgeSize = 24,
+        insets = { left = 6, right = 6, top = 6, bottom = 6 }
+      })
+    end
     copyFrame:SetMovable(true)
     copyFrame:EnableMouse(true)
     copyFrame:RegisterForDrag("LeftButton")
@@ -241,7 +326,7 @@ local function ShowCopyPopup(jsonStr, summaryText)
     copyFrame.sub:SetPoint("TOP", title, "BOTTOM", 0, -6)
 
     local editBox = CreateFrame("EditBox", nil, copyFrame, "InputBoxTemplate")
-    editBox:SetSize(430, 32)
+    editBox:SetSize(440, 32)
     editBox:SetPoint("CENTER", 0, -4)
     editBox:SetAutoFocus(true)
     editBox:SetScript("OnEscapePressed", function() copyFrame:Hide() end)
@@ -254,64 +339,76 @@ local function ShowCopyPopup(jsonStr, summaryText)
     closeBtn:SetScript("OnClick", function() copyFrame:Hide() end)
   end
 
-  copyFrame.sub:SetText(summaryText .. "  |  Press Ctrl+C, then paste in app!")
+  copyFrame.sub:SetText(summaryText .. "  |  Ctrl+C then paste in app")
   copyFrame.editBox:SetText(jsonStr)
   copyFrame:Show()
   copyFrame.editBox:SetFocus()
   copyFrame.editBox:HighlightText()
 end
 
-local function FormatSec(sec)
-  if sec <= 0 then return "READY" end
-  local h = math.floor(sec / 3600)
-  local m = math.floor((sec % 3600) / 60)
-  return string.format("%dh %dm", h, m)
-end
-
--- Event Listener
-local f = CreateFrame("Frame")
-f:RegisterEvent("PLAYER_LOGIN")
-f:RegisterEvent("PLAYER_LOGOUT")
-f:RegisterEvent("TRADE_SKILL_SHOW")
-f:RegisterEvent("TRADE_SKILL_UPDATE")
-f:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
-f:RegisterEvent("PLAYER_MONEY")
-f:RegisterEvent("CURRENCY_DISPLAY_UPDATE")
-
-f:SetScript("OnEvent", function(_, event, unit, _, spellId)
-  if event == "UNIT_SPELLCAST_SUCCEEDED" then
-    if unit ~= "player" then return end
-    -- Immediately stamp exact timer if player just cast a known transmute
-    local nowSec = time()
-    if spellId == 1317279 then
-      WoWForeverHubSyncDB.last = WoWForeverHubSyncDB.last or {}
-      WoWForeverHubSyncDB.last.greaterReadyAt = nowSec + (48 * 3600)
-      WoWForeverHubSyncDB.last.greaterType = "Legionite"
-    elseif spellId == 17187 then
-      WoWForeverHubSyncDB.last = WoWForeverHubSyncDB.last or {}
-      WoWForeverHubSyncDB.last.greaterReadyAt = nowSec + (48 * 3600)
-      WoWForeverHubSyncDB.last.greaterType = "Arcanite"
-    elseif spellId == 17560 then
-      WoWForeverHubSyncDB.last = WoWForeverHubSyncDB.last or {}
-      WoWForeverHubSyncDB.last.greaterReadyAt = nowSec + (23 * 3600)
-      WoWForeverHubSyncDB.last.greaterType = "Undeath -> Water"
-    elseif spellId == 11479 or spellId == 11480 then
-      WoWForeverHubSyncDB.last = WoWForeverHubSyncDB.last or {}
-      WoWForeverHubSyncDB.last.lesserReadyAt = nowSec + 3600
-      WoWForeverHubSyncDB.last.lesserType = "Lesser"
-    end
-  end
-  CaptureSnapshot()
-end)
-
+-- Register slash command FIRST
 SLASH_WOWHUBSYNC1 = "/hub"
-SlashCmdList["WOWHUBSYNC"] = function()
+SlashCmdList["WOWHUBSYNC"] = function(msg)
+  local cmd = tostring(msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
   local json, gRem, gName, lRem, gold, reals = CaptureSnapshot()
   if not json then
     print("|cffff6666WoW Forever Hub Sync:|r Exit combat first, then run /hub.")
     return
   end
   local gLabel = (gRem > 0) and ((gName ~= "" and gName or "Greater") .. ": " .. FormatSec(gRem)) or "Greater Xmute: READY"
+  if cmd == "debug" then
+    print("|cff38bdf8WoW Forever Hub Sync v" .. ADDON_VERSION .. " Debug:|r " .. gLabel .. " | Lesser: " .. FormatSec(lRem) .. " | Gold: " .. gold .. "g | Reals: " .. reals .. " | GetTime=" .. math.floor(GetTime()))
+    return
+  end
   local summary = string.format("%s | Gold: %dg | Reals: %d", gLabel, gold, reals)
   ShowCopyPopup(json, summary)
 end
+
+-- Guarded Event Registration
+local f = CreateFrame("Frame")
+local EVENTS = {
+  "PLAYER_LOGIN",
+  "PLAYER_ENTERING_WORLD",
+  "PLAYER_LOGOUT",
+  "TRADE_SKILL_SHOW",
+  "TRADE_SKILL_LIST_UPDATE",
+  "TRADE_SKILL_DATA_SOURCE_CHANGED",
+  "UNIT_SPELLCAST_SUCCEEDED",
+  "PLAYER_MONEY",
+  "CURRENCY_DISPLAY_UPDATE",
+  "BAG_UPDATE_DELAYED"
+}
+
+for _, evt in ipairs(EVENTS) do
+  pcall(f.RegisterEvent, f, evt)
+end
+
+local greeted = false
+f:SetScript("OnEvent", function(_, event, unit, _, spellId)
+  if event == "UNIT_SPELLCAST_SUCCEEDED" then
+    if unit ~= "player" then return end
+    local nowSec = time()
+    WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
+    WoWForeverHubSyncDB.last = WoWForeverHubSyncDB.last or {}
+    if spellId == 1317279 then
+      WoWForeverHubSyncDB.last.greaterReadyAt = nowSec + (47 * 3600)
+      WoWForeverHubSyncDB.last.greaterType = "Legionite Bar"
+    elseif spellId == 17187 then
+      WoWForeverHubSyncDB.last.greaterReadyAt = nowSec + (47 * 3600)
+      WoWForeverHubSyncDB.last.greaterType = "Arcanite Bar"
+    elseif spellId == 17560 then
+      WoWForeverHubSyncDB.last.greaterReadyAt = nowSec + (23 * 3600)
+      WoWForeverHubSyncDB.last.greaterType = "Undeath -> Water"
+    elseif spellId == 11479 or spellId == 11480 then
+      WoWForeverHubSyncDB.last.lesserReadyAt = nowSec + 3600
+      WoWForeverHubSyncDB.last.lesserType = "Lesser"
+    end
+  end
+
+  local json, gRem, gName, _, gold, reals = CaptureSnapshot()
+  if event == "PLAYER_LOGIN" and not greeted then
+    greeted = true
+    local gStr = (gRem and gRem > 0) and ((gName ~= "" and gName or "Greater") .. " CD: " .. FormatSec(gRem)) or "Xmute: READY"
+    print(string.format("|cff38bdf8WoW Forever Hub Sync v%s loaded.|r %s | %dg | %d Reals — type |cfff5c451/hub|r or |cfff5c451/reload|r", ADDON_VERSION, gStr, gold or 0, reals or 0))
+  end
+end)

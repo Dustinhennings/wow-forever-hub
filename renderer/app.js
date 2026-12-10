@@ -644,6 +644,21 @@ function launchMythicSimWithCopy() {
 /* ============================================================================
    TRANSMUTE COOLDOWN TRACKER
    ============================================================================ */
+const WOW_UINT32_MS = 4294967296; // 2^32 ms (~49d 17h 2m 47s) WoW GetTime() wraparound
+
+function sanitizeReadyAtMs(readyAtMs, maxHours) {
+  let ts = Number(readyAtMs) || 0;
+  if (!ts) return 0;
+  const now = Date.now();
+  const maxMs = maxHours * 3600000;
+  // Auto-unwrap any 32-bit GetSpellCooldown wraparound (fixes 50-day bug immediately!)
+  if (ts - now > maxMs && ts - now > (WOW_UINT32_MS - 72 * 3600000)) {
+    ts -= WOW_UINT32_MS;
+  }
+  if (ts <= now || ts - now > maxMs) return 0;
+  return ts;
+}
+
 function startGreaterXmute(label, hours) {
   if (!state.transmutes) state.transmutes = { greaterReadyAt: 0, greaterType: "", lesserReadyAt: 0 };
   state.transmutes.greaterReadyAt = Date.now() + hours * 3600000;
@@ -712,8 +727,8 @@ function applyWowHubSyncPayload(data, isAuto = false) {
   if (typeof data.gold === "number" && data.gold >= 0) state.character.gold = data.gold;
   if (typeof data.reals === "number" && data.reals >= 0) state.character.reals = Math.min(250, data.reals);
 
-  const gReadyMs = data.greaterReadyAt ? Number(data.greaterReadyAt) * 1000 : 0;
-  const lReadyMs = data.lesserReadyAt ? Number(data.lesserReadyAt) * 1000 : 0;
+  const gReadyMs = sanitizeReadyAtMs(data.greaterReadyAt ? Number(data.greaterReadyAt) * 1000 : 0, 50);
+  const lReadyMs = sanitizeReadyAtMs(data.lesserReadyAt ? Number(data.lesserReadyAt) * 1000 : 0, 3);
 
   state.transmutes.greaterReadyAt = gReadyMs > Date.now() ? gReadyMs : 0;
   state.transmutes.greaterType = gReadyMs > Date.now() ? (data.greaterType || "Greater Transmute") : "";
@@ -818,7 +833,7 @@ function updateTransmuteUI() {
     }
     if (gBox) gBox.classList.add("ready");
     if (gTimer) gTimer.textContent = "READY NOW";
-    if (gSub) gSub.textContent = "Legionite (48h), Arcanite (48h) & Undeath→Water (23h) share this cooldown in WoW: Forever.";
+    if (gSub) gSub.textContent = "Legionite (47h), Arcanite (47h) & Undeath→Water (23h) share this cooldown in WoW: Forever.";
     if (chipBtn) { chipBtn.classList.add("live"); chipBtn.classList.remove("gold"); }
     if (chipTxt) chipTxt.textContent = "Ready";
   } else {
@@ -1841,7 +1856,12 @@ async function init() {
       ...loaded,
       bossKills: loaded.bossKills || {},
       bossNotes: loaded.bossNotes || {},
-      transmutes: { ...defaultState().transmutes, ...(loaded.transmutes || {}) },
+      transmutes: {
+        ...defaultState().transmutes,
+        ...(loaded.transmutes || {}),
+        greaterReadyAt: sanitizeReadyAtMs(loaded.transmutes && loaded.transmutes.greaterReadyAt, 50),
+        lesserReadyAt: sanitizeReadyAtMs(loaded.transmutes && loaded.transmutes.lesserReadyAt, 3)
+      },
       weeklyQuests: { ...defaultState().weeklyQuests, ...(loaded.weeklyQuests || {}) },
       character: {
         ...defaultState().character,
