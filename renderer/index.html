@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.3.1</span>
+        <span class="ver-pill" id="appVersionBadge">v1.3.2</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -350,7 +350,10 @@
                   <button class="pill-tab" onclick="setBossFilter('remaining', this)">Remaining</button>
                   <button class="pill-tab" onclick="setBossFilter('killed', this)">Killed</button>
                 </div>
-                <span style="font-size:11.5px;color:var(--muted);">Sourced from Dec 9–10 live logs &amp; guides · Click <strong>✨ Ask Gemini</strong> on any boss for fresh hotfixes/tech</span>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                  <button class="bar-btn gold" onclick="quickCopyActiveRaid()" title="Copy all visible bosses in this raid to clipboard (Discord format)">📋 Copy All Bosses</button>
+                  <button class="bar-btn accent" onclick="openRaidExportModal(null)" title="Open Raid Strat Exporter (Discord, WoW /raid chat lines, TL;DR &amp; filters)">📤 Export Raid Strats...</button>
+                </div>
               </div>
               <div class="boss-grid" id="bossGrid"></div>
             </div>
@@ -1052,6 +1055,64 @@
           <button type="submit" class="bar-btn green">Add Target</button>
         </div>
       </form>
+    </div>
+  </div>
+
+
+  <!-- MODAL: RAID STRAT EXPORTER (Per-Boss & Full-Raid — Discord, WoW /raid Chat & TL;DR) -->
+  <div class="modal-backdrop" id="raidExportModal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <h3 id="reModalTitle">📤 Export Raid Strats</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field">
+            <label>Export Scope</label>
+            <select id="reScopeSelect" onchange="refreshRaidExportPreview()"></select>
+          </div>
+          <div class="field">
+            <label>Format</label>
+            <div class="pill-tabs" style="width:100%;justify-content:space-between;">
+              <button type="button" class="pill-tab active accent" id="reFmt-discord" onclick="setRaidExportFormat('discord')">Discord Markdown</button>
+              <button type="button" class="pill-tab gold" id="reFmt-wow" onclick="setRaidExportFormat('wow')">WoW /raid Chat</button>
+              <button type="button" class="pill-tab green" id="reFmt-tldr" onclick="setRaidExportFormat('tldr')">Compact TL;DR</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="export-checks-row">
+          <label><input type="checkbox" id="reIncMechanics" checked onchange="refreshRaidExportPreview()" /> Raid Mechanics &amp; Trash</label>
+          <label><input type="checkbox" id="reIncConsumes" checked onchange="refreshRaidExportPreview()" /> Consumables</label>
+          <label><input type="checkbox" id="reIncDanger" checked onchange="refreshRaidExportPreview()" /> Watch Out / Traps</label>
+          <label><input type="checkbox" id="reIncHoly" checked onchange="refreshRaidExportPreview()" /> Healer / Priest Tips</label>
+          <label><input type="checkbox" id="reIncNotes" checked onchange="refreshRaidExportPreview()" /> My Custom Notes</label>
+          <label id="reOnlyRemWrap"><input type="checkbox" id="reOnlyRemaining" onchange="refreshRaidExportPreview()" /> Only Unkilled</label>
+          <label id="reSkipLockWrap"><input type="checkbox" id="reSkipLocked" checked onchange="refreshRaidExportPreview()" /> Skip Rep-Locked</label>
+        </div>
+
+        <div class="export-stats-bar">
+          <span id="reStatsLine">0 characters</span>
+          <div id="reChunkBar" class="export-chunk-bar"></div>
+        </div>
+
+        <div id="reTextPreviewWrap" class="field">
+          <label>Ready-to-Paste Preview</label>
+          <textarea id="rePreviewText" rows="13" readonly style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.45;"></textarea>
+        </div>
+
+        <div id="reWowLinesWrap" style="display:none;">
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px;">
+            Every line is auto-capped under <strong style="color:var(--gold);">240 characters</strong> so WoW never truncates it. Click any line to copy it straight for <code>/raid</code> or <code>/rw</code>!
+          </div>
+          <div id="reWowLinesMount" class="wow-chat-lines"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Close</button>
+        <button type="button" class="bar-btn green" onclick="copyCurrentRaidExport()">📋 Copy Full Export</button>
+      </div>
     </div>
   </div>
 

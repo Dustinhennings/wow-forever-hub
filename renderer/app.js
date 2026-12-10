@@ -1,4 +1,6 @@
 
+const RENDERER_VERSION = "1.3.2";
+
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
   shadow: `( Pawn: v1: "Forever-Priest-Shadow-P1": Class=Priest, Spec=Shadow, HitRating=1.18, SpellDamage=1.00, ShadowSpellDamage=1.00, CritRating=0.91, HasteRating=0.63, Intellect=0.25, Mp5=0.10, Spirit=0.05, Stamina=0.05 )`
@@ -245,13 +247,13 @@ const IN_DEMAND_ROTATIONS = {
 };
 
 /* ============================================================================
-   PHASE 1 RAID PREP DATA
+   PHASE 1 RAID PREP DATA (Merged Live Dec 9-10 Kill Logs + Guild Route Notes)
    ============================================================================ */
 const RAIDS = {
   barrow: {
     name: "Barrow Deeps",
     subtitle: "10-Player · 8 Bosses (5 Open Now + 3 Watchers Rep Locked) · Tier 1 Drops · World Buffs Dropped on Entry",
-    desc: "3 Entrances: Mount Hyjal (/way 70.0 62.0), Winterspring Ruins of Kel'Theril (Watchers QM Nelanna Keeneye), and behind Varrox Bleakhoof in Blackmaw Hold. The 5 open bosses drop Corrupted Shards tied to the Brooch of the Wardens (Honored Watchers) for Vord'anaar Prison.",
+    desc: "3 Entrances: Mount Hyjal (/way 70.0 62.0), Winterspring Ruins of Kel'Theril (/way 50 47, Watchers QM Nelanna Keeneye), and portal behind Varrox Bleakhoof in Blackmaw Hold. The 5 open bosses drop Corrupted Shards combined with Honored Watchers rep (Brooch of the Wardens) to open Vord'anaar Prison.",
     wayCmd: "/way Mount Hyjal 70.0 62.0 Barrow Deeps Entrance",
     wayLabel: "Copy Hyjal Entrance /way",
     links: [
@@ -261,20 +263,148 @@ const RAIDS = {
       { label: "YouTube Clears", url: "https://www.youtube.com/results?search_query=wow+forever+barrow+deeps+raid+guide" }
     ],
     bosses: [
-      { id: "bd_chillhowl", name: "1. Chillhowl", status: "open", tag: "Open · 3–5m Kill", holy: "Heavy spot-heal on active tank after Rime Slam (Bitter Cold tank swap). Keep raid topped so Stalagmite Upheaval never one-shots low players; AoE heal during Frigid Squall + Blizzard.", danger: "Frigid Squall pulls players in for 10s then casts Furious Smash (20-yd blast + ice puddle) — run >20 yds away before cast ends! Stay 5+ yds spread for Snowlder Toss & Stalagmites.", guideUrl: "https://www.method.gg/wow-forever/raids/the-barrow-deeps/chillhowl", guideLabel: "Method Guide" },
-      { id: "bd_well", name: "2. Well of Sorrow", status: "open", tag: "Open · ~3:50 Kill", holy: "High sustained raid-wide healing check: Power Overwhelming accounts for ~50% of damage taken and is the #1 applied debuff in logged kills. Keep Renew/PoM rolling and pre-cast Prayer of Healing on spikes.", danger: "Watch overlapping Power Overwhelming debuff stacks and spot-heal targets dropping below 60% immediately.", guideUrl: "https://www.method.gg/wow-forever/raids", guideLabel: "Method Hub" },
-      { id: "bd_khalith", name: "3. Khalith the Dreadspinner", status: "open", tag: "Open · Shard Boss", holy: "Watch for spider/poison/web mechanics and tank spikes; keep Abolish Disease / Dispel Magic ready for cleanseable debuffs and maintain spread positioning.", danger: "Drops Corrupted Dreadspinner Shard toward the Brooch of the Wardens — click Ask Gemini for newly posted Method/log tech.", guideUrl: "https://www.method.gg/wow-forever/raids", guideLabel: "Method Hub" },
-      { id: "bd_tangleclaw", name: "4. Elder Tangleclaw", status: "open", tag: "Open · Shard Boss", holy: "Keep tank buffer high (PW:S + Renew + Greater Heal pre-casts) and watch for nature/root mechanics affecting melee or healers.", danger: "Drops Corrupted Tangleclaw Shard — check Timesaver logs or Ask Gemini as full boss breakdowns publish.", guideUrl: "https://www.method.gg/wow-forever/raids", guideLabel: "Method Hub" },
-      { id: "bd_amethrax", name: "5. Amethrax", status: "open", tag: "Open · ~3:30 Kill", holy: "Holy Priest is #1 in early healing logs (51% of top parses alongside Resto Druid 49%). Strong throughput & tank/raid recovery fight — pace mana for a clean 3.5-minute burn.", danger: "Drops the 5th Corrupted Shard (Amethrax). Bring Major Mana + Dark Runes so you finish strong.", guideUrl: "https://www.method.gg/wow-forever/raids", guideLabel: "Method Hub" },
-      { id: "bd_dellynar", name: "6. Del'lynar Songwood", status: "locked", tag: "Watchers Rep Door", holy: "Inside Vord'anaar Prison (behind the Brooch of the Wardens door). Expected to unlock after guilds reach Honored with The Watchers + collect the 5 Corrupted Shards.", danger: "No public kill logs yet — click Ask Gemini once guilds breach Vord'anaar Prison for fresh day-1 strats.", guideUrl: "https://timesaver.gg/guides/wow-forever/barrow-deeps", guideLabel: "Timesaver" },
-      { id: "bd_ravus", name: "7. Ravus and Darlissa", status: "locked", tag: "Watchers Rep Door", holy: "Dual-boss encounter inside Vord'anaar Prison. Expect split tank healing assignments and multi-target damage management once unlocked.", danger: "Behind the Brooch of the Wardens door — use Ask Gemini for live updates as soon as first kills post.", guideUrl: "https://timesaver.gg/guides/wow-forever/barrow-deeps", guideLabel: "Timesaver" },
-      { id: "bd_sonya", name: "8. Sonya Darkhallow", status: "locked", tag: "Final Boss · Locked", holy: "Final boss of Barrow Deeps. Plan full consumables, flasks, and raid CD rotation once your group unlocks the Vord'anaar Prison door.", danger: "Locked behind The Watchers reputation gate (~1+ week post-launch).", guideUrl: "https://timesaver.gg/guides/wow-forever/barrow-deeps", guideLabel: "Timesaver" }
+      {
+        id: "bd_chillhowl",
+        name: "1. Chillhowl",
+        wing: "Open Wing",
+        status: "open",
+        tag: "Open · 3–5m Kill",
+        consumes: "Frost Prot Pot (optional) · Natural Flask",
+        raidTips: [
+          "Tank near a wall so Snowdrift patches don't eat the room.",
+          "Rime Slam stacks Bitter Cold (+2% slam dmg/stack, never drops) — swap tanks around ~10 stacks and rotate Shield Wall / Last Stand late.",
+          "Stay 5+ yds spread for Stalagmites (~1.6k) and sidestep Snowlder Toss (~3k Frost; he turns toward target first).",
+          "Frigid Squall pulls everyone in for Blizzard then casts Furious Smash (20-yd blast + Snowdrift puddle) — run >20 yds away before cast ends, and tank drags him off the Snowdrift patch."
+        ],
+        holy: "Heavy spot-heal on active tank after Rime Slam spikes. Keep raid topped before Stalagmite Upheaval and heal through Frigid Squall + Blizzard pull-in.",
+        danger: "Getting caught inside the 20-yd Furious Smash blast or standing in Snowdrift patches (~1,250 Frost every 2s).",
+        guideUrl: "https://www.method.gg/wow-forever/raids/the-barrow-deeps/chillhowl",
+        guideLabel: "Method Guide"
+      },
+      {
+        id: "bd_tangleclaw",
+        name: "2. Elder Tangleclaw",
+        wing: "Open Wing",
+        status: "open",
+        tag: "Open · Totem Priority",
+        consumes: "Major Mana · Dark Runes",
+        raidTips: [
+          "1–2 tanks; spread ~5 yards apart so Chain Lightning doesn't bounce across the raid.",
+          "Drops 2 random totems at a time (single-target damage ONLY — no cleave/AoE). Strict kill order: Crushing Waters (on healer/melee) > Fire Totem > Wind Totem > Water Totem > Earth Totem > Boss.",
+          "Fire Totem pulses stacking Flame Nova (+20%/pulse); Wind Totem stacks boss attack speed (tank CDs); Water Totem traps a player in Crushing Waters (break bubble even if totem dies); Earth Totem adds vanish when totem dies.",
+          "At 30% HP he casts Totemic Resurgence, spawning ALL 4 totems at once — save DPS & healing cooldowns for 30%!"
+        ],
+        holy: "Keep the entire raid topped during Fire Totem pulses and focus-heal the tank during high Wind Totem Furious Assault stacks. Pop CDs if the other healer is trapped in Crushing Waters or at 30% Totemic Resurgence.",
+        danger: "Splitting DPS across both totems instead of hard-swapping in strict priority order, or wiping at the 30% 4-totem Resurgence.",
+        guideUrl: "https://www.method.gg/wow-forever/raids/the-barrow-deeps/elder-tangleclaw",
+        guideLabel: "Method Guide"
+      },
+      {
+        id: "bd_khalith",
+        name: "3. Khalith the Dreadspinner",
+        wing: "Open Wing",
+        status: "open",
+        tag: "Open · Twin Spiders",
+        consumes: "Greater Nature Prot Pot · Poison Cleanses",
+        trash: "Clear nearby Fungal Abominations (Curative Spores heals mobs 10% every 0.5s) before pulling.",
+        raidTips: [
+          "Two spiders linked via Life Mate: tank big spider (Broodweaver Arrax) and burn Arrax while keeping both spiders near each other so they die within seconds of each other.",
+          "Khalith cannot be tanked — she fixates a random player for 20s. Keep a slow on Khalith (Hamstring / Crippling / Frost Shock) and kite on clean floor away from Binding Webs.",
+          "If Khalith catches someone, they get cocooned in Coiled Gallows — DPS break cocoons immediately.",
+          "Ruinous Blight hits everyone (~2.3k Nature + 15s Poison DoT, 61% of raid dmg) — top up before casts and cure poison ASAP. Tank needs mitigation for Dreadful Pierce (~9.4k pre-mit)."
+        ],
+        holy: "Ruinous Blight is 61% of all raid damage — meet every cast at full health and coordinate Poison cleanses (Druid/Paladin/Shaman). Call out immediately if Khalith fixates you so the other healer covers Arrax's tank.",
+        danger: "Killing Arrax while Khalith still has high HP (she starts one-shotting the raid), or missing tank heals when a healer gets fixated.",
+        guideUrl: "https://talentsforever.com/raids/barrow-deeps/khalith-the-dreadspinner",
+        guideLabel: "Talents Forever"
+      },
+      {
+        id: "bd_well",
+        name: "4. Well of Sorrow",
+        wing: "Open Wing",
+        status: "open",
+        tag: "Open · 4-Min Hard Enrage",
+        consumes: "Frost Prot Pot · Max DPS Consumes",
+        raidTips: [
+          "Strict 4-minute hard enrage race (~1.1M HP): at 4:00 tanks get one-shot and Violent Swell wipes the raid.",
+          "Power Overwhelming gives the entire raid FREE mana/rage/energy + rising haste — burn full throttle!",
+          "Every 3s Power Overwhelming adds a stack that deals Frost damage to you AND everyone within 8 yards (~50% of raid dmg) — stay strictly 8+ yards spread!",
+          "Handle Corrupted Tears adds cleanly and heal through raid-wide Merciless Flood."
+        ],
+        holy: "Free-mana throughput race! Spam max-rank Prayer of Healing / Flash Heal / Renew without holding back, stay 8+ yds from allies so you don't splash Power Overwhelming stacks, and spot-heal anyone dropping below 60%.",
+        danger: "Clumping within 8 yards (doubles Power Overwhelming splash) or missing the 4:00 hard enrage timer.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/barrow-deeps",
+        guideLabel: "Timesaver Guide"
+      },
+      {
+        id: "bd_amethrax",
+        name: "5. Amethrax",
+        wing: "Open Wing",
+        status: "open",
+        tag: "Open · Tank Swap ~3:35",
+        consumes: "Arcane Prot Pot (optional) · Major Mana · Dark Runes",
+        raidTips: [
+          "Two tanks MUST swap after every Crystal Breaker (frontal cone + knockback applying Jagged Wounds, +50% damage on the next Breaker — #1 wipe cause).",
+          "Melee stay strictly behind boss to avoid Crystal Breaker cone/knockback.",
+          "Geode Pulse deals 45–53% of total raid damage (Arcane hit + 5s ticks) — stack healing before every pulse.",
+          "Push DPS cleanly to limit Unstable Amethyst spawns (typical kill ~3:30)."
+        ],
+        holy: "Top the raid BEFORE every Geode Pulse (half of all raid damage) and pre-cast Greater Heal on the tank eating Crystal Breaker. Pace mana cleanly for a 3.5-minute fight.",
+        danger: "A tank eating two Crystal Breakers in a row with Jagged Wounds (causes two-thirds of all wipes).",
+        guideUrl: "https://talentsforever.com/raids/barrow-deeps/amethrax",
+        guideLabel: "Talents Forever"
+      },
+      {
+        id: "bd_dellynar",
+        name: "6. Del'lynar Songwood",
+        wing: "Vord'anaar Prison",
+        status: "locked",
+        tag: "Watchers Rep Door",
+        raidTips: [
+          "Locked inside Vord'anaar Prison behind the Brooch of the Wardens door.",
+          "Unlock path: collect all 5 Corrupted Shards from open bosses → combine into Corrupted Gemstone → quest at Thera Duskwhisper (Winterspring) + Honored with The Watchers for Intricate Filigree."
+        ],
+        holy: "No public kill logs yet — click ✨ Ask Gemini once guilds unlock Vord'anaar Prison for day-1 tactics.",
+        danger: "Gated behind The Watchers reputation (~1+ week post-launch).",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/barrow-deeps",
+        guideLabel: "Timesaver"
+      },
+      {
+        id: "bd_ravus",
+        name: "7. Ravus and Darlissa",
+        wing: "Vord'anaar Prison",
+        status: "locked",
+        tag: "Watchers Rep Door",
+        raidTips: [
+          "Dual-boss encounter inside Vord'anaar Prison (behind the Brooch of the Wardens door).",
+          "Expect split tank assignments and coordinated multi-target damage once unlocked."
+        ],
+        holy: "Split tank healing coverage expected — click ✨ Ask Gemini as soon as first kills post.",
+        danger: "Gated behind The Watchers reputation door.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/barrow-deeps",
+        guideLabel: "Timesaver"
+      },
+      {
+        id: "bd_sonya",
+        name: "8. Sonya Darkhallow",
+        wing: "Vord'anaar Prison",
+        status: "locked",
+        tag: "Final Boss · Locked",
+        raidTips: [
+          "Final boss of The Barrow Deeps inside Vord'anaar Prison.",
+          "Bring full flasks, elixirs, and raid cooldown plans once your guild crafts the Brooch of the Wardens."
+        ],
+        holy: "Plan full mana/healing consumables and CD rotation once Vord'anaar Prison opens.",
+        danger: "Gated behind The Watchers reputation door.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/barrow-deeps",
+        guideLabel: "Timesaver"
+      }
     ]
   },
   hyjal: {
     name: "Hyjal Summit",
-    subtitle: "20-Player · 13 Bosses · 3 Branching Wings · Tier 1 + Legendary Healing Staff (Taldramir, the Whispering Wood)",
-    desc: "Entrance at Mount Hyjal peak near Nordrassil (/way 89 32 — fly to Summit of Eternity / Fayran Elthas). Opens with Bandalar, then splits into 3 wings before The Wild King. First full clear logged in 4h 23m on Dec 9–10.",
+    subtitle: "20-Player · 13 Bosses · 3 Branching Wings · Tier 1 + Legendary Healing Staff (Taldramir)",
+    desc: "Entrance at Mount Hyjal peak near Nordrassil (/way 89 32 — Summit of Eternity flight master). Ordered by live wing progression: Bandalar opener → Left Wing (Gloomlurker / Fish Pearl / Kathris) → Snow Wing (Anara / Minderel / Stillwind) → Middle Path (Decay / Battalion / Sylvestris) → Final Wing (Council / Nythus / Wild King).",
     wayCmd: "/way Mount Hyjal 89.0 32.0 Hyjal Summit Entrance",
     wayLabel: "Copy Summit Entrance /way",
     links: [
@@ -284,36 +414,304 @@ const RAIDS = {
       { label: "YouTube Clears", url: "https://www.youtube.com/results?search_query=wow+forever+hyjal+summit+raid+guide" }
     ],
     bosses: [
-      { id: "hs_bandalar", name: "1. Bandalar", status: "open", tag: "Opener · ~3:45 Kill", holy: "Opening ancient guardian before the 3 wings branch. Holy Priest makes up 38% of top-100 healer parses here. Straightforward opener to warm up healer assignments.", danger: "Watch tank spikes and keep Prayer of Mending bouncing on melee.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_gloomlurker", name: "2. Old Gloomlurker", status: "open", tag: "~2:30–4:50 Kill", holy: "Gruesome Wail is 45% of total raid damage taken alongside Writhing Agony — pre-position for Prayer of Healing and keep Renew rolling before Wail hits.", danger: "Renewing Fog heals him while he stands near it — tank must reposition him cleanly out of fog.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_gharalis", name: "3. Gharalis the Abyssal", status: "open", tag: "High Wipe Risk", holy: "Boiling Scream accounts for 55% of damage taken AND is the most-applied debuff — tied with Vicious Bite as #1 death cause in early kills! Heavy spot-healing + raid triage.", danger: "Logs show wipes as close as 0.01% — save Inner Focus + trinkets + Major Mana/Dark Rune for final 25%.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_decay", name: "4. Ancient of Decay", status: "open", tag: "~3–4m Kill", holy: "Cleanse Disease/Magic aggressively if debuffs ramp raid damage; keep steady Greater Heal / Renew efficiency on tanks.", danger: "Watch decay/nature puddles and stack/spread cues from your raid lead.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_battalion", name: "5. Time-Lost Battalion", status: "open", tag: "Longest Fight (5–7m)", holy: "Longest Hyjal Summit encounter (up to 7:15)! Heavy sustained melee/tank damage (32%+ of total damage). Downrank Greater Heal, use 5-second rule gaps, and chain Major Mana + Dark Runes early.", danger: "Running OOM at minute 5 is the main healer fail state — equip Spirit/MP5 gear and drink Greater Mageblood.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_sylvestris", name: "6. Sylvestris Dusksong", status: "open", tag: "~4:20 Kill", holy: "Consistent 4-minute fight; watch for dispel-heavy debuffs and keep ranged/healer group topped cleanly.", danger: "Click Ask Gemini for fresh log breakdowns as more 20-man kills upload.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_anara", name: "7. Anara Chillwind", status: "open", tag: "Major Progression Wall", holy: "One of the deadliest bosses on launch night (95 pulls / only 3 kills in early sample!). Stay strictly spread out and watch raid frames like a hawk for debuff removals.", danger: "Marks turn into stars and black holes on removal — stacking or careless dispelling wipes the raid!", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_minderel", name: "8. Elder Minderel", status: "open", tag: "Fire Burn Window", holy: "Crystallize freezes him in ice and makes him vulnerable to Fire damage — stabilize raid before/during freeze transitions so casters can pump safely.", danger: "Watch frost/shatter spikes on frozen targets or clustered melee.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_stillwind", name: "9. Tracker Stillwind", status: "open", tag: "Cleared Dec 9–10", holy: "Watch for sudden burst shots / bleeds or traps on random raid targets — Flash Heal + PW:S triage on targeted ranged/healers.", danger: "Click Ask Gemini or Timesaver for full hunter/pet mechanic details from opening-night logs.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_kathris", name: "10. Kathris the Haunted", status: "open", tag: "Area Fear · Fear Ward!", holy: "Confirmed Area Fear encounter! Keep Fear Ward on your main tank on cooldown, coordinate Tremor Totems, and stay out of fear range when possible.", danger: "Tank fear into raid breath/cleave or healer lockouts during heavy damage.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_council", name: "11. Council of Thorns", status: "open", tag: "Multi-Boss Council", holy: "Multi-tank / council fight — verify your assigned tank and keep Prayer of Mending bouncing across tanks & melee while watching interrupts.", danger: "Split healing coverage gaps when tanks move apart; stay alert for cross-room range fade on Danders Frames.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_nythus", name: "12. Nythus the Dreambound", status: "open", tag: "Dream Buff / Damage Amp", holy: "Unstable Dream boosts mana regen & haste BUT increases damage taken! Enjoy extra cast speed while watching allies with Unstable Dream who take bigger hits.", danger: "Emerald Stasis triggers Dreamless Waking (stun + burn phase) — coordinate burst healing around dream transitions.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" },
-      { id: "hs_wildking", name: "13. The Wild King", status: "open", tag: "Final Boss · T1 Chest!", holy: "Two-phase finale (Wild Form transformation) WITH Area Fear! Rotate Fear Ward on tanks on CD, pop Flask of Distilled Wisdom / Natural Swiftness, and save cooldowns for Wild Form.", danger: "Drops Corrupted Chestguard of the Sentinel (Priest Tier 1 token!). Manage mana across both phases.", guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit", guideLabel: "Timesaver Logs" }
+      {
+        id: "hs_bandalar",
+        name: "1. Bandalar",
+        wing: "Opener",
+        status: "open",
+        tag: "Opener · ~3:45 Kill",
+        trash: "After Bandalar: stealthed trash on the left side — you can drop down the cliff to skip several trash packs.",
+        raidTips: [
+          "Frontal cone (Wild Slash): never stand in front of the boss.",
+          "Adds (Force of Nature seeds bloom in 5s into Treants): off-tank picks them up, one Warrior keeps Demoralizing Shout on adds, DPS cleave fast.",
+          "Heaven's Wrath (cast): puts a debuff on 3 players that explodes for huge AoE on expiry/dispel — debuffed players run out to separate raid markers before it pops.",
+          "Kick Tranquility immediately; expect heavy melee splash from Thorns Aura (~38% of raid damage)."
+        ],
+        holy: "Keep everyone topped for Heaven's Wrath pops and prioritize heavy melee healing through Thorns Aura. Dispel Entangling Roots fast and keep Prayer of Mending bouncing on melee.",
+        danger: "Detonating Heaven's Wrath inside the raid, or letting Tranquility channel un-kicked.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_gloomlurker",
+        name: "2. Old Gloomlurker",
+        wing: "Left Wing",
+        status: "open",
+        tag: "Left Wing · DPS Race",
+        consumes: "Nature Prot Pot · Nature Resistance (Everlook trinket)",
+        raidTips: [
+          "Boss is invisible until close — let the tank find and pull first; tank with back to a tree for big knockback.",
+          "Mournful Blow wipes tank threat: off-tank must taunt/pick up immediately.",
+          "2 large high-HP adds: off-tank them away from the raid.",
+          "CRITICAL LOG FIX: Do NOT tunnel boss through Beseech the Mists — it spawns a Mist-Forgotten Horror (~75k HP) channeling Writhing Agony (~57% of raid dmg). Pull it away from boss (Renewing Fog heals 10%/sec near boss), kill it fast, then race the boss."
+        ],
+        holy: "Stand >30 yards out to completely dodge Gruesome Wail (~1.9k Physical AoE). Split healers into two assigned groups and prepare heavy AoE heals for ramping Writhing Agony.",
+        danger: "Ignoring the Mist-Forgotten Horror or letting Renewing Fog heal the boss/add at 10% HP/sec.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_gharalis",
+        name: "3. Gharalis the Abyssal",
+        wing: "Left Wing · Fish Area",
+        status: "open",
+        tag: "Pearl Event · High Wipe Risk",
+        trash: "Start Pearl Event: Hunter pet-pulls, players grab & dunk all 3 pearls in the dish within 1 min (standing on platform drops combat) to spawn the Beast. Post-fight: chase Banshee into stunnable trash (use Distract, Mind Soothe, Ranger stun volley).",
+        raidTips: [
+          "Boss A (The Beast, low HP): big platform AoE + knockback; killing it brings down the Banshee.",
+          "Boss B (The Banshee): P1 tank-and-spank; at ~60–70% she resurrects the Beast (repeats until Banshee hits ~40% and flees to end the fight).",
+          "Poison debuff from Beast ticks raid-wide: debuffed player jumps into the water immediately to cleanse, then runs back.",
+          "Dodge Rotting Spit acid pools (~900 Nature/sec), step out with Reeking Miasma, and burn hard during Unstable Possession (+20% damage taken)."
+        ],
+        holy: "Top everyone before Piercing Wail (8-second raid-wide stun) and triage Boiling Scream bleed (55% of raid damage / #1 death cause). Save Inner Focus + Major Mana / Dark Rune for final burn.",
+        danger: "Failing to jump in the water with the Poison debuff, or raid members dying during the 8s Piercing Wail stun.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_kathris",
+        name: "4. Kathris the Haunted",
+        wing: "Left Wing · Banshee",
+        status: "open",
+        tag: "Ghost Waves · Fear Ward!",
+        consumes: "Undead AD Trinket · Goblin Sappers · Dense Dynamite",
+        raidTips: [
+          "Tank boss on outer edge near raid markers; raid loose-stacks on markers (watch lethal shadow pools).",
+          "Tanks taunt-swap on tank debuff and Shrouding Bolt. After each ghost phase: decurse Tortured Mind immediately and kick Shriek.",
+          "3 Ghost Phases (she teleports mid): Soul Tether players run to markers and explode into ghosts walking to mid (wipe if they reach her). Slow, clump, and AoE down (Holy Wrath is huge).",
+          "Wave CDs: Set 1 = regular AoE | Set 2 = Sappers + big AoE CDs (DPS race before cast ends) | Set 3 = full rack (Sappers + Dynamite + all CDs). Hold stuns until clumped (no early DR); melee focus close adds (drop shadow pools on death)."
+        ],
+        holy: "DO NOT reflex-dispel Magic on Soul Rip — removing it damages you and spawns an extra Phantasm (reaching Kathris triggers raid-wide Malady). Save raid healing CDs for Haunt, and rotate Fear Ward / Tremor for Aura of Fear.",
+        danger: "Reflex-dispelling Soul Rip, early stuns putting ghosts on DR, or letting ghosts reach Kathris mid.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_anara",
+        name: "5. Anara Chillwind",
+        wing: "Snow Wing · Priestess",
+        status: "open",
+        tag: "Major Progression Wall",
+        consumes: "Shadow Prot Pot (for Singularity)",
+        trash: "Snow Area trash: Frost Giants do huge raid-wide damage — pull carefully and burst them down fast.",
+        raidTips: [
+          "Huge DPS race — play tightly as a group (boss inner ring, raid stacked/rotating together).",
+          "Starfall hits previous positions: rotate right right as the cast finishes.",
+          "Debuffs (Lunar / Umbral Mark): run left to the edge (20 yds out) BEFORE getting dispelled — they drop a slowing star (P1) or pulling black hole (P2) wherever removed.",
+          "Tank debuff: taunt swap; debuffed tank runs 20 yds away from raid before getting dispelled.",
+          "Transition: you can LOS under the ramp. Top raid for Lunar Cascade knockback and sprint out of lethal 15s Singularity pull."
+        ],
+        holy: "HOLD DISPELS until debuffed players reach the left edge (20 yds out) — dispelling Lunar/Umbral Marks in the stack drops stars/black holes on the raid! Top raid before Lunar Cascade knockback.",
+        danger: "Instant-dispelling Marks inside the group (causes instant wipes on 90%+ of night-1 pulls) or getting sucked into Singularity.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_minderel",
+        name: "6. Elder Minderel",
+        wing: "Snow Wing · Bear Boss",
+        status: "open",
+        tag: "Long Chaotic Fight",
+        consumes: "Arcane Prot Pot (smooths healer load)",
+        raidTips: [
+          "P1: Tank 2 Huntresses far outside the raid. Focus one until Lunar Rage → everyone moves away → swap to other Huntress & repeat.",
+          "Hostile Brown Bear melee one-shots people: Hunter kites it (slowable & stunnable) through BOTH P1 and P2.",
+          "Ranged DoT & kill channeling druids draining the friendly white bear while healers heal the white bear to 100%.",
+          "P2 (starts when white bear hits 100%): adds & brown bear kiting continue. White bear periodically freezes boss/adds (+25% Fire dmg taken). Tanks swap on Faerie Fire. Dodge Cyclone (stuns 6s & boomerangs back!)."
+        ],
+        holy: "Pump heals into the friendly white bear in P1 while stabilizing raid with Arcane Prot Pot. In P2, remove Enfeeble before its 10s expiry, let Poison cleansers handle Bloom, and dodge both passes of Cyclone.",
+        danger: "Getting hit by Cyclone's return boomerang (6s stun) or the kited Brown Bear catching a player.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_stillwind",
+        name: "7. Tracker Stillwind",
+        wing: "Snow Wing · Mountain Top",
+        status: "open",
+        tag: "Fire / Frost Modes",
+        raidTips: [
+          "Alternates Frost and Fire modes. Huge tank danger: auto-attacks proc ~3k Fire + Thrash multi-hits; tanks swap at 3 stacks of the Frost debuff.",
+          "Spread 360° around the boss (stay close enough to sidestep cones easily) — never stand in front (Cleave).",
+          "Move out of directional Multi-Shot ASAP and avoid Frost Traps.",
+          "Bird wind knockback pushes very far: angle against the wind — getting knocked outside the arena is instant death."
+        ],
+        holy: "Steady raid-wide Biting Chill ticks all fight (great for efficient group heals/Renew), plus immediate spot-healing on Serrated Barb bleeds and spiky tank Fire procs.",
+        danger: "Getting knocked outside the mountain arena by the Bird wind pushback, or eating a directional Multi-Shot.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_decay",
+        name: "8. Ancient of Decay",
+        wing: "Middle Path",
+        status: "open",
+        tag: "Space Preservation",
+        consumes: "Nature Prot Pot",
+        raidTips: [
+          "Grobbulus-style room-space fight. Drop permanent dispel debuffs (Mycosis) near existing pools — dispelling spawns a mushroom patch that re-applies the debuff.",
+          "Putrefaction (temporary debuff): debuffed players go left, raid runs right, then reset back to previous spot to preserve room space.",
+          "Tanks taunt-swap to reset stacking Breath debuff. Avoid brown mushrooms and run out of 5s Spore Explosion."
+        ],
+        holy: "Stand >40 yards out whenever possible to dodge Breath of Decay (~3.7k Nature + 60% Nature dmg taken). Wait until Mycosis targets reach the pool edge before casting Abolish/Cure Disease.",
+        danger: "Curing Mycosis in the middle of the raid (fills room with mushrooms) or eating Breath of Decay + Spore Explosion.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_battalion",
+        name: "9. Time-Lost Battalion",
+        wing: "Middle Path",
+        status: "open",
+        tag: "Longest Fight (5–7m)",
+        consumes: "Greater Mageblood · Major Mana · Dark Runes",
+        raidTips: [
+          "3-commander Third War gauntlet (longest Hyjal kill, 5–7+ min): push each boss cleanly to minimize overlaps.",
+          "1) Demon Hunter: AoE adds, drops fire under him, spread in demon form, push to 35% ASAP.",
+          "2) Giant (Basaltus): dodge directional Boulder Toss, prepare for Avalanche Wave raid knockup + adds.",
+          "3) Dragon (Astraea): Geddon-style bomb puddle debuff + absorb shield shooting dodgeable orbs; Demon Hunter returns at 45% (OT be ready!)."
+        ],
+        holy: "Marathon mana endurance test (32%+ tank/melee damage). Downrank Greater Heal, ride 5-second rule gaps, chain Major Mana + Dark Runes early, dispel Fel Kindling, and top raid for Avalanche Wave / Phasic Rend.",
+        danger: "Healers going OOM at minute 5, OT missing the Demon Hunter return at 45%, or blowing up Dragon bomb inside raid.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_sylvestris",
+        name: "10. Sylvestris Dusksong",
+        wing: "Middle Path",
+        status: "open",
+        tag: "Twin Shared HP · ~4:20",
+        raidTips: [
+          "Fights alongside Stormwraith sharing one health pool.",
+          "Elune's Grace reduces all damage on one of them by 99% — call target swaps out loud every time the shield moves.",
+          "Stay spread for Ricochet AoE and Storm Leap (~2.3k Nature + 10-yd 10s slow).",
+          "Swap to the gryphon when it comes down, watch heavy tank shots, and cleave cleanly once mounted."
+        ],
+        holy: "Keep ranged/healers spread to avoid chaining Ricochet and Storm Leap splash; spot-heal heavy tank shots and dispel debuffs promptly.",
+        danger: "Tunneling into the 99% DR Elune's Grace shield or clumping tightly for Storm Leap.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_council",
+        name: "11. Council of Thorns",
+        wing: "Final Wing",
+        status: "open",
+        tag: "4-Tank Druid Council",
+        consumes: "Major Mana · Dark Runes · Full Consumes",
+        raidTips: [
+          "Difficult 4-boss council (Sendariel, Starsong, Baelin, Mave) with shared HP — do NOT stack bosses.",
+          "Run 4 tanks: isolate Elder Sendariel so the raid outranges Hurricane; drag other bosses up the ramp (focus Ashleaf/priority kill target).",
+          "Assign a dedicated kicker on Mave, LOS casts using the pillar, and kite Treants at the bottom with slow traps + Mages."
+        ],
+        holy: "Brutal tank-damage fight across 4 split tanks! Lock in tank healing assignments before pull, watch range fade on Danders Frames across the ramp, and heal through Arcane Wrath / Starsurge.",
+        danger: "Bosses stacking together, missed Mave interrupts, or losing range/LOS on one of the 4 tanks.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_nythus",
+        name: "12. Nythus the Dreambound",
+        wing: "Final Wing",
+        status: "open",
+        tag: "Nature Res · Infinite Mana Window",
+        consumes: "Nature Prot Pot · Nature Resistance",
+        raidTips: [
+          "Tanks stand off to the side and swap on Breath at 2 stacks.",
+          "Rest of raid spreads out (C'Thun style, pairs/max trios) for Emerald Chain Lightning.",
+          "Kill Roots fast (stuns interrupt their cast). No hard enrage — early clears brought 6 healers.",
+          "At full energy: raid takes heavy AoE while Unstable Dream grants huge mana regen & haste (but increases damage taken); Emerald Stasis triggers stun + burn phase."
+        ],
+        holy: "Constant Nature damage (Rootbound Agony every 2s). Take advantage of Unstable Dream's massive mana/haste buff to blast heals, while watching allies with Unstable Dream who take amplified damage.",
+        danger: "Chaining Emerald Lightning through stacked clumps, letting Roots cast, or tank eating 3+ Breath stacks.",
+        guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
+        guideLabel: "Timesaver Logs"
+      },
+      {
+        id: "hs_wildking",
+        name: "13. The Wild King",
+        wing: "Final Wing · End Boss",
+        status: "open",
+        tag: "Final Boss · T1 Chest!",
+        consumes: "Nature Prot Pot · Flask of Distilled Wisdom / Natural Swiftness",
+        raidTips: [
+          "Valdrus Blackthorne (~7–9 min multi-form finale). Dreamfall ticks Nature damage on the whole raid every 2s (69% of total damage).",
+          "Tanks: call external CDs on Dire Laceration (30s bleed + 50% healing reduction — #1 tank-death cause).",
+          "Melee: step out of Assimilation pools immediately (they heal the boss!) and mind Savage Slam (15-yd 4s stun).",
+          "Ranged: spread for Chain Lightning and dodge/kite Convoke the Spirits Wild Spirits (#1 raid-wipe killer)."
+        ],
+        holy: "Relentless 8-minute healing marathon (Dreamfall = 69% of raid damage). Dispel Dreadful Screech (Magic), let Poison cleansers cure Malignancy, rotate Fear Ward on tanks, and pump heavy heals through Dire Laceration's -50% healing debuff.",
+        danger: "Wild Spirit blasts wiping ranged, melee letting Assimilation pools heal the boss, or tank dying during Dire Laceration.",
+        guideUrl: "https://talentsforever.com/raids/hyjal-summit/the-wild-king",
+        guideLabel: "Talents Forever"
+      }
     ]
   },
   onyxia: {
     name: "Onyxia's Lair",
     subtitle: "40-Player · 1 Boss (3 Phases) · 12-Min Enrage (Hotfixed Dec 10) · Drakefire Amulet Required in Bags",
-    desc: "Entrance in Dustwallow Marsh (/way 52.8 76.2). Drakefire Amulet only needs to be in your bags to enter (equip it for +15 FR). Retuned for WoW: Forever — fights run 8 to 10+ minutes, so mana discipline and Fire Resistance matter.",
+    desc: "Entrance in Dustwallow Marsh (/way 52.8 76.2). Drakefire Amulet only needs to be in your bags to enter (equip for +15 FR). Retuned for WoW: Forever — fights run 8 to 10+ minutes, so mana discipline, threat patience, and 135–160+ buffed FR matter.",
     wayCmd: "/way Dustwallow Marsh 52.8 76.2 Onyxia's Lair",
     wayLabel: "Copy Onyxia Entrance /way",
     links: [
+      { label: "Method Guide", url: "https://www.method.gg/wow-forever/raids/onyxias-lair/onyxia" },
       { label: "Timesaver Guide", url: "https://timesaver.gg/guides/wow-forever/onyxias-lair" },
       { label: "Timesaver Loot", url: "https://timesaver.gg/tools/wow-forever/bis/raids/onyxias-lair" },
       { label: "YouTube Forever Kills", url: "https://www.youtube.com/results?search_query=wow+forever+onyxia+raid+kill" }
     ],
     bosses: [
-      { id: "ony_p1", name: "Phase 1 — Ground (100% → 65%)", status: "open", tag: "Mana Conservation", holy: "Conserve mana aggressively — logged Forever kills run 8:40 to 10:14! Use downranked Greater Heal on the MT, avoid unnecessary overhealing, and pre-pot Greater Fire Protection Potion 1–2 min before pull.", danger: "Stay off Onyxia's head (Flame Breath / Wing Buffet) and tail (Tail Sweep knocks you into whelp eggs!). Never draw aggro on pull.", guideUrl: "https://timesaver.gg/guides/wow-forever/onyxias-lair", guideLabel: "Timesaver Guide" },
-      { id: "ony_p2", name: "Phase 2 — Airborne (65% → 40%)", status: "open", tag: "Hardest Healing Phase", holy: "Spread out across the room to minimize splash Fireball damage & threat wipes. Keep off-tanks alive gathering Whelps + elite Onyxian Lair Guards (12-yd Blast Nova), and have Fade + LIP ready if whelps snap onto you.", danger: "Deep Breath (reworked 5s cast): Check Onyxia's facing and move PERPENDICULAR to her flight path — don't blindly run to the closest wall!", guideUrl: "https://timesaver.gg/guides/wow-forever/onyxias-lair", guideLabel: "Timesaver Guide" },
-      { id: "ony_p3", name: "Phase 3 — Landing & Execute (40% → 0%)", status: "open", tag: "Fear Ward + Lava!", holy: "Put Fear Ward on your Main Tank on cooldown (every 30s!) for Bellowing Roar. Watch your own feet while casting — Bellowing Roar triggers Lava Eruptions from the floor cracks!", danger: "Give MT 3–5 seconds to establish threat on landing before heavy healing/DPS. Pop second GFPP, Major Mana & Dark Runes to close out the final 40%.", guideUrl: "https://timesaver.gg/guides/wow-forever/onyxias-lair", guideLabel: "Timesaver Guide" }
+      {
+        id: "ony_p1",
+        name: "Phase 1 — Ground (100% → 65%)",
+        wing: "Phase 1",
+        status: "open",
+        tag: "Mana Conservation",
+        consumes: "Pre-pot Greater Fire Prot Pot · 135–160+ Buffed FR",
+        raidTips: [
+          "MT tanks Onyxia at north wall facing away (back to wall for Wing Buffet); OT stays 2nd on threat for Knock Away threat drops.",
+          "Everyone else stands at her SIDES (melee between front/back feet; ranged/healers off left flank) — never front (Flame Breath / Cleave) or back (Tail Sweep knocks into Whelp Eggs!).",
+          "Let tanks build clean threat on pull, then burn cleanly to 65%."
+        ],
+        holy: "Conserve mana aggressively — Forever kills run 8:40–10:14! Downrank Greater Heal on the MT, avoid overhealing, and pre-pot Greater Fire Protection Potion 1–2 min before pull.",
+        danger: "Getting clipped by Tail Sweep into Whelp Eggs, pulling threat early, or wasting mana before Phase 2.",
+        guideUrl: "https://www.method.gg/wow-forever/raids/onyxias-lair/onyxia",
+        guideLabel: "Method Guide"
+      },
+      {
+        id: "ony_p2",
+        name: "Phase 2 — Airborne (65% → 40%)",
+        wing: "Phase 2",
+        status: "open",
+        tag: "Hardest Healing Phase",
+        consumes: "Limited Invulnerability Pot (whelp aggro) · Major Mana",
+        raidTips: [
+          "Spread 8–10 yards across the room to minimize Fireball splash (targets highest threat and wipes their threat — focus Onyxia to spot Fireball target).",
+          "Split raid into 2 whelp groups; let off-tanks gather Whelps + elite Onyxian Lair Guards (12-yd Blast Nova) before AoEing.",
+          "Deep Breath (5s cast): immediately locate Onyxia's facing and move PERPENDICULAR and FAR out of her flight path — don't walk over lingering floor fire."
+        ],
+        holy: "Keep off-tanks alive gathering Whelps + Lair Guards, spot-heal Fireball targets fast, and keep Fade + LIP ready if whelps snap onto you.",
+        danger: "Running blindly to the nearest wall instead of perpendicular to Onyxia's Deep Breath flight path.",
+        guideUrl: "https://www.method.gg/wow-forever/raids/onyxias-lair/onyxia",
+        guideLabel: "Method Guide"
+      },
+      {
+        id: "ony_p3",
+        name: "Phase 3 — Landing & Execute (40% → 0%)",
+        wing: "Phase 3",
+        status: "open",
+        tag: "Fear Ward + Lava!",
+        consumes: "2nd Greater Fire Prot Pot · Major Mana · Dark Runes",
+        raidTips: [
+          "HOLD DPS/heals for 3–5 seconds when Onyxia lands so MT establishes solid threat in north corner.",
+          "Bellowing Roar fears the raid AND erupts Lava Cracks from the floor — keep Fear Ward / Tremor Totem active on MT and watch your feet!",
+          "Return to side positioning (no head/tail), handle stray whelps, and burn through final 40% before the 12-min enrage."
+        ],
+        holy: "Keep Fear Ward on Main Tank on cooldown (every 30s!) for Bellowing Roar. Watch floor cracks for Lava Eruptions while casting, and pop 2nd GFPP + Major Mana + Dark Runes to close it out.",
+        danger: "DPS pulling aggro on landing, un-warded MT feared turning Flame Breath into the raid, or dying to floor Lava Eruptions.",
+        guideUrl: "https://www.method.gg/wow-forever/raids/onyxias-lair/onyxia",
+        guideLabel: "Method Guide"
+      }
     ]
   }
 };
@@ -424,6 +822,7 @@ function defaultState() {
       shadow: { updatedAt: 0, equippedScore: "", summary: "", sourceUrl: "", rawNotes: "", steps: [], history: [] }
     },
     watchlist: [],
+    raidExportFormat: "discord",
     bossKills: {},
     bossNotes: {},
     frItems: JSON.parse(JSON.stringify(DEFAULT_FR_ITEMS)),
@@ -1844,6 +2243,16 @@ function renderRaidBosses() {
     const userNote = notes[b.id] || "";
     const tagClass = isLocked ? "shadow" : killed ? "green" : "fire";
     const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(`wow forever ${raid.name} ${b.name.replace(/^\d+\.\s*/, "")} guide`)}`;
+    const wingBadge = b.wing ? `<span class="tag muted">${esc(b.wing)}</span>` : "";
+    const consumesHtml = b.consumes
+      ? `<div class="boss-consumes-line"><strong>🧪 Prep / Consumes:</strong> ${esc(b.consumes)}</div>`
+      : "";
+    const trashHtml = b.trash
+      ? `<div class="boss-trash-line"><strong>🧭 Trash / Event:</strong> ${esc(b.trash)}</div>`
+      : "";
+    const tipsHtml = Array.isArray(b.raidTips) && b.raidTips.length
+      ? `<ul class="boss-tips-list">${b.raidTips.map(t => `<li>${esc(t)}</li>`).join("")}</ul>`
+      : "";
 
     return `
       <div class="boss-card ${killed ? "killed" : ""} ${isLocked ? "locked" : ""}">
@@ -1852,9 +2261,15 @@ function renderRaidBosses() {
             <input type="checkbox" ${killed ? "checked" : ""} title="Mark boss/phase cleared this week" onchange="toggleBossKill('${b.id}', this.checked)" />
             <span class="boss-title">${esc(b.name)}</span>
           </div>
-          <span class="tag ${tagClass}">${killed ? "Cleared ✓" : esc(b.tag)}</span>
+          <div class="boss-meta-bar">
+            ${wingBadge}
+            <span class="tag ${tagClass}">${killed ? "Cleared ✓" : esc(b.tag)}</span>
+          </div>
         </div>
         <div class="boss-body">
+          ${consumesHtml}
+          ${trashHtml}
+          ${tipsHtml}
           <div class="boss-line"><strong>Holy Priest:</strong> ${esc(b.holy)}</div>
           <div class="boss-line danger-line"><strong>Watch Out:</strong> ${esc(b.danger)}</div>
           <input type="text" class="boss-notes-input" placeholder="My guild strat / tank assignment / CD notes..." value="${esc(userNote)}" oninput="updateBossNote('${b.id}', this.value)" />
@@ -1862,9 +2277,13 @@ function renderRaidBosses() {
         <div class="boss-foot">
           <div class="boss-links">
             <button class="mini-btn accent" onclick="openSite('${esc(b.guideUrl)}')">${esc(b.guideLabel)}</button>
-            <button class="mini-btn" onclick="openSite('${esc(ytUrl)}')">▶ YouTube POV</button>
+            <button class="mini-btn" onclick="openSite('${esc(ytUrl)}')">▶ YouTube</button>
           </div>
-          <button class="mini-btn purple" onclick="askBossById('${key}','${b.id}')">✨ Ask Gemini</button>
+          <div class="boss-foot-right">
+            <button class="mini-btn gold" onclick="quickCopyBoss('${key}','${b.id}')" title="1-click copy boss strats (uses your selected export format)">📋 Copy</button>
+            <button class="mini-btn" onclick="openRaidExportModal('${b.id}')" title="Customize export format / copy WoW /raid chat lines for this boss">📤</button>
+            <button class="mini-btn purple" onclick="askBossById('${key}','${b.id}')">✨ Ask Gemini</button>
+          </div>
         </div>
       </div>
     `;
@@ -1895,6 +2314,331 @@ function resetWeeklyKills() {
   renderRaidBosses();
   scheduleSave();
   showToast("Weekly raid boss kills reset!");
+}
+
+/* ============================================================================
+   RAID STRAT EXPORTER (Per-Boss & Full-Raid — Discord, WoW /raid Chat & TL;DR)
+   ============================================================================ */
+let activeExportRaidKey = "hyjal";
+let lastExportFullText = "";
+let lastExportChunks = [];
+let lastExportWowLines = [];
+
+function getActiveRaidKeyForExport() {
+  return (state.activeRaidTab && RAIDS[state.activeRaidTab]) ? state.activeRaidTab : "hyjal";
+}
+
+function getRaidExportFormat() {
+  const f = state.raidExportFormat || "discord";
+  return ["discord", "wow", "tldr"].includes(f) ? f : "discord";
+}
+
+function splitIntoWowChatLines(prefix, text, maxLen = 240) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const full = `${prefix}${clean}`;
+  if (full.length <= maxLen) return [full];
+
+  const out = [];
+  const words = clean.split(" ");
+  let cur = prefix;
+  for (const w of words) {
+    if ((cur + (cur === prefix ? "" : " ") + w).length <= maxLen) {
+      cur += (cur === prefix ? "" : " ") + w;
+    } else {
+      if (cur.trim() && cur !== prefix) out.push(cur.trim());
+      cur = `${prefix}(cont.) ${w}`;
+    }
+  }
+  if (cur.trim() && cur !== prefix) out.push(cur.trim());
+  return out;
+}
+
+function formatBossDiscord(b, opts) {
+  const notes = (state.bossNotes && state.bossNotes[b.id]) ? state.bossNotes[b.id].trim() : "";
+  const wingPart = b.wing ? ` (${b.wing})` : "";
+  const lines = [`### ${b.name}${wingPart}`];
+  if (opts.consumes && b.consumes) lines.push(`> **Consumes / Prep:** ${b.consumes}`);
+  if (opts.mechanics && b.trash) lines.push(`* **Trash / Event:** ${b.trash}`);
+  if (opts.mechanics && Array.isArray(b.raidTips)) {
+    b.raidTips.forEach(t => lines.push(`* ${t}`));
+  }
+  if (opts.holy && b.holy) lines.push(`* **Healers / Holy Priest:** ${b.holy}`);
+  if (opts.danger && b.danger) lines.push(`* **Watch Out:** ${b.danger}`);
+  if (opts.notes && notes) lines.push(`* **Guild Notes:** ${notes}`);
+  return lines.join("\n");
+}
+
+function formatBossTldr(b, opts) {
+  const notes = (state.bossNotes && state.bossNotes[b.id]) ? state.bossNotes[b.id].trim() : "";
+  const shortName = b.name;
+  const parts = [];
+  if (opts.consumes && b.consumes) parts.push(`Prep: ${b.consumes}`);
+  if (opts.mechanics && Array.isArray(b.raidTips) && b.raidTips.length) {
+    parts.push(b.raidTips.slice(0, 2).join(" "));
+  }
+  if (opts.danger && b.danger) parts.push(`Avoid: ${b.danger}`);
+  if (opts.holy && b.holy) parts.push(`Healers: ${b.holy}`);
+  if (opts.notes && notes) parts.push(`Note: ${notes}`);
+  return `${shortName} — ${parts.join(" | ")}`;
+}
+
+function formatBossWowLines(b, opts) {
+  const notes = (state.bossNotes && state.bossNotes[b.id]) ? state.bossNotes[b.id].trim() : "";
+  const tag = `[${b.name.replace(/^\d+\.\s*/, "")}] `;
+  const lines = [];
+  if (opts.consumes && b.consumes) {
+    lines.push(...splitIntoWowChatLines(tag, `Prep: ${b.consumes}`));
+  }
+  if (opts.mechanics && b.trash) {
+    lines.push(...splitIntoWowChatLines(tag, `Trash/Event: ${b.trash}`));
+  }
+  if (opts.mechanics && Array.isArray(b.raidTips)) {
+    b.raidTips.forEach(t => {
+      lines.push(...splitIntoWowChatLines(tag, t));
+    });
+  }
+  if (opts.holy && b.holy) {
+    lines.push(...splitIntoWowChatLines(tag, `Healers: ${b.holy}`));
+  }
+  if (opts.danger && b.danger) {
+    lines.push(...splitIntoWowChatLines(tag, `WATCH OUT: ${b.danger}`));
+  }
+  if (opts.notes && notes) {
+    lines.push(...splitIntoWowChatLines(tag, `Note: ${notes}`));
+  }
+  return lines;
+}
+
+function splitDiscordMessages(blocks, headerLine, maxChars = 1950) {
+  const chunks = [];
+  let cur = headerLine ? headerLine + "\n\n" : "";
+  for (const blk of blocks) {
+    if (!blk) continue;
+    const candidate = cur ? `${cur}${blk}\n\n` : `${blk}\n\n`;
+    if (candidate.length <= maxChars) {
+      cur = candidate;
+    } else {
+      if (cur.trim()) chunks.push(cur.trim());
+      cur = `${blk}\n\n`;
+    }
+  }
+  if (cur.trim()) chunks.push(cur.trim());
+  return chunks;
+}
+
+function buildRaidExportBundle(raidKey, scopeId, fmt, opts) {
+  const raid = RAIDS[raidKey];
+  if (!raid) return { text: "", chunks: [], wowLines: [], bossCount: 0 };
+  const kills = state.bossKills || {};
+  let targets = [];
+
+  if (scopeId && scopeId !== "ALL") {
+    const found = raid.bosses.find(b => b.id === scopeId);
+    if (found) targets = [found];
+  } else {
+    targets = raid.bosses.filter(b => {
+      if (opts.onlyRemaining && kills[b.id]) return false;
+      if (opts.skipLocked && b.status === "locked") return false;
+      return true;
+    });
+  }
+
+  if (!targets.length) {
+    return { text: "(No bosses match the current filter/options.)", chunks: [], wowLines: [], bossCount: 0 };
+  }
+
+  if (fmt === "wow") {
+    const wowLines = [];
+    targets.forEach(b => {
+      wowLines.push(...formatBossWowLines(b, opts));
+    });
+    return { text: wowLines.join("\n"), chunks: [], wowLines, bossCount: targets.length };
+  }
+
+  if (fmt === "tldr") {
+    const header = scopeId === "ALL" ? `${raid.name} — Quick Strat TL;DR (${targets.length} Bosses)` : "";
+    const blocks = targets.map(b => formatBossTldr(b, opts));
+    const text = (header ? header + "\n" : "") + blocks.join("\n");
+    const chunks = text.length > 1950 ? splitDiscordMessages(blocks, header, 1950) : [];
+    return { text, chunks, wowLines: [], bossCount: targets.length };
+  }
+
+  // Default: Discord Markdown
+  const header = scopeId === "ALL"
+    ? `## ⚔️ ${raid.name} — Raid Strats (${targets.length} Bosses)\n*${raid.subtitle}*`
+    : "";
+  const blocks = targets.map(b => formatBossDiscord(b, opts));
+  const text = (header ? header + "\n\n" : "") + blocks.join("\n\n");
+  const chunks = text.length > 1950 ? splitDiscordMessages(blocks, header, 1950) : [];
+  return { text, chunks, wowLines: [], bossCount: targets.length };
+}
+
+function quickCopyBoss(raidKey, bossId) {
+  const raid = RAIDS[raidKey];
+  const boss = raid && raid.bosses.find(b => b.id === bossId);
+  if (!boss) return;
+  const fmt = getRaidExportFormat();
+  const bundle = buildRaidExportBundle(raidKey, bossId, fmt, {
+    mechanics: true,
+    consumes: true,
+    danger: true,
+    holy: true,
+    notes: true,
+    onlyRemaining: false,
+    skipLocked: false
+  });
+  window.wowHub.copyText(bundle.text);
+  const fmtLabel = fmt === "wow" ? "WoW /raid" : fmt === "tldr" ? "TL;DR" : "Discord";
+  showToast(`📋 Copied ${boss.name} (${fmtLabel})!`);
+}
+
+function quickCopyActiveRaid() {
+  const key = getActiveRaidKeyForExport();
+  const raid = RAIDS[key];
+  if (!raid) return;
+  const fmt = getRaidExportFormat();
+  const bundle = buildRaidExportBundle(key, "ALL", fmt, {
+    mechanics: true,
+    consumes: true,
+    danger: true,
+    holy: true,
+    notes: true,
+    onlyRemaining: bossFilter === "remaining",
+    skipLocked: true
+  });
+  if (!bundle.bossCount) {
+    showToast("No bosses matched to copy.");
+    return;
+  }
+  window.wowHub.copyText(bundle.text);
+  const fmtLabel = fmt === "wow" ? "WoW /raid" : fmt === "tldr" ? "TL;DR" : "Discord";
+  const splitHint = bundle.chunks.length > 1 ? ` · >2k chars: use 📤 Export for Discord Part buttons` : "";
+  showToast(`📋 Copied ${bundle.bossCount} ${raid.name} bosses (${fmtLabel})${splitHint}`);
+}
+
+function openRaidExportModal(bossId) {
+  activeExportRaidKey = getActiveRaidKeyForExport();
+  const raid = RAIDS[activeExportRaidKey];
+  if (!raid) return;
+
+  document.getElementById("reModalTitle").textContent = `📤 Export Raid Strats — ${raid.name}`;
+  const sel = document.getElementById("reScopeSelect");
+  sel.innerHTML = [
+    `<option value="ALL">All Bosses in ${esc(raid.name)} (${raid.bosses.length})</option>`,
+    ...raid.bosses.map(b => `<option value="${esc(b.id)}">${esc(b.name)}${b.wing ? ` — ${esc(b.wing)}` : ""}</option>`)
+  ].join("");
+  sel.value = bossId || "ALL";
+
+  document.getElementById("reOnlyRemaining").checked = (bossFilter === "remaining");
+  document.getElementById("reSkipLocked").checked = true;
+
+  updateRaidExportFormatTabs();
+  refreshRaidExportPreview();
+  openModal("raidExportModal");
+}
+
+function updateRaidExportFormatTabs() {
+  const fmt = getRaidExportFormat();
+  ["discord", "wow", "tldr"].forEach(k => {
+    const btn = document.getElementById(`reFmt-${k}`);
+    if (btn) btn.classList.toggle("active", k === fmt);
+  });
+}
+
+function setRaidExportFormat(fmt) {
+  state.raidExportFormat = fmt;
+  updateRaidExportFormatTabs();
+  refreshRaidExportPreview();
+  scheduleSave();
+}
+
+function refreshRaidExportPreview() {
+  const scopeId = document.getElementById("reScopeSelect").value || "ALL";
+  const isAll = scopeId === "ALL";
+  document.getElementById("reOnlyRemWrap").style.display = isAll ? "inline-flex" : "none";
+  document.getElementById("reSkipLockWrap").style.display = isAll ? "inline-flex" : "none";
+
+  const opts = {
+    mechanics: document.getElementById("reIncMechanics").checked,
+    consumes: document.getElementById("reIncConsumes").checked,
+    danger: document.getElementById("reIncDanger").checked,
+    holy: document.getElementById("reIncHoly").checked,
+    notes: document.getElementById("reIncNotes").checked,
+    onlyRemaining: document.getElementById("reOnlyRemaining").checked,
+    skipLocked: document.getElementById("reSkipLocked").checked
+  };
+
+  const fmt = getRaidExportFormat();
+  const bundle = buildRaidExportBundle(activeExportRaidKey, scopeId, fmt, opts);
+  lastExportFullText = bundle.text;
+  lastExportChunks = bundle.chunks;
+  lastExportWowLines = bundle.wowLines;
+
+  const statsEl = document.getElementById("reStatsLine");
+  const chunkBar = document.getElementById("reChunkBar");
+  const textWrap = document.getElementById("reTextPreviewWrap");
+  const wowWrap = document.getElementById("reWowLinesWrap");
+
+  if (fmt === "wow") {
+    textWrap.style.display = "none";
+    wowWrap.style.display = "block";
+    statsEl.innerHTML = `<strong style="color:#fff;">${bundle.bossCount}</strong> boss(es) · <strong style="color:var(--gold);">${bundle.wowLines.length}</strong> WoW chat line(s) (all ≤240 chars)`;
+    chunkBar.innerHTML = "";
+    const mount = document.getElementById("reWowLinesMount");
+    if (!bundle.wowLines.length) {
+      mount.innerHTML = `<div style="color:var(--muted);padding:12px;text-align:center;">Nothing selected to export.</div>`;
+    } else {
+      mount.innerHTML = bundle.wowLines.map((ln, idx) => `
+        <div class="wow-chat-line-row">
+          <div class="wow-chat-line-text">${esc(ln)}</div>
+          <div class="wow-chat-line-meta">
+            <span class="tag muted">${ln.length}/240</span>
+            <button type="button" class="mini-btn gold" onclick="copyWowChatLine(${idx})">Copy</button>
+          </div>
+        </div>
+      `).join("");
+    }
+  } else {
+    textWrap.style.display = "block";
+    wowWrap.style.display = "none";
+    document.getElementById("rePreviewText").value = bundle.text;
+    const len = bundle.text.length;
+    const warn = len > 2000
+      ? ` · <span style="color:var(--gold);">Exceeds 2,000-char Discord limit — use Part buttons →</span>`
+      : ` · <span style="color:var(--green);">Fits in 1 Discord message ✓</span>`;
+    statsEl.innerHTML = `<strong style="color:#fff;">${bundle.bossCount}</strong> boss(es) · <strong>${len.toLocaleString()}</strong> chars${warn}`;
+    if (bundle.chunks.length > 1) {
+      chunkBar.innerHTML = bundle.chunks.map((c, idx) =>
+        `<button type="button" class="mini-btn accent" onclick="copyExportChunk(${idx})" title="${c.length} chars">Copy Part ${idx + 1}/${bundle.chunks.length}</button>`
+      ).join("");
+    } else {
+      chunkBar.innerHTML = "";
+    }
+  }
+}
+
+function copyCurrentRaidExport() {
+  if (!lastExportFullText) {
+    showToast("Nothing to copy!");
+    return;
+  }
+  window.wowHub.copyText(lastExportFullText);
+  showToast("📋 Copied full raid strats to clipboard!");
+}
+
+function copyExportChunk(idx) {
+  const chunk = lastExportChunks[idx];
+  if (!chunk) return;
+  window.wowHub.copyText(chunk);
+  showToast(`📋 Copied Discord Part ${idx + 1}/${lastExportChunks.length} (${chunk.length} chars)!`);
+}
+
+function copyWowChatLine(idx) {
+  const ln = lastExportWowLines[idx];
+  if (!ln) return;
+  window.wowHub.copyText(ln);
+  showToast(`📋 Copied line ${idx + 1}/${lastExportWowLines.length} — paste into /raid!`);
 }
 
 function renderRaidPrepSubtab() {
@@ -2817,11 +3561,28 @@ function copySimple(text, msg) { window.wowHub.copyText(text); showToast(msg || 
 /* ============================================================================
    BOOTSTRAP
    ============================================================================ */
+function pickHigherVersion(a, b) {
+  const parse = v => String(v || "").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return String(a || "").replace(/^v/i, "");
+    if (db > da) return String(b || "").replace(/^v/i, "");
+  }
+  return String(a || b || "").replace(/^v/i, "");
+}
+
 async function init() {
   try {
     const info = await window.wowHub.getAppInfo();
-    if (info && info.version) document.getElementById("appVersionBadge").textContent = `v${info.version}`;
-  } catch (_) {}
+    const displayVer = pickHigherVersion(RENDERER_VERSION, info && info.version);
+    if (displayVer) document.getElementById("appVersionBadge").textContent = `v${displayVer}`;
+  } catch (_) {
+    document.getElementById("appVersionBadge").textContent = `v${RENDERER_VERSION}`;
+  }
 
   const loaded = await window.wowHub.loadState();
   if (loaded && Object.keys(loaded).length > 0) {
