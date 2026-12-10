@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WoW: Forever Companion Hub</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    const whTooltips = {
+      colorLinks: true,
+      iconizeLinks: true,
+      renameLinks: false
+    };
+  </script>
+  <script src="https://wow.zamimg.com/js/tooltips.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
+    <div class="status-strip">
+      <div class="status-left">
+        <span class="ver-pill" id="appVersionBadge">v1.2.1</span>
+        <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
+        <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
+        <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
+        <button class="status-chip-btn" id="xmuteChipBtn" onclick="jumpToTransmutes()" title="Alchemy Transmute Cooldown Tracker (click to open)">⚗️ Xmute: <strong id="xmuteChipText">Ready</strong></button>
+        <button class="status-link" onclick="openSite('https://timesaver.gg/tools/wow-forever/server-status')">● Status</button>
+      </div>
+      <div class="status-right">
+        <span class="status-chip"><span class="save-dot"></span> <span id="saveIndicator">Loaded save.json</span></span>
+        <button class="status-link patch-btn" onclick="triggerApplyPatch()" title="Apply a downloaded Patch ZIP safely">⬆️ Apply Patch ZIP</button>
+        <button class="status-link" onclick="window.wowHub.openAppFolder()">Folder</button>
+      </div>
+    </div>
+
+    <!-- 2. TOP BROWSER OMNIBAR -->
+    <div class="omnibar">
+      <div class="nav-btns">
+        <button class="icon-btn" id="btnBack" title="Back" onclick="window.wowHub.goBack()">←</button>
+        <button class="icon-btn" id="btnFwd" title="Forward" onclick="window.wowHub.goForward()">→</button>
+        <button class="icon-btn" id="btnReload" title="Reload page" onclick="window.wowHub.reload()">↻</button>
+      </div>
+
+      <form class="search-wrap" onsubmit="handleOmnibarSubmit(event)">
+        <select class="search-engine" id="searchEngine" title="Default search engine when typing keywords">
+          <option value="wowhead">Wowhead</option>
+          <option value="youtube">YouTube</option>
+          <option value="armory">Armory</option>
+          <option value="google">Google</option>
+        </select>
+        <input type="text" class="omni-input" id="omniInput" placeholder="Enter URL or search Wowhead Forever (Ctrl+L)..." />
+      </form>
+
+      <button class="bar-btn gold" title="Clip current page (with YouTube timestamp!) to Watchlist (Ctrl+Shift+S)" onclick="triggerClipCurrentPage()">📌 Clip</button>
+      <button class="bar-btn" title="Pin current page to left sidebar" onclick="pinCurrentPage()">⭐ Pin</button>
+      <button class="bar-btn green" id="btnAdblock" title="Toggle built-in ad & video-ad blocker" onclick="toggleAdblock()">🛡️ 0</button>
+      <button class="bar-btn purple" title="Ask Gemini about the guide or MythicSim page currently open" onclick="askGeminiAboutCurrentPage()">📄 Ask Page</button>
+      <button class="bar-btn" id="btnGemini" title="Toggle live Gemini AI side panel (Ctrl+G)" onclick="toggleGemini()">✨ Gemini AI</button>
+    </div>
+
+    <!-- 3. WORKSPACE -->
+    <div class="workspace">
+      <!-- LEFT SIDEBAR -->
+      <aside class="sidebar">
+        <div>
+          <div class="side-group-title"><span>My Hub</span></div>
+          <div class="side-list">
+            <button class="side-item" id="nav-character" onclick="switchMode('character')">
+              <span class="side-item-left"><span>🧙</span><span class="side-item-label">My Character</span></span>
+              <span class="side-badge" id="badge-char">0/17</span>
+            </button>
+            <button class="side-item" id="nav-raid" onclick="switchMode('raid')">
+              <span class="side-item-left"><span>⚔️</span><span class="side-item-label">Raid Prep Hub</span></span>
+              <span class="side-badge" id="badge-raid">0/22</span>
+            </button>
+            <button class="side-item" id="nav-watchlist" onclick="switchMode('watchlist')">
+              <span class="side-item-left"><span>📌</span><span class="side-item-label">Watchlist &amp; To-Do</span></span>
+              <span class="side-badge" id="badge-watch">0</span>
+            </button>
+            <button class="side-item" id="nav-macros" onclick="switchMode('macros')">
+              <span class="side-item-left"><span>⚡</span><span class="side-item-label">Macros &amp; /way</span></span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div class="side-group-title">
+            <span>Pinned WoW Sites</span>
+            <button class="mini-btn accent" onclick="openAddSiteModal()" title="Add custom website">+ Add</button>
+          </div>
+          <div class="side-list" id="pinnedSitesList"></div>
+        </div>
+      </aside>
+
+      <!-- CENTER STAGE -->
+      <main class="main-stage">
+        <div id="webViewport">Loading live website...</div>
+
+        <!-- LOCAL PANEL 1: MY CHARACTER -->
+        <section class="local-panel" id="panel-character">
+          <div class="panel-inner">
+            <!-- 3-STEP SIM & OPTIMIZE HUB (All in one place!) -->
+            <div class="sim-workflow">
+              <div class="sim-step">
+                <div class="sim-step-head">
+                  <span>1. Sync In-Game Gear (/msim)</span>
+                  <span class="sim-step-num">AUTO-STATS</span>
+                </div>
+                <p>Type <code>/msim</code> in-game, copy, and paste here. Automatically resolves exact WoW: Forever names, ilvls, stats &amp; enchants.</p>
+                <div class="sim-step-actions">
+                  <button class="bar-btn accent" onclick="openImportModal()">📥 Paste /msim or /hub</button>
+                  <button class="bar-btn" id="btnResolveAll" onclick="resolveAllCharacterItems(false)" title="Fetch real WoW: Forever names, ilvls & stats for all saved items">🔄 Resolve Stats</button>
+                </div>
+              </div>
+
+              <div class="sim-step">
+                <div class="sim-step-head">
+                  <span>2. Run MythicSim Droptimizer</span>
+                  <span class="sim-step-num">EXACT MATH</span>
+                </div>
+                <p>Auto-copies your saved <code>/msim</code> string &amp; opens MythicSim. Hit <code>Ctrl+V</code> → run <strong>Best Gear</strong> or <strong>Droptimizer</strong>, then hit <strong>📄 Ask Page</strong>!</p>
+                <div class="sim-step-actions">
+                  <button class="bar-btn gold" onclick="launchMythicSimWithCopy()">📊 Launch MythicSim (Auto-Copy)</button>
+                  <button class="bar-btn" onclick="openSite('https://www.zockify.com/forever/gear/')">⚙️ Zockify</button>
+                </div>
+              </div>
+
+              <div class="sim-step">
+                <div class="sim-step-head">
+                  <span>3. AI Upgrade &amp; Route Plan</span>
+                  <span class="sim-step-num">FOREVER RULES</span>
+                </div>
+                <p>Sends your resolved gear, Reals, gold &amp; Forever Phase 1 rules directly into your Gemini drawer with zero Classic/SoD drift.</p>
+                <div class="sim-step-actions">
+                  <button class="bar-btn purple" onclick="openGearReviewModal()">🧠 AI Gear Review...</button>
+                  <button class="bar-btn" onclick="openArmoryForChar()">🛡️ Armory</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- CHARACTER META + CURRENCIES + LOADOUTS -->
+            <div class="card">
+              <div class="card-head">
+                <h2>🧙 Character Profile &amp; Currencies</h2>
+                <div class="pill-tabs">
+                  <button class="pill-tab active holy" id="loadout-holy" onclick="switchLoadout('holy')">Holy (Main Spec)</button>
+                  <button class="pill-tab shadow" id="loadout-shadow" onclick="switchLoadout('shadow')">Shadow (Off-Spec)</button>
+                  <button class="pill-tab fire" id="loadout-fr" onclick="switchLoadout('fr')">Onyxia FR Set</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="form-grid">
+                  <div class="field">
+                    <label>Character Name</label>
+                    <input type="text" id="charName" placeholder="e.g. Stunna" oninput="updateCharMeta()" />
+                  </div>
+                  <div class="field">
+                    <label>Race &amp; Class</label>
+                    <input type="text" id="charRaceClass" placeholder="Gnome Priest (60)" oninput="updateCharMeta()" />
+                  </div>
+                  <div class="field">
+                    <label>Professions</label>
+                    <input type="text" id="charProfs" placeholder="300 Herbalism / 299 Alchemy" oninput="updateCharMeta()" />
+                  </div>
+                  <div class="field">
+                    <label>Undermine Reals (Max 250)</label>
+                    <input type="number" id="charReals" min="0" max="250" placeholder="0" oninput="updateCharMeta()" />
+                  </div>
+                  <div class="field">
+                    <label>Available Gold</label>
+                    <input type="number" id="charGold" min="0" placeholder="0" oninput="updateCharMeta()" />
+                  </div>
+                  <div class="field">
+                    <label>Talents / Spec Note</label>
+                    <input type="text" id="charTalents" placeholder="Holy Main / Shadow Off" oninput="updateCharMeta()" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- PAPERDOLL -->
+            <div class="card">
+              <div class="card-head">
+                <h2>🛡️ Equipped Gear Paperdoll</h2>
+                <span style="font-size:11.5px;color:var(--muted);">Click any slot to edit · Hover items for Wowhead Forever tooltips</span>
+              </div>
+              <div class="card-body">
+                <div class="paperdoll-grid" id="charPaperdoll"></div>
+                <div class="pd-weapons" id="charPaperdollWeapons"></div>
+              </div>
+            </div>
+
+            <!-- ALCHEMY TRANSMUTE COOLDOWN TRACKER & LIVE WOW SYNC -->
+            <div class="card" id="transmuteCard">
+              <div class="card-head">
+                <h2>⚗️ Alchemy Transmute Cooldowns &amp; Live WoW Sync <span class="tag accent">Shared Greater CD vs. 1h Lesser CD</span></h2>
+                <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+                  <button class="mini-btn" onclick="pickWowFolderUI()" title="Point to your World of Warcraft\_forever_ folder for auto-sync">📁 Set WoW Folder</button>
+                  <button class="mini-btn gold" onclick="installWowSyncAddonUI()" title="Install tiny WoWForeverHubSync companion addon into _forever_\Interface\AddOns">🧩 Install Sync Addon</button>
+                  <button class="mini-btn accent" onclick="syncFromWowNowUI()" title="Read latest Transmute CDs, Gold & Reals from WoW SavedVariables">🔄 Sync from WoW</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <div id="wowSyncBanner" style="padding:8px 11px;border-radius:7px;background:#0b0e16;border:1px solid var(--border);font-size:11.5px;color:var(--muted);margin-bottom:11px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">
+                  <span id="wowSyncStatusText"><strong>Auto-Sync from WoW:</strong> Click <strong>Set WoW Folder</strong> → <strong>Install Sync Addon</strong> to auto-pull live Legionite/Arcanite CDs, Gold &amp; Reals on <code>/reload</code> (or type <code>/hub</code> in-game and paste into <strong>📥 Paste /msim or /hub</strong>).</span>
+                </div>
+                <div class="xmute-grid">
+                  <div class="xmute-box" id="greaterXmuteBox">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <strong style="color:#fff;">Greater Transmute (Shared Timer)</strong>
+                      <span class="tag gold" id="greaterXmuteLast">Legionite 48h · Arcanite 48h · Undeath→Water 23h</span>
+                    </div>
+                    <div class="xmute-timer" id="greaterXmuteTimer">READY NOW</div>
+                    <div style="font-size:11.5px;color:var(--muted);" id="greaterXmuteSub">Legionite Bar (48h), Arcanite Bar (48h) &amp; Undeath→Water (23h) share this cooldown.</div>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                      <button class="mini-btn purple" onclick="startGreaterXmute('Legionite Bar', 48)">Used Legionite (48h)</button>
+                      <button class="mini-btn gold" onclick="startGreaterXmute('Arcanite Bar', 48)">Used Arcanite (48h)</button>
+                      <button class="mini-btn accent" onclick="startGreaterXmute('Undeath → Water', 23)">Used Undeath→Water (23h)</button>
+                      <button class="mini-btn" onclick="openCustomXmuteModal()">⏱ Set Remaining...</button>
+                      <button class="mini-btn danger" onclick="clearXmute('greater')">Reset</button>
+                    </div>
+                  </div>
+
+                  <div class="xmute-box" id="lesserXmuteBox">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong style="color:#fff;">Lesser Transmute (Separate 1h Timer)</strong>
+                      <span class="tag green">Iron→Gold / Mithril→Truesilver</span>
+                    </div>
+                    <div class="xmute-timer" id="lesserXmuteTimer">READY NOW</div>
+                    <div style="font-size:11.5px;color:var(--muted);" id="lesserXmuteSub">Does NOT lock your Greater Transmute timer in WoW: Forever.</div>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                      <button class="mini-btn accent" onclick="startLesserXmute()">Used Lesser Xmute (1h)</button>
+                      <button class="mini-btn danger" onclick="clearXmute('lesser')">Reset</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- IMPORTED BAG ITEMS (Deduplicated view) -->
+            <div class="card" id="bagItemsCard" style="display:none;">
+              <div class="card-head">
+                <h2>🎒 Imported Bag Items <span class="tag muted" id="bagCountTag">0 items</span></h2>
+                <button class="mini-btn danger" onclick="clearBagItems()">Clear</button>
+              </div>
+              <div class="card-body" id="bagItemsList" style="display:flex;flex-wrap:wrap;gap:7px;"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- LOCAL PANEL 2: RAID PREP HUB -->
+        <section class="local-panel" id="panel-raid">
+          <div class="panel-inner">
+            <div class="card">
+              <div class="card-head">
+                <h2>⚔️ Phase 1 Raid Prep Hub <span class="tag holy">Holy Priest Focus</span></h2>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                  <div class="pill-tabs" id="raidSubTabs">
+                    <button class="pill-tab active accent" id="raidTab-barrow" onclick="switchRaidTab('barrow')">Barrow Deeps (10p · 8)</button>
+                    <button class="pill-tab green" id="raidTab-hyjal" onclick="switchRaidTab('hyjal')">Hyjal Summit (20p · 13)</button>
+                    <button class="pill-tab fire" id="raidTab-onyxia" onclick="switchRaidTab('onyxia')">Onyxia's Lair (40p)</button>
+                    <button class="pill-tab holy" id="raidTab-prep" onclick="switchRaidTab('prep')">FR &amp; Consumes</button>
+                  </div>
+                  <button class="mini-btn danger" onclick="resetWeeklyKills()" title="Uncheck boss kills for a new weekly raid lockout">Reset Kills</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="raidBossesView">
+              <div id="raidBannerMount"></div>
+              <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;">
+                <div class="pill-tabs" id="bossFilterTabs">
+                  <button class="pill-tab active" onclick="setBossFilter('all', this)">All Bosses</button>
+                  <button class="pill-tab" onclick="setBossFilter('remaining', this)">Remaining</button>
+                  <button class="pill-tab" onclick="setBossFilter('killed', this)">Killed</button>
+                </div>
+                <span style="font-size:11.5px;color:var(--muted);">Sourced from Dec 9–10 live logs &amp; guides · Click <strong>✨ Ask Gemini</strong> on any boss for fresh hotfixes/tech</span>
+              </div>
+              <div class="boss-grid" id="bossGrid"></div>
+            </div>
+
+            <div id="raidPrepView" style="display:none;">
+              <div class="kpi-row">
+                <div class="kpi">
+                  <div class="kpi-label">Onyxia Unbuffed FR</div>
+                  <div class="kpi-val" id="frUnbuffedVal" style="color:var(--fire);">0 FR</div>
+                  <div class="kpi-sub">Core zero-gold 5-piece = 80 Unbuffed</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-label">With Paladin Aura (+60)</div>
+                  <div class="kpi-val" id="frBuffedVal">60 FR</div>
+                  <div class="kpi-sub" id="frStatusSub">Target 135–160+ Buffed FR</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-label">AI Pre-Raid Sanity Check</div>
+                  <div style="margin-top:6px;"><button class="bar-btn purple" onclick="askGeminiRaidAudit()">🧠 Audit My Raid Prep</button></div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-label">Pawn Scales (1.60.1)</div>
+                  <div style="margin-top:6px;display:flex;gap:6px;">
+                    <button class="mini-btn gold" onclick="copyPawn('holy')">Copy Holy</button>
+                    <button class="mini-btn accent" onclick="copyPawn('shadow')">Copy Shadow</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h2>🔥 Onyxia Fire Resistance Swap Calculator <span class="tag fire">+60 Alliance Paladin Aura</span></h2>
+                  <button class="mini-btn accent" onclick="openAddFrModal()">+ Custom FR Piece</button>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width:36px;text-align:center;">Have</th>
+                      <th>Slot</th>
+                      <th>Item / Enchant</th>
+                      <th>FR</th>
+                      <th>Source &amp; Notes</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="frBody"></tbody>
+                  <tfoot id="frFoot"></tfoot>
+                </table>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h2>🧪 Raid Consumable Stacking Cheat Sheet (WoW: Forever)</h2>
+                  <div class="pill-tabs">
+                    <button class="pill-tab active" onclick="setConsumeFilter('all', this)">All</button>
+                    <button class="pill-tab holy" onclick="setConsumeFilter('holy', this)">Holy Main</button>
+                    <button class="pill-tab shadow" onclick="setConsumeFilter('shadow', this)">Shadow Off</button>
+                  </div>
+                </div>
+                <div class="card-body">
+                  <div style="padding:10px 12px;border-radius:8px;background:var(--accent-bg);border:1px solid rgba(56,189,248,0.35);margin-bottom:12px;font-size:12px;">
+                    <strong>Rule of Thumb:</strong> Flasks <strong>STACK</strong> with Elixirs (no TBC Battle/Guardian split). Inside any <span class="tag pick1">PICK 1 ONLY</span> bucket, a second item overwrites the first. <em>Buff Quirk:</em> Spirit on <strong>Elixir of the Sages</strong> does not stack with Divine Spirit, and Int on <strong>Elixir of the Owl</strong> does not stack with Arcane Intellect (you only gain +2% Crit). World buffs &amp; DMF buffs drop on raid entry.
+                  </div>
+                  <div class="two-col" id="consumeGrid"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- LOCAL PANEL 3: WATCHLIST & TO-DO -->
+        <section class="local-panel" id="panel-watchlist">
+          <div class="panel-inner">
+            <div class="card">
+              <div class="card-head">
+                <h2>📌 My Watchlist &amp; To-Do</h2>
+                <span style="font-size:12px;color:var(--muted);">Tip: Use the top-bar <strong>📌 Clip</strong> button (Ctrl+Shift+S) on any YouTube video or Wowhead page!</span>
+              </div>
+              <div class="card-body">
+                <form class="form-grid" onsubmit="addWatchItem(event)">
+                  <div class="field span-2">
+                    <label>Title / Goal *</label>
+                    <input type="text" id="wTitle" required placeholder="e.g. Watch Hyjal herbalism route / Finish Watchers rep / Farm Baron mount" />
+                  </div>
+                  <div class="field">
+                    <label>Category</label>
+                    <select id="wCategory">
+                      <option value="Video / Guide">Video / Guide</option>
+                      <option value="Quest / Attunement">Quest / Attunement</option>
+                      <option value="Achievement / Legacy">Achievement / Legacy</option>
+                      <option value="Gear / Drop">Gear / Drop</option>
+                      <option value="Gold / Farm">Gold / Farm</option>
+                      <option value="General">General</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>Priority</label>
+                    <select id="wPriority">
+                      <option value="High">High</option>
+                      <option value="Normal" selected>Normal</option>
+                      <option value="Someday">Someday</option>
+                    </select>
+                  </div>
+                  <div class="field span-2">
+                    <label>URL (Opens Right Inside This App)</label>
+                    <input type="url" id="wUrl" placeholder="https://www.wowhead.com/forever/... or https://youtube.com/..." />
+                  </div>
+                  <div class="field">
+                    <label>TomTom /way (Optional)</label>
+                    <input type="text" id="wWay" placeholder="/way Mount Hyjal 36.6 78.6" />
+                  </div>
+                  <div class="field">
+                    <label>Notes</label>
+                    <input type="text" id="wNotes" placeholder="Timestamp, prereq, reminder..." />
+                  </div>
+                  <div style="grid-column:1/-1;display:flex;justify-content:flex-end;">
+                    <button type="submit" class="bar-btn green">+ Add to Watchlist</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="pill-tabs" id="watchFilters">
+                  <button class="pill-tab active" onclick="setWatchFilter('open', this)">Open</button>
+                  <button class="pill-tab" onclick="setWatchFilter('all', this)">All</button>
+                  <button class="pill-tab" onclick="setWatchFilter('Video / Guide', this)">Videos</button>
+                  <button class="pill-tab" onclick="setWatchFilter('Quest / Attunement', this)">Quests</button>
+                  <button class="pill-tab" onclick="setWatchFilter('Achievement / Legacy', this)">Achievements</button>
+                  <button class="pill-tab" onclick="setWatchFilter('Gold / Farm', this)">Gold</button>
+                </div>
+                <input type="text" id="watchSearch" placeholder="Search watchlist..." oninput="renderWatchlist()" style="padding:5px 9px;border-radius:7px;border:1px solid var(--border);background:#0a0d15;color:var(--text);font-size:12px;width:200px;" />
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:36px;text-align:center;">Done</th>
+                    <th>Prio</th>
+                    <th>Category</th>
+                    <th>Task &amp; Notes</th>
+                    <th>Open / Waypoint</th>
+                    <th style="text-align:right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="watchBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- LOCAL PANEL 4: MACROS & /WAY SCRATCHPAD -->
+        <section class="local-panel" id="panel-macros">
+          <div class="panel-inner">
+            <div class="card">
+              <div class="card-head">
+                <h2>⚡ Priest Macro Library (1-Click Copy)</h2>
+                <button class="bar-btn accent" onclick="openAddMacroModal()">+ Add Macro</button>
+              </div>
+              <div class="card-body">
+                <div class="two-col" id="macroGrid"></div>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="card">
+                <div class="card-head">
+                  <h2>📍 Quick TomTom /way Bookmarks</h2>
+                  <button class="mini-btn accent" onclick="openAddWayModal()">+ Add /way</button>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Label</th>
+                      <th>Command</th>
+                      <th style="text-align:right;">Copy</th>
+                    </tr>
+                  </thead>
+                  <tbody id="wayBody"></tbody>
+                </table>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h2>📝 Raid &amp; Session Scratchpad</h2>
+                  <span style="font-size:11px;color:var(--muted);">Auto-saves to save.json</span>
+                </div>
+                <div class="card-body">
+                  <textarea id="scratchpadInput" rows="12" style="width:100%;padding:10px;border-radius:8px;border:1px solid var(--border);background:#0a0d15;color:var(--text);font-family:inherit;font-size:12.5px;resize:vertical;" placeholder="Jot down raid assignments, guild bank mats, boss notes, or herb prices..." oninput="updateScratchpad(this.value)"></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- RIGHT SLIDE-OUT GEMINI AI DRAWER -->
+      <aside class="gemini-drawer" id="geminiDrawer">
+        <div class="gemini-header">
+          <span>✨ Gemini AI</span>
+          <div class="gemini-controls">
+            <button class="mini-btn purple" onclick="openGearReviewModal()" title="AI Gear Review & Upgrade Presets">🧠 Gear</button>
+            <button class="mini-btn accent" onclick="askGeminiAboutCurrentPage()" title="Ask about the currently open website/guide">📄 Page</button>
+            <button class="mini-btn" id="btnPinGemini" onclick="togglePinGeminiThread()" title="Pin this ongoing Gemini thread so the app always reopens it">📌 Pin</button>
+            <button class="mini-btn" onclick="setGeminiWidth(380)" title="Compact width">S</button>
+            <button class="mini-btn" onclick="setGeminiWidth(460)" title="Medium width">M</button>
+            <button class="mini-btn" onclick="setGeminiWidth(580)" title="Wide width">L</button>
+            <button class="mini-btn" onclick="window.wowHub.openExternal('https://gemini.google.com/app')" title="Open Gemini in regular browser">🌐</button>
+            <button class="mini-btn" onclick="window.wowHub.resetGeminiHome()" title="Start New Chat">🏠</button>
+            <button class="mini-btn" onclick="window.wowHub.reloadGemini()" title="Reload Gemini">↻</button>
+            <button class="mini-btn danger" onclick="toggleGemini(false)" title="Close Drawer (Ctrl+G)">✕</button>
+          </div>
+        </div>
+        <div id="geminiViewport"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- MODAL: RESET QUESTS & DARKMOON FAIRE TRACKER -->
+  <div class="modal-backdrop" id="resetModal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <h3>🗓 Resets, Rotating Quests &amp; Darkmoon Faire</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="pill-tabs" style="align-self:flex-start;">
+          <button class="pill-tab active accent" id="rmTab-weekly" onclick="switchResetModalTab('weekly')">Weekly Quests &amp; Raids</button>
+          <button class="pill-tab gold" id="rmTab-daily" onclick="switchResetModalTab('daily')">Daily Reset (Reals)</button>
+          <button class="pill-tab green" id="rmTab-dmf" onclick="switchResetModalTab('dmf')">🎪 Darkmoon Faire</button>
+        </div>
+
+        <!-- WEEKLY PANEL -->
+        <div id="rmPanel-weekly">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+            <strong style="color:#fff;">1. Pix Xizzix Weekly Gold Quest (Booty Bay — Up to 100g Satchel)</strong>
+            <button class="mini-btn gold" onclick="copySimple('/way #1434 28.4 75.8 Pix Xizzix', 'Copied Pix Xizzix /way!')">Copy Booty Bay /way</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+            <label style="font-size:11.5px;color:var(--muted);">Active Week's Rotation:</label>
+            <select id="activeInDemandSelect" onchange="setInDemandRotation(this.value)" style="padding:5px 8px;border-radius:6px;border:1px solid var(--border);background:#0a0d15;color:var(--gold);font-size:12px;font-weight:600;">
+              <option value="elven">Ancient Elven Curiosities (Dire Maul E / W / N)</option>
+              <option value="blackrock">Blackrock Legal Records (UBRS / LBRS / BRD)</option>
+              <option value="plague">Plague Records (Scholo / Strat Live / Strat UD)</option>
+              <option value="titan">Titan Relics (Sunken Temple / Blackmaw Hold / Shaper's Terrace)</option>
+            </select>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;margin-left:auto;cursor:pointer;">
+              <input type="checkbox" id="weeklyInDemandDone" onchange="toggleWeeklyCheck('inDemand', this.checked)" /> Turned In
+            </label>
+          </div>
+          <div id="inDemandDetailsBox" style="padding:9px 11px;border-radius:7px;background:#0b0e16;border:1px solid var(--border);font-size:12px;margin-bottom:12px;"></div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+            <strong style="color:#fff;">2. Field of Honor — Weekly PvP (Wizzik Dustfizz, Gadgetzan)</strong>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button class="mini-btn accent" onclick="copySimple('/way Tanaris 51.8 27.2 Wizzik Dustfizz', 'Copied Wizzik Dustfizz /way!')">Copy Gadgetzan /way</button>
+              <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;">
+                <input type="checkbox" id="weeklyPvpDone" onchange="toggleWeeklyCheck('pvp', this.checked)" /> Done
+              </label>
+            </div>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:12px;">Awards Honor, Rank Points &amp; Legacy Points. Missed earlier Field of Honor steps stay available for catch-up, whereas Pix Xizzix's In Demand quest drops from your log at Tuesday 7:00 AM PST reset!</div>
+
+          <strong style="color:#fff;display:block;margin-bottom:6px;">3. Weekly Raid Lockouts (All Reset Tuesdays 7:00 AM PST)</strong>
+          <div id="weeklyRaidSummary" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;"></div>
+        </div>
+
+        <!-- DAILY PANEL -->
+        <div id="rmPanel-daily" style="display:none;">
+          <p style="margin:0 0 8px;font-size:12px;color:var(--muted);">Daily boss Tarnished Undermine Real lockouts reset every morning at <strong style="color:#fff;">7:00 AM PST (15:00 UTC)</strong>. Live holding cap is <strong style="color:var(--gold);">250 Reals</strong>.</p>
+          <table>
+            <thead>
+              <tr>
+                <th>Dungeon</th>
+                <th>Daily Reals</th>
+                <th>Pace</th>
+                <th>Quick Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Scholomance</strong></td><td style="color:var(--gold);font-weight:700;">13</td><td>~11/Hr</td><td style="color:var(--muted);">Best Reals/hr + Dark Runes</td></tr>
+              <tr><td><strong>LBRS</strong></td><td style="color:var(--gold);font-weight:700;">10</td><td>~9/Hr</td><td style="color:var(--muted);">Wyrmthalak drops 3 Reals</td></tr>
+              <tr><td><strong>Stratholme: Living</strong></td><td style="color:var(--gold);font-weight:700;">8</td><td>~11/Hr</td><td style="color:var(--muted);">Fast clear + Balnazzar Flask recipe</td></tr>
+              <tr><td><strong>Stratholme: Undead</strong></td><td style="color:var(--gold);font-weight:700;">7</td><td>~8/Hr</td><td style="color:var(--muted);">Baron chest / Shadow drops</td></tr>
+              <tr><td><strong>Blackmaw Hold</strong></td><td style="color:var(--gold);font-weight:700;">7</td><td>~7/Hr</td><td style="color:var(--muted);">Azshara + Timbermaw rep</td></tr>
+              <tr><td><strong>UBRS / Shaper's Terrace</strong></td><td style="color:var(--gold);font-weight:700;">6 each</td><td>~7–9/Hr</td><td style="color:var(--muted);">Drakkisath drops 3 Reals</td></tr>
+              <tr><td><strong>Dire Maul (E / W / N)</strong></td><td style="color:var(--gold);font-weight:700;">5 / 5 / 3</td><td>~4–7/Hr</td><td style="color:var(--muted);">13 Reals total across all 3 wings</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- DARKMOON FAIRE PANEL -->
+        <div id="rmPanel-dmf" style="display:none;">
+          <div class="dmf-banner" id="dmfStatusBanner"></div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;">
+            <button class="mini-btn gold" onclick="copySimple('/way Mulgore 37.0 38.0 Darkmoon Faire', 'Copied Mulgore DMF /way!')">📍 Copy Mulgore /way (37, 38)</button>
+            <button class="mini-btn accent" onclick="copySimple('/way Elwynn Forest 42.0 70.0 Darkmoon Faire', 'Copied Elwynn DMF /way!')">📍 Copy Elwynn /way (42, 70)</button>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;">
+            <strong style="color:#fff;">Schedule Rule:</strong> Sets up on the 1st Friday of every month, opens Monday, last full day Sunday, closes Monday 4:00 AM PST. Alternates monthly between <strong>Mulgore</strong> and <strong>Elwynn Forest</strong>. <em>Alliance tip for Mulgore:</em> Boat Booty Bay → Ratchet (or Menethil → Theramore) through The Barrens. Note: Sayge's +10% buff drops on raid entry!
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th>Location</th>
+                <th>Setup Begins</th>
+                <th>Open Window</th>
+                <th>Closes (PST)</th>
+              </tr>
+            </thead>
+            <tbody id="dmfScheduleBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: AI GEAR REVIEW PRESETS -->
+  <div class="modal-backdrop" id="gearReviewModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>🧠 Send Gear &amp; Context to Gemini AI</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:12px;color:var(--muted);">
+          Automatically includes your <strong style="color:#fff;">resolved item names, ilvls, stats &amp; enchants</strong>, live Undermine Reals &amp; Gold, deduplicated bag items, and the <strong style="color:var(--gold);">WoW: Forever Phase 1 Rules Anchor</strong> (no Classic/SoD hallucinations).
+        </div>
+        <div class="preset-grid" id="reviewPresetGrid">
+          <button type="button" class="preset-btn selected" data-preset="roadmap" onclick="selectReviewPreset('roadmap', this)">
+            <strong>🎯 Full Upgrade Roadmap</strong>
+            <span>Top 5 upgrades across Reals, dungeons, quests &amp; P1 raids</span>
+          </button>
+          <button type="button" class="preset-btn" data-preset="reals" onclick="selectReviewPreset('reals', this)">
+            <strong>💰 Next Undermine Real Buy</strong>
+            <span>Best Pix Xizzix purchase based on my current Reals &amp; slots</span>
+          </button>
+          <button type="button" class="preset-btn" data-preset="enchants" onclick="selectReviewPreset('enchants', this)">
+            <strong>✨ Missing Enchants &amp; Raid Prep</strong>
+            <span>Spot missing/weak enchants, professions &amp; quick pre-raid fixes</span>
+          </button>
+          <button type="button" class="preset-btn" data-preset="shadow" onclick="selectReviewPreset('shadow', this)">
+            <strong>🟣 Shadow Off-Spec Check</strong>
+            <span>Hit cap audit (70 Hit target) &amp; cheapest Shadow upgrades</span>
+          </button>
+        </div>
+        <div class="field">
+          <label>Optional Extra Question / Constraint</label>
+          <input type="text" id="reviewCustomQuestion" placeholder="e.g. I have 2 hours before raid tonight and want the biggest HPS jump" />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+        <button type="button" class="bar-btn purple" onclick="submitGearReviewPrompt()">✨ Send to Gemini</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EXISTING MODALS (Slot, Import, Clip, Site, Macro, Way, FR, Patch) -->
+  <div class="modal-backdrop" id="slotModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="slotModalTitle">Edit Gear Slot</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveSlotEdit(event)">
+        <div class="modal-body">
+          <div class="field">
+            <label>Paste Wowhead Forever Item URL or Item ID (Auto-resolves Name, ilvl &amp; Stats!)</label>
+            <input type="text" id="slotItemIdInput" placeholder="e.g. 272407 or https://www.wowhead.com/forever/item=272407" />
+          </div>
+          <div class="field">
+            <label>Item Name (Auto-filled if Item ID is provided)</label>
+            <input type="text" id="slotItemNameInput" placeholder="e.g. Blessed Band of Light" />
+          </div>
+          <div class="field">
+            <label>Enchant</label>
+            <input type="text" id="slotEnchantInput" placeholder="e.g. Enchant Weapon - Insight" />
+          </div>
+          <div class="field">
+            <label>Notes / Source</label>
+            <input type="text" id="slotNotesInput" placeholder="e.g. Pix Xizzix (75 Reals)" />
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" style="margin-right:auto;color:#fca5a5;" onclick="clearCurrentSlot()">Clear Slot</button>
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Save &amp; Resolve</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="importModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>📥 Auto-Import from WoW (/msim Gear or /hub Cooldowns)</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0;font-size:12px;color:var(--muted);">
+          Paste EITHER your <strong style="color:#fff;">/msim</strong> gear export (populates <strong id="importTargetLabel" style="color:var(--gold);">Holy</strong> + resolves live stats) OR your <strong style="color:var(--green);">/hub</strong> sync string (updates live Transmute CDs, Gold &amp; Undermine Reals immediately without /reload)!
+        </p>
+        <div class="field">
+          <label>Paste Export String</label>
+          <textarea id="importText" rows="9" placeholder='{"name":"...","gear":{"items":[...]}}'></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+        <button type="button" class="bar-btn green" onclick="runCharacterImport()">Import &amp; Resolve Stats</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="clipModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>📌 Clip Current Page to Watchlist</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveClippedItem(event)">
+        <div class="modal-body">
+          <div class="field"><label>Title *</label><input type="text" id="clipTitle" required /></div>
+          <div class="field"><label>URL (YouTube timestamps auto-included!)</label><input type="url" id="clipUrl" required /></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Category</label>
+              <select id="clipCategory">
+                <option value="Video / Guide">Video / Guide</option>
+                <option value="Quest / Attunement">Quest / Attunement</option>
+                <option value="Achievement / Legacy">Achievement / Legacy</option>
+                <option value="Gear / Drop">Gear / Drop</option>
+                <option value="Gold / Farm">Gold / Farm</option>
+                <option value="General">General</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Priority</label>
+              <select id="clipPriority">
+                <option value="High">High</option>
+                <option value="Normal" selected>Normal</option>
+                <option value="Someday">Someday</option>
+              </select>
+            </div>
+          </div>
+          <div class="field"><label>Notes</label><input type="text" id="clipNotes" placeholder="Why you saved this..." /></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Save to Watchlist</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="siteModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>⭐ Pin New Website to Sidebar</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveNewSite(event)">
+        <div class="modal-body">
+          <div class="field"><label>Label *</label><input type="text" id="siteLabel" required placeholder="e.g. ForeverChanges" /></div>
+          <div class="field"><label>Icon Emoji</label><input type="text" id="siteIcon" value="🌐" maxlength="4" /></div>
+          <div class="field"><label>URL *</label><input type="url" id="siteUrl" required placeholder="https://..." /></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Add Pin</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="macroModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>⚡ Add Custom Macro</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveNewMacro(event)">
+        <div class="modal-body">
+          <div class="field"><label>Macro Name *</label><input type="text" id="mTitle" required /></div>
+          <div class="field">
+            <label>Spec Tag</label>
+            <select id="mSpec"><option value="Holy">Holy</option><option value="Shadow">Shadow</option><option value="Shared">Shared</option></select>
+          </div>
+          <div class="field"><label>Macro Code *</label><textarea id="mCode" rows="5" required></textarea></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Save Macro</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="wayModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>📍 Add TomTom Waypoint</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveNewWay(event)">
+        <div class="modal-body">
+          <div class="field"><label>Label *</label><input type="text" id="wayLabelInput" required /></div>
+          <div class="field"><label>TomTom Command *</label><input type="text" id="wayCmdInput" required /></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Save Waypoint</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="frModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>🔥 Add Custom Fire Resistance Item</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveNewFr(event)">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="field"><label>Slot *</label><input type="text" id="frSlotInput" required /></div>
+            <div class="field"><label>Fire Resistance *</label><input type="number" id="frValInput" required min="1" max="100" value="15" /></div>
+          </div>
+          <div class="field"><label>Item Name *</label><input type="text" id="frItemInput" required /></div>
+          <div class="field"><label>Source / Notes</label><input type="text" id="frSourceInput" /></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Add FR Piece</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="patchModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>⬆️ Patch Applied Successfully</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0;font-size:12.5px;color:#a7f3d0;">Code updated cleanly! <strong>save.json</strong>, <strong>item-cache.json</strong>, and <strong>node_modules</strong> were left untouched.</p>
+        <div style="font-size:11.5px;color:var(--muted);">Updated files:</div>
+        <pre class="macro-code" id="patchFileList"></pre>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Restart Later</button>
+        <button type="button" class="bar-btn green" onclick="window.wowHub.relaunchApp()">Restart App Now</button>
+      </div>
+    </div>
+  </div>
+
+  
+  <!-- MODAL: SET REMAINING TRANSMUTE COOLDOWN (Replaces unsupported Electron prompt()) -->
+  <div class="modal-backdrop" id="xmuteModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>⏱ Set Remaining Transmute Cooldown</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveCustomXmute(event)">
+        <div class="modal-body">
+          <div class="field">
+            <label>Which Transmute Is On Cooldown?</label>
+            <select id="xmuteTypeSelect">
+              <option value="Legionite Bar">Transmute: Legionite Bar (48h Greater)</option>
+              <option value="Arcanite Bar">Transmute: Arcanite Bar (48h Greater)</option>
+              <option value="Undeath → Water">Transmute: Undeath to Water (23h Greater)</option>
+              <option value="Lesser Transmute">Lesser Transmute (1h Separate CD)</option>
+            </select>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Hours Remaining</label>
+              <input type="number" id="xmuteHoursInput" min="0" max="72" value="24" required />
+            </div>
+            <div class="field">
+              <label>Minutes Remaining</label>
+              <input type="number" id="xmuteMinsInput" min="0" max="59" value="0" required />
+            </div>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);">Tip: Check your Alchemy spell tooltip in-game (e.g. "1d 14h" = 38 hours) and enter it here — or install the <strong>WoWForeverHubSync</strong> addon above to pull exact seconds automatically!</div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Start Countdown</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

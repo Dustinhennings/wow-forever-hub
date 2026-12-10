@@ -1,0 +1,14 @@
+{
+  "name": "wow-forever-hub",
+  "version": "1.2.1",
+  "description": "All-in-one Electron companion browser, character sheet (/msim), Raid Prep Hub, Watchlist, Alchemy Transmute tracker, and live Gemini drawer for World of Warcraft: Forever.",
+  "main": "main.js",
+  "scripts": {
+    "setup": "npm install && npx install-electron",
+    "start": "electron ."
+  },
+  "license": "MIT",
+  "dependencies": {
+    "electron": "^45.0.0"
+  }
+}

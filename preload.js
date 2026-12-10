@@ -1,0 +1,56 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("wowHub", {
+  // App metadata & self-patching
+  getAppInfo: () => ipcRenderer.invoke("app:info"),
+  applyPatchZip: () => ipcRenderer.invoke("app:apply-patch"),
+  relaunchApp: () => ipcRenderer.invoke("app:relaunch"),
+
+  // State persistence (save.json in app directory)
+  loadState: () => ipcRenderer.invoke("state:load"),
+  saveState: (data) => ipcRenderer.invoke("state:save", data),
+
+  // Live Wowhead Forever item & enchant resolution (dataEnv=16 + item-cache.json)
+  resolveItems: (entries) => ipcRenderer.invoke("items:resolve-batch", entries),
+
+  // Live WoW: Forever SavedVariables Sync & Companion Addon Installer
+  pickWowFolder: () => ipcRenderer.invoke("wow:pick-folder"),
+  installSyncAddon: (wowDir) => ipcRenderer.invoke("wow:install-addon", wowDir),
+  syncFromWow: (wowDir) => ipcRenderer.invoke("wow:sync-now", wowDir),
+  startWowWatcher: (wowDir) => ipcRenderer.invoke("wow:watch-start", wowDir),
+  onWowSyncData: (cb) => ipcRenderer.on("wow:sync-data", (_e, payload) => cb(payload)),
+
+  // Browser WebContentsView controls
+  navigate: (url) => ipcRenderer.invoke("web:navigate", url),
+  goBack: () => ipcRenderer.invoke("web:back"),
+  goForward: () => ipcRenderer.invoke("web:forward"),
+  reload: () => ipcRenderer.invoke("web:reload"),
+  setWebVisible: (visible) => ipcRenderer.invoke("web:set-visible", visible),
+  clipCurrentPage: () => ipcRenderer.invoke("web:clip-current"),
+  getPageContext: () => ipcRenderer.invoke("web:get-context"),
+
+  // Gemini AI Drawer & 1-Click Context Bridge + Pinned Thread
+  setGeminiOpen: (open, pinnedUrl) => ipcRenderer.invoke("gemini:set-open", { open, pinnedUrl }),
+  reloadGemini: () => ipcRenderer.invoke("gemini:reload"),
+  resetGeminiHome: () => ipcRenderer.invoke("gemini:home"),
+  getGeminiUrl: () => ipcRenderer.invoke("gemini:get-url"),
+  openGeminiUrl: (url) => ipcRenderer.invoke("gemini:open-url", url),
+  sendPromptToGemini: (promptText, pinnedUrl) => ipcRenderer.invoke("gemini:send-prompt", { promptText, pinnedUrl }),
+
+  // Layout synchronization
+  syncLayout: (layout) => ipcRenderer.send("layout:sync", layout),
+  setViewsSuspended: (suspended) => ipcRenderer.invoke("views:suspend", suspended),
+
+  // Ad blocker controls
+  setAdblockEnabled: (enabled) => ipcRenderer.invoke("adblock:set", enabled),
+
+  // System utilities
+  openAppFolder: () => ipcRenderer.invoke("shell:open-folder"),
+  openExternal: (url) => ipcRenderer.invoke("shell:open-external", url),
+  copyText: (text) => ipcRenderer.invoke("clipboard:write", text),
+
+  // Event listeners from main process
+  onWebUpdated: (cb) => ipcRenderer.on("web:updated", (_e, payload) => cb(payload)),
+  onAdblockStats: (cb) => ipcRenderer.on("adblock:stats", (_e, count) => cb(count)),
+  onShortcut: (cb) => ipcRenderer.on("app:shortcut", (_e, action) => cb(action))
+});

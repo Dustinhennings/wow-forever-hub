@@ -1,0 +1,18 @@
+# Dependencies & Electron binaries (never push to GitHub)
+node_modules/
+package-lock.json
+
+# Personal user data, character saves & local caches
+save.json
+save.bak.json
+save.json.tmp
+item-cache.json
+item-cache.json.tmp
+.backups/
+.app-cache/
+
+# Downloaded patch zips & OS clutter
+*.zip
+*.log
+.DS_Store
+Thumbs.db
