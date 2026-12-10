@@ -584,19 +584,33 @@ async function askGeminiAboutCurrentPage() {
     return;
   }
   const isSim = /mythicsim\.com/i.test(ctx.url);
+  const isWowSite = /wowhead\.com|mythicsim\.com|zockify\.com|timesaver\.gg|method\.gg|mobalytics\.gg|foreverchanges\.pro/i.test(ctx.url);
+  const c = state.character || {};
+  const isSelection = ctx.mode === "selection";
+
   const lead = isSim
-    ? `I just ran a MythicSim simulation / Droptimizer for my Alliance Holy Priest in WoW: Forever. Using the results below, turn the top HPS/DPS upgrades into my fastest farming & dungeon route:`
-    : `I'm reading this WoW: Forever page inside my companion app. Summarize the most actionable takeaways for my Alliance Holy Priest (plus any Shadow crossover or gold-saving tips):`;
+    ? `I just ran a MythicSim simulation / Droptimizer for my ${c.raceClass || "Alliance Priest (Level 60)"} (${c.profs || "300 Herbalism / Alchemy"}, ${c.reals || 0} Undermine Reals, ${c.gold || 0}g). Using the ranked upgrades below, group the best realistic upgrades into my fastest dungeon, quest, and Pix Xizzix farming route (flag any items marked Classic data that may not exist in Forever):`
+    : isSelection
+      ? `Analyze this highlighted excerpt from a WoW: Forever page for my ${c.raceClass || "Alliance Holy Priest"}:`
+      : `I'm reading this WoW: Forever page inside my companion app. Summarize the most actionable takeaways for my ${c.raceClass || "Alliance Holy Priest"} (plus any Shadow crossover or gold-saving tips):`;
+
+  const label = isSelection
+    ? "Highlighted Selection"
+    : isSim
+      ? `MythicSim (${ctx.charCount || 0} chars)`
+      : `Page Context (${ctx.charCount || 0} chars)`;
 
   const prompt = [
+    isWowSite ? FOREVER_RULES_ANCHOR : "",
+    isWowSite ? "" : null,
     lead,
     ``,
     `**Page Title:** ${ctx.title}`,
     `**URL:** ${ctx.url}`,
-    ctx.snippet ? `\n**Visible Page Excerpt:**\n${ctx.snippet}` : ""
-  ].filter(Boolean).join("\n");
+    ctx.snippet ? `\n**${isSelection ? "Selected Text" : isSim ? "Extracted Sim Results" : "Visible Page Content"}:**\n${ctx.snippet}` : ""
+  ].filter(x => x !== null && x !== "").join("\n");
 
-  sendContextToGemini(prompt, isSim ? "MythicSim Results" : "Page Context");
+  sendContextToGemini(prompt, label);
 }
 
 function askGeminiForBoss(raidName, bossName, notes) {

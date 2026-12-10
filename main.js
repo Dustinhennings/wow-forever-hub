@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.2.3";
+const APP_VERSION = "1.2.4";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -863,15 +863,144 @@ ipcMain.handle("web:get-context", async () => {
   const wc = webView.webContents;
   const url = wc.getURL() || "";
   const title = wc.getTitle() || url;
-  let snippet = "";
+  let result = { snippet: "", mode: "page", charCount: 0 };
+
   try {
-    snippet = await wc.executeJavaScript(`(() => {
-      const main = document.querySelector('main, article, .guide-body, .text, #main-contents') || document.body;
-      const txt = (main && main.innerText ? main.innerText : '').replace(/\\s+/g, ' ').trim();
-      return txt.slice(0, 2200);
+    result = await wc.executeJavaScript(`(() => {
+      const MAX_CHARS = 8500;
+      const host = (location.hostname || '').toLowerCase();
+
+      // 1. If the user highlighted specific text, send that exact selection!
+      const sel = (window.getSelection && window.getSelection().toString() || '').trim();
+      if (sel.length >= 25) {
+        const cleanSel = sel.replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').slice(0, MAX_CHARS);
+        return { snippet: cleanSel, mode: 'selection', charCount: cleanSel.length };
+      }
+
+      // Helper: serialize visible tables cleanly into pipe-delimited rows
+      function extractTablesText(root) {
+        const tables = [...root.querySelectorAll('table')];
+        const blocks = [];
+        for (const tbl of tables) {
+          if (tbl.offsetParent === null) continue;
+          const rows = [...tbl.querySelectorAll('tr')].map(tr => {
+            const cells = [...tr.querySelectorAll('th, td')]
+              .map(c => (c.innerText || '').replace(/\\s+/g, ' ').trim())
+              .filter(Boolean);
+            return cells.join(' | ');
+          }).filter(Boolean);
+          if (rows.length >= 2) blocks.push(rows.join('\\n'));
+        }
+        return blocks.join('\\n\\n');
+      }
+
+      const root = document.querySelector('main, article, .guide-body, .text, #main-contents') || document.body;
+      if (!root) return { snippet: '', mode: 'page', charCount: 0 };
+
+      // 2. MythicSim-aware smart extractor (strips boilerplate so ranked Droptimizer / Best Gear / Best Enchants rows fit!)
+      if (host.includes('mythicsim.com')) {
+        const rawText = (root.innerText || '').replace(/\\r/g, '');
+        const lines = rawText
+          .split('\\n')
+          .map(l => l.replace(/[ \\t]+/g, ' ').trim())
+          .filter(Boolean);
+
+        // Skip verbose methodology & FAQ boilerplate lines
+        const BOILERPLATE_RE = /^(How the healing sim works|How the sim works|Every heal lands on a target|Shields count in full|Prayer of Mending and Chain Heal|Those rates are an estimate|Your HPS is what your mana|Burst HPS, experimental|The shares come from level|Simmed at level 60|A ring or trinket shows|Your picks held|A quick estimate picked|Crafted, reputation, PvP|Each row names the standing|Items marked Classic data|Runs on the MythicSim Rust engine|What do I paste|Where do I get the MythicSim|What does the sim assume|Edit and re-sim|Share$|Experimental\\.?$)/i;
+
+        // Grab compact header metrics + #1 upgrade summary + ranked rows
+        const summaryLines = [];
+        const resultLines = [];
+        let inResults = false;
+        let seenBoilerplate = false;
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+
+          // Detect start of ranked table/list section
+          if (/^(Rank by (HPS|DPS) gain|By source|By slot|Best Enchants|Top Gear|Best Gear results|Upgrade|Source\\s+Item)/i.test(line)) {
+            inResults = true;
+          }
+
+          if (BOILERPLATE_RE.test(line)) {
+            seenBoilerplate = true;
+            continue;
+          }
+
+          // Skip long explanatory sentences (>150 chars without a stat/gain number)
+          if (!inResults && seenBoilerplate && line.length > 140 && !/[+-]\\d+(\\.\\d+)?\\s*(HPS|DPS|%)/i.test(line)) {
+            continue;
+          }
+
+          // Always keep headline upgrade callout like "+40.3 HPS +4.42% from Mindtap Talisman..."
+          if (!inResults) {
+            if (summaryLines.length < 18 || /[+-]\\d+(\\.\\d+)?\\s*(HPS|DPS|%)|Equipped (HPS|DPS)|Burst HPS|Droptimizer/i.test(line)) {
+              summaryLines.push(line);
+            }
+          } else {
+            resultLines.push(line);
+          }
+        }
+
+        // Also check for structured HTML tables inside MythicSim results
+        const tableDump = extractTablesText(root);
+
+        let bodyParts = [];
+        if (summaryLines.length) {
+          bodyParts.push('--- SIM SUMMARY ---\\n' + summaryLines.slice(0, 22).join('\\n'));
+        }
+        if (tableDump && tableDump.length > 120) {
+          bodyParts.push('--- RANKED TABLE ---\\n' + tableDump);
+        }
+        if (resultLines.length) {
+          // Avoid duplicating if tableDump already captured the exact same rows
+          const joinedRes = resultLines.join('\\n');
+          if (!tableDump || joinedRes.length > tableDump.length * 1.15) {
+            bodyParts.push('--- RANKED UPGRADES ---\\n' + joinedRes);
+          }
+        }
+
+        let out = bodyParts.join('\\n\\n').trim();
+        if (!out) {
+          out = lines.filter(l => !BOILERPLATE_RE.test(l)).join('\\n');
+        }
+        out = out.slice(0, MAX_CHARS);
+        return { snippet: out, mode: 'mythicsim', charCount: out.length };
+      }
+
+      // 3. General webpage extractor (preserves newlines & strips nav/footer clutter)
+      const clone = root.cloneNode(true);
+      clone.querySelectorAll('script, style, noscript, nav, footer, .sidebar, .ad-wrapper, .blocks-ad, [role="navigation"]').forEach(el => el.remove());
+
+      // Convert table rows inside clone to pipe-delimited lines so BiS tables stay readable
+      clone.querySelectorAll('tr').forEach(tr => {
+        const cells = [...tr.querySelectorAll('th, td')]
+          .map(c => (c.innerText || c.textContent || '').replace(/\\s+/g, ' ').trim())
+          .filter(Boolean);
+        if (cells.length >= 2) {
+          tr.textContent = cells.join(' | ') + '\\n';
+        }
+      });
+
+      const raw = (clone.innerText || clone.textContent || '').replace(/\\r/g, '');
+      const clean = raw
+        .split('\\n')
+        .map(l => l.replace(/[ \\t]+/g, ' ').trim())
+        .filter(Boolean)
+        .join('\\n')
+        .slice(0, MAX_CHARS);
+
+      return { snippet: clean, mode: 'page', charCount: clean.length };
     })()`);
   } catch (_) {}
-  return { url, title, snippet };
+
+  return {
+    url,
+    title,
+    snippet: (result && result.snippet) || "",
+    mode: (result && result.mode) || "page",
+    charCount: (result && result.charCount) || 0
+  };
 });
 
 ipcMain.handle("gemini:set-open", (_e, payload) => {
