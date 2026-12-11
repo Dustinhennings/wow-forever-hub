@@ -1,5 +1,4 @@
-
-const RENDERER_VERSION = "1.3.2";
+const RENDERER_VERSION = "1.3.3";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -247,13 +246,13 @@ const IN_DEMAND_ROTATIONS = {
 };
 
 /* ============================================================================
-   PHASE 1 RAID PREP DATA (Merged Live Dec 9-10 Kill Logs + Guild Route Notes)
+   PHASE 1 RAID PREP DATA (Post-Dec 10 Hotfixes + Verified Kill Logs)
    ============================================================================ */
 const RAIDS = {
   barrow: {
     name: "Barrow Deeps",
-    subtitle: "10-Player · 8 Bosses (5 Open Now + 3 Watchers Rep Locked) · Tier 1 Drops · World Buffs Dropped on Entry",
-    desc: "3 Entrances: Mount Hyjal (/way 70.0 62.0), Winterspring Ruins of Kel'Theril (/way 50 47, Watchers QM Nelanna Keeneye), and portal behind Varrox Bleakhoof in Blackmaw Hold. The 5 open bosses drop Corrupted Shards combined with Honored Watchers rep (Brooch of the Wardens) to open Vord'anaar Prison.",
+    subtitle: "10-Player · 8 Bosses (5 Open + 3 Watchers Rep) · Dec 10 Nerfs (-25% All Melee) · World Buffs Dropped",
+    desc: "3 Entrances: Mount Hyjal (/way 70.0 62.0), Winterspring Ruins of Kel'Theril (/way 50 47, Watchers QM Nelanna Keeneye), and portal behind Varrox Bleakhoof in Blackmaw Hold. Standard comp is 2 tanks / 2-3 healers / 5-6 DPS (swapping 1 tank to DPS helps on Well of Sorrow & Elder Tangleclaw). Dec 10 Hotfix: All enemies deal 25% less melee damage; trash nerfed (Deepscar Brute War Stomp -30%, Cleave -40% & chains to 3, Execute -30%; Webspinner Poison Spray -12%; Wendigo Frost Breath -10%).",
     wayCmd: "/way Mount Hyjal 70.0 62.0 Barrow Deeps Entrance",
     wayLabel: "Copy Hyjal Entrance /way",
     links: [
@@ -268,16 +267,17 @@ const RAIDS = {
         name: "1. Chillhowl",
         wing: "Open Wing",
         status: "open",
-        tag: "Open · 3–5m Kill",
+        tag: "Dec 10: -20% HP · -10% Blizzard",
         consumes: "Frost Prot Pot (optional) · Natural Flask",
         raidTips: [
-          "Tank near a wall so Snowdrift patches don't eat the room.",
-          "Rime Slam stacks Bitter Cold (+2% slam dmg/stack, never drops) — swap tanks around ~10 stacks and rotate Shield Wall / Last Stand late.",
-          "Stay 5+ yds spread for Stalagmites (~1.6k) and sidestep Snowlder Toss (~3k Frost; he turns toward target first).",
-          "Frigid Squall pulls everyone in for Blizzard then casts Furious Smash (20-yd blast + Snowdrift puddle) — run >20 yds away before cast ends, and tank drags him off the Snowdrift patch."
+          "Dec 10 Hotfix: Boss HP -20%, Blizzard -10%, Stalagmite Upheaval double-hit bug fixed, melee dmg -25%.",
+          "Tank on the edge of the room and drag him off every Snowdrift ice puddle so patches don't eat the floor.",
+          "Tanks swap on Bitter Cold stacks (+2% Rime Slam dmg/stack, never drops) and rotate defensives for Rime Slam.",
+          "Everyone stays spread 5+ yards at all times for Snowlder Toss (he turns toward target first) and Stalagmite Upheaval.",
+          "Frigid Squall + Blizzard pulls everyone in for 10s while ticking AoE, then casts Furious Smash (20-yd lethal blast) — run 20+ yds out immediately before cast ends."
         ],
-        holy: "Heavy spot-heal on active tank after Rime Slam spikes. Keep raid topped before Stalagmite Upheaval and heal through Frigid Squall + Blizzard pull-in.",
-        danger: "Getting caught inside the 20-yd Furious Smash blast or standing in Snowdrift patches (~1,250 Frost every 2s).",
+        holy: "Spot-heal the active tank immediately after Rime Slam spikes, keep raid topped for Stalagmite Upheaval, and heal through the 10s Frigid Squall + Blizzard pull-in while preparing to sprint >20 yds out.",
+        danger: "Getting caught inside the 20-yd Furious Smash blast or standing in Snowdrift patches.",
         guideUrl: "https://www.method.gg/wow-forever/raids/the-barrow-deeps/chillhowl",
         guideLabel: "Method Guide"
       },
@@ -286,16 +286,16 @@ const RAIDS = {
         name: "2. Elder Tangleclaw",
         wing: "Open Wing",
         status: "open",
-        tag: "Open · Totem Priority",
+        tag: "Dec 10: -20% Boss/Totem/Bubble HP",
         consumes: "Major Mana · Dark Runes",
         raidTips: [
-          "1–2 tanks; spread ~5 yards apart so Chain Lightning doesn't bounce across the raid.",
-          "Drops 2 random totems at a time (single-target damage ONLY — no cleave/AoE). Strict kill order: Crushing Waters (on healer/melee) > Fire Totem > Wind Totem > Water Totem > Earth Totem > Boss.",
-          "Fire Totem pulses stacking Flame Nova (+20%/pulse); Wind Totem stacks boss attack speed (tank CDs); Water Totem traps a player in Crushing Waters (break bubble even if totem dies); Earth Totem adds vanish when totem dies.",
+          "Dec 10 Hotfix: Boss, all 4 totems, and Crushing Waters bubble HP -20%; melee dmg -25%. 1-2 tanks; spread ~5 yds to prevent Chain Lightning bounces.",
+          "Totems are SINGLE-TARGET ONLY (AoE/cleave does NOT hit them). Assign one caller to name the element + skull.",
+          "Strict kill priority: Crushing Waters (if on healer/melee) > Fire Totem (stacking Flame Nova raid dmg) > Wind Totem (stacking boss attack speed — tank CDs) > Water Totem > Earth Totem (OT picks up Rumblers; they die when totem dies).",
           "At 30% HP he casts Totemic Resurgence, spawning ALL 4 totems at once — save DPS & healing cooldowns for 30%!"
         ],
-        holy: "Keep the entire raid topped during Fire Totem pulses and focus-heal the tank during high Wind Totem Furious Assault stacks. Pop CDs if the other healer is trapped in Crushing Waters or at 30% Totemic Resurgence.",
-        danger: "Splitting DPS across both totems instead of hard-swapping in strict priority order, or wiping at the 30% 4-totem Resurgence.",
+        holy: "Keep the raid topped during Fire Totem pulses and focus-heal the tank during high Wind Totem attack-speed stacks. Pop CDs if a healer gets bubbled in Crushing Waters or at 30% Totemic Resurgence.",
+        danger: "Using AoE on totems (immune), splitting DPS instead of strict priority order, or wiping at the 30% 4-totem Resurgence.",
         guideUrl: "https://www.method.gg/wow-forever/raids/the-barrow-deeps/elder-tangleclaw",
         guideLabel: "Method Guide"
       },
@@ -304,17 +304,18 @@ const RAIDS = {
         name: "3. Khalith the Dreadspinner",
         wing: "Open Wing",
         status: "open",
-        tag: "Open · Twin Spiders",
+        tag: "Dec 10: -10% HP · -10% Blight Hit",
         consumes: "Greater Nature Prot Pot · Poison Cleanses",
         trash: "Clear nearby Fungal Abominations (Curative Spores heals mobs 10% every 0.5s) before pulling.",
         raidTips: [
-          "Two spiders linked via Life Mate: tank big spider (Broodweaver Arrax) and burn Arrax while keeping both spiders near each other so they die within seconds of each other.",
-          "Khalith cannot be tanked — she fixates a random player for 20s. Keep a slow on Khalith (Hamstring / Crippling / Frost Shock) and kite on clean floor away from Binding Webs.",
-          "If Khalith catches someone, they get cocooned in Coiled Gallows — DPS break cocoons immediately.",
-          "Ruinous Blight hits everyone (~2.3k Nature + 15s Poison DoT, 61% of raid dmg) — top up before casts and cure poison ASAP. Tank needs mitigation for Dreadful Pierce (~9.4k pre-mit)."
+          "Dec 10 Hotfix: Khalith & Broodweaver Arrax HP -10%, Ruinous Blight initial hit -10% (DoT unchanged), melee dmg -25%.",
+          "Kill both spiders at the same time (or kill Arrax first) — killing one enrages the other.",
+          "One tank holds Broodweaver Arrax (watch Dreadful Pierce ~9.3k hit). Khalith cannot be tanked and fixates a random player for 20s (1s recast) — keep a permanent slow on her (Hamstring, Crippling Poison, Frostbolt) and kite in circles near Arrax without stepping in webs.",
+          "If Khalith catches someone (Coiled Gallows), hard-swap immediately to break the cocoon.",
+          "Ruinous Blight is a heavy raid-wide Poison DoT — top the raid before it hits and have Paladins/Druids/Shamans dispel it ASAP."
         ],
-        holy: "Ruinous Blight is 61% of all raid damage — meet every cast at full health and coordinate Poison cleanses (Druid/Paladin/Shaman). Call out immediately if Khalith fixates you so the other healer covers Arrax's tank.",
-        danger: "Killing Arrax while Khalith still has high HP (she starts one-shotting the raid), or missing tank heals when a healer gets fixated.",
+        holy: "Ruinous Blight is the majority of raid damage — top everyone before each cast and coordinate Poison cleanses (Paladin/Druid/Shaman). Call out immediately if Khalith fixates you so the other healer covers Arrax's tank.",
+        danger: "Killing one spider too early (enrages the other), letting fixated players get cocooned in webs, or falling behind on Ruinous Blight poison cleanses.",
         guideUrl: "https://talentsforever.com/raids/barrow-deeps/khalith-the-dreadspinner",
         guideLabel: "Talents Forever"
       },
@@ -323,16 +324,17 @@ const RAIDS = {
         name: "4. Well of Sorrow",
         wing: "Open Wing",
         status: "open",
-        tag: "Open · 4-Min Hard Enrage",
+        tag: "Dec 10: -20% HP & Power Overwhelming",
         consumes: "Frost Prot Pot · Max DPS Consumes",
         raidTips: [
-          "Strict 4-minute hard enrage race (~1.1M HP): at 4:00 tanks get one-shot and Violent Swell wipes the raid.",
-          "Power Overwhelming gives the entire raid FREE mana/rage/energy + rising haste — burn full throttle!",
-          "Every 3s Power Overwhelming adds a stack that deals Frost damage to you AND everyone within 8 yards (~50% of raid dmg) — stay strictly 8+ yards spread!",
-          "Handle Corrupted Tears adds cleanly and heal through raid-wide Merciless Flood."
+          "Dec 10 Hotfix: Boss & Corrupted Tears HP -20%, Power Overwhelming damage -20% per stack, melee dmg -25%.",
+          "Strict 4-minute hard enrage DPS race — strongly recommended to run 1 tank, 2 healers, 7 DPS. Keep at least 1 player (tank) in melee range at ALL times or Violent Swell wipes the raid.",
+          "Power Overwhelming grants massive damage/free resources while pulsing ticking damage to everyone within 8 yards — stay strictly 8+ yards spread!",
+          "Push Power Overwhelming stacks as high as healers can handle, then step into a green puddle to reset stacks to 0.",
+          "Corrupted Tears: tank picks up the 3 adds quickly (watch overlap with Hydraulic Press on tank). Kill them spaced apart so green reset puddles don't overlap. Top raid before Merciless Flood (Frost)."
         ],
-        holy: "Free-mana throughput race! Spam max-rank Prayer of Healing / Flash Heal / Renew without holding back, stay 8+ yds from allies so you don't splash Power Overwhelming stacks, and spot-heal anyone dropping below 60%.",
-        danger: "Clumping within 8 yards (doubles Power Overwhelming splash) or missing the 4:00 hard enrage timer.",
+        holy: "Free-mana throughput race! Spam max-rank Prayer of Healing / Flash Heal / Renew without holding back, stay 8+ yds from allies so you don't splash Power Overwhelming, step in a green puddle to reset stacks when needed, and top the raid before Merciless Flood.",
+        danger: "Leaving nobody in melee range (instant Violent Swell wipe), clumping within 8 yards, or missing the 4:00 hard enrage.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/barrow-deeps",
         guideLabel: "Timesaver Guide"
       },
@@ -341,16 +343,17 @@ const RAIDS = {
         name: "5. Amethrax",
         wing: "Open Wing",
         status: "open",
-        tag: "Open · Tank Swap ~3:35",
+        tag: "Dec 10: -10% Geode Pulse · Tank Swap",
         consumes: "Arcane Prot Pot (optional) · Major Mana · Dark Runes",
+        trash: "Clear nearby Frost Giants before pulling.",
         raidTips: [
-          "Two tanks MUST swap after every Crystal Breaker (frontal cone + knockback applying Jagged Wounds, +50% damage on the next Breaker — #1 wipe cause).",
-          "Melee stay strictly behind boss to avoid Crystal Breaker cone/knockback.",
-          "Geode Pulse deals 45–53% of total raid damage (Arcane hit + 5s ticks) — stack healing before every pulse.",
-          "Push DPS cleanly to limit Unstable Amethyst spawns (typical kill ~3:30)."
+          "Dec 10 Hotfix: Geode Pulse damage -10%, melee dmg -25%.",
+          "Cycle: 2x Geode Pulse (raid-wide Arcane hit + 5s DoT) → Amethyst Attunement → 3x Crystal Breaker → Amethyst Expulsion.",
+          "Tanks (Main Wipe Point): Tank against the wall facing away from the raid. Crystal Breaker is a massive frontal cone knockback + threat reset applying Jagged Wounds (+50% Breaker dmg for 20s). Swap after EVERY Breaker; the tank taking the 1st and 3rd hit MUST pop a defensive on the 3rd.",
+          "Soft Enrage: Move clockwise around the room away from the large Unstable Amethyst crystals that spawn after Attunement/Expulsion."
         ],
-        holy: "Top the raid BEFORE every Geode Pulse (half of all raid damage) and pre-cast Greater Heal on the tank eating Crystal Breaker. Pace mana cleanly for a 3.5-minute fight.",
-        danger: "A tank eating two Crystal Breakers in a row with Jagged Wounds (causes two-thirds of all wipes).",
+        holy: "Top the raid BEFORE every Geode Pulse (Arcane hit + 5s DoT) and pre-cast Greater Heal on the tank eating Crystal Breaker (especially the 3rd hit of the cycle). Pace mana for a ~3.5-minute fight.",
+        danger: "A tank eating two Crystal Breakers in a row with Jagged Wounds (or missing a defensive on the 3rd Breaker), or melee standing in front.",
         guideUrl: "https://talentsforever.com/raids/barrow-deeps/amethrax",
         guideLabel: "Talents Forever"
       },
@@ -403,8 +406,8 @@ const RAIDS = {
   },
   hyjal: {
     name: "Hyjal Summit",
-    subtitle: "20-Player · 13 Bosses · 3 Branching Wings · Tier 1 + Legendary Healing Staff (Taldramir)",
-    desc: "Entrance at Mount Hyjal peak near Nordrassil (/way 89 32 — Summit of Eternity flight master). Ordered by live wing progression: Bandalar opener → Left Wing (Gloomlurker / Fish Pearl / Kathris) → Snow Wing (Anara / Minderel / Stillwind) → Middle Path (Decay / Battalion / Sylvestris) → Final Wing (Council / Nythus / Wild King).",
+    subtitle: "20-Player · 13 Bosses · Dec 10 Nerfs (-25% All Melee) · Tier 1 + Taldramir",
+    desc: "Entrance at Mount Hyjal peak near Nordrassil (/way 89 32 — Summit of Eternity flight master). Dec 10 Hotfix: All enemies deal 25% less melee damage; Snow Giant Frostbolt Volley hits 10 targets (was 15), casts less often (+20% dmg), Frost Nova -50%. Note: 'The Wild King Must Die' quest currently grants no rewards (Blizzard confirmed retroactive fix coming).",
     wayCmd: "/way Mount Hyjal 89.0 32.0 Hyjal Summit Entrance",
     wayLabel: "Copy Summit Entrance /way",
     links: [
@@ -419,15 +422,16 @@ const RAIDS = {
         name: "1. Bandalar",
         wing: "Opener",
         status: "open",
-        tag: "Opener · ~3:45 Kill",
+        tag: "Dec 10: -20% HP · -15% Thorns",
         trash: "After Bandalar: stealthed trash on the left side — you can drop down the cliff to skip several trash packs.",
         raidTips: [
+          "Dec 10 Hotfix: Boss & Treant HP -20%, Thorns aura damage -15%, melee dmg -25%.",
           "Frontal cone (Wild Slash): never stand in front of the boss.",
-          "Adds (Force of Nature seeds bloom in 5s into Treants): off-tank picks them up, one Warrior keeps Demoralizing Shout on adds, DPS cleave fast.",
-          "Heaven's Wrath (cast): puts a debuff on 3 players that explodes for huge AoE on expiry/dispel — debuffed players run out to separate raid markers before it pops.",
-          "Kick Tranquility immediately; expect heavy melee splash from Thorns Aura (~38% of raid damage)."
+          "Adds (Force of Nature seeds bloom in 5s into Treants): off-tank picks them up, stun and AoE Treants near the boss (Demoralizing Shout helps).",
+          "Heaven's Wrath: puts a debuff on 3 players that explodes for huge AoE on expiry/dispel — run out to separate raid markers before it pops.",
+          "Kick Tranquility immediately; dispel Entangling Roots fast."
         ],
-        holy: "Keep everyone topped for Heaven's Wrath pops and prioritize heavy melee healing through Thorns Aura. Dispel Entangling Roots fast and keep Prayer of Mending bouncing on melee.",
+        holy: "Keep everyone topped for Heaven's Wrath pops and prioritize melee healing through Thorns Aura. Dispel Entangling Roots fast and keep Prayer of Mending bouncing on melee.",
         danger: "Detonating Heaven's Wrath inside the raid, or letting Tranquility channel un-kicked.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
@@ -437,16 +441,16 @@ const RAIDS = {
         name: "2. Old Gloomlurker",
         wing: "Left Wing",
         status: "open",
-        tag: "Left Wing · DPS Race",
+        tag: "Dec 10: -25% Horror HP · -10% Wail",
         consumes: "Nature Prot Pot · Nature Resistance (Everlook trinket)",
         raidTips: [
-          "Boss is invisible until close — let the tank find and pull first; tank with back to a tree for big knockback.",
-          "Mournful Blow wipes tank threat: off-tank must taunt/pick up immediately.",
-          "2 large high-HP adds: off-tank them away from the raid.",
-          "CRITICAL LOG FIX: Do NOT tunnel boss through Beseech the Mists — it spawns a Mist-Forgotten Horror (~75k HP) channeling Writhing Agony (~57% of raid dmg). Pull it away from boss (Renewing Fog heals 10%/sec near boss), kill it fast, then race the boss."
+          "Dec 10 Hotfix: Mist-Forgotten Horrors HP -25%, Gruesome Wail dmg -10%, melee dmg -25%.",
+          "Boss is invisible until close — let the tank find and pull first; tank with back to a tree for knockback. OT taunt-swaps immediately on Mournful Blow threat wipe.",
+          "Split raid into two groups with assigned healers so mist visibility doesn't cut off healing.",
+          "Beseech the Mists spawns Mist-Forgotten Horrors channeling Writhing Agony — off-tank pulls them AWAY from the boss (Renewing Fog heals 10%/sec near boss), kill fast, then race the boss."
         ],
-        holy: "Stand >30 yards out to completely dodge Gruesome Wail (~1.9k Physical AoE). Split healers into two assigned groups and prepare heavy AoE heals for ramping Writhing Agony.",
-        danger: "Ignoring the Mist-Forgotten Horror or letting Renewing Fog heal the boss/add at 10% HP/sec.",
+        holy: "Stand >30 yards out to completely dodge Gruesome Wail. Split healers into two assigned groups to counter mist visibility and prepare heavy AoE heals for ramping Writhing Agony.",
+        danger: "Ignoring Mist-Forgotten Horrors or letting Renewing Fog heal the boss/add at 10% HP/sec.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
       },
@@ -455,16 +459,15 @@ const RAIDS = {
         name: "3. Gharalis the Abyssal",
         wing: "Left Wing · Fish Area",
         status: "open",
-        tag: "Pearl Event · High Wipe Risk",
-        trash: "Start Pearl Event: Hunter pet-pulls, players grab & dunk all 3 pearls in the dish within 1 min (standing on platform drops combat) to spawn the Beast. Post-fight: chase Banshee into stunnable trash (use Distract, Mind Soothe, Ranger stun volley).",
+        tag: "Dec 10: -10%/-20% Boiling Scream",
+        trash: "Start Pearl Event: Hunter pet-pulls, players grab & dunk all 3 pearls in the dish within 1 min (standing on platform drops combat) to spawn the Beast. Post-fight: chase Banshee into stunnable trash (Distract, Mind Soothe, stun volley).",
         raidTips: [
-          "Boss A (The Beast, low HP): big platform AoE + knockback; killing it brings down the Banshee.",
-          "Boss B (The Banshee): P1 tank-and-spank; at ~60–70% she resurrects the Beast (repeats until Banshee hits ~40% and flees to end the fight).",
-          "Poison debuff from Beast ticks raid-wide: debuffed player jumps into the water immediately to cleanse, then runs back.",
-          "Dodge Rotting Spit acid pools (~900 Nature/sec), step out with Reeking Miasma, and burn hard during Unstable Possession (+20% damage taken)."
+          "Dec 10 Hotfix: Boiling Scream initial damage -10%, periodic damage -20%, melee dmg -25%.",
+          "Stay out of frontal acid pools (Rotting Spit). Ticking bleed/DoT is NOT dispellable; green Poison debuff IS dispellable — debuffed player jumps into the water to cleanse, then runs back.",
+          "Phase 2 spawns a ghost / resurrects Beast; burn hard during Unstable Possession (+20% dmg taken). Encounter ends when Banshee hits 40%."
         ],
-        holy: "Top everyone before Piercing Wail (8-second raid-wide stun) and triage Boiling Scream bleed (55% of raid damage / #1 death cause). Save Inner Focus + Major Mana / Dark Rune for final burn.",
-        danger: "Failing to jump in the water with the Poison debuff, or raid members dying during the 8s Piercing Wail stun.",
+        holy: "Top everyone before Piercing Wail (8-second raid-wide stun) and triage Boiling Scream bleed. Save Inner Focus + Major Mana / Dark Rune for the final burn to 40%.",
+        danger: "Failing to jump in the water with the green debuff, or raid members dying during the 8s Piercing Wail stun.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
       },
@@ -473,16 +476,16 @@ const RAIDS = {
         name: "4. Kathris the Haunted",
         wing: "Left Wing · Banshee",
         status: "open",
-        tag: "Ghost Waves · Fear Ward!",
+        tag: "Verified: Decurse · Stun Ghosts",
         consumes: "Undead AD Trinket · Goblin Sappers · Dense Dynamite",
         raidTips: [
-          "Tank boss on outer edge near raid markers; raid loose-stacks on markers (watch lethal shadow pools).",
-          "Tanks taunt-swap on tank debuff and Shrouding Bolt. After each ghost phase: decurse Tortured Mind immediately and kick Shriek.",
-          "3 Ghost Phases (she teleports mid): Soul Tether players run to markers and explode into ghosts walking to mid (wipe if they reach her). Slow, clump, and AoE down (Holy Wrath is huge).",
-          "Wave CDs: Set 1 = regular AoE | Set 2 = Sappers + big AoE CDs (DPS race before cast ends) | Set 3 = full rack (Sappers + Dynamite + all CDs). Hold stuns until clumped (no early DR); melee focus close adds (drop shadow pools on death)."
+          "Interrupts & Tank Swap: Kick EVERY Shriek (1.5s cast, every 10-15s) or the whole raid gets silenced. Tanks must taunt-swap on every Shrouding Bolt (~5-6k Shadow, doubles next bolt for 25s).",
+          "Tortured Mind is a CURSE on 7 players (~1.7k-2.5k Shadow, 12s duration) — anyone still cursed on expiry gets permanently Mind Controlled! Mages & Druids MUST decurse all 7 targets every time (Priests cannot dispel it).",
+          "Soul Rip is NOT dispellable — marked players run out together to the edge to drop Fragmented Souls (~34-35k HP) away from Kathris, then step out of the persistent grey puddles.",
+          "Intermissions at 30% (5 ghosts), 20% (8 ghosts — tank near edge before 20% for a head start), and 10% (10-12 ghosts — chain-stun & burn boss or group-cleave). Ghosts are IMMUNE to slows/roots but CAN be stunned (Paladin Holy Wrath is huge; hold stuns until clumped so no early DR). Reaching Kathris applies stacking raid-wide Malady."
         ],
-        holy: "DO NOT reflex-dispel Magic on Soul Rip — removing it damages you and spawns an extra Phantasm (reaching Kathris triggers raid-wide Malady). Save raid healing CDs for Haunt, and rotate Fear Ward / Tremor for Aura of Fear.",
-        danger: "Reflex-dispelling Soul Rip, early stuns putting ghosts on DR, or letting ghosts reach Kathris mid.",
+        holy: "You CANNOT dispel Tortured Mind (it's a Curse — Mages/Druids handle it) and Soul Rip is NOT dispellable (ignore old datamined dispel warnings). Your main job is keeping Soul Rip targets topped off, covering Haunt (raid-wide Shadow ticks every 1s for 5s), and rotating Fear Ward / Tremor.",
+        danger: "Missed Tortured Mind decurses (permanent MC), missed Shriek kicks (raid silence), or ghosts reaching Kathris to stack Malady.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
       },
@@ -491,18 +494,17 @@ const RAIDS = {
         name: "5. Anara Chillwind",
         wing: "Snow Wing · Priestess",
         status: "open",
-        tag: "Major Progression Wall",
+        tag: "Dec 10: -20% HP/Spells · Starfall Fix",
         consumes: "Shadow Prot Pot (for Singularity)",
-        trash: "Snow Area trash: Frost Giants do huge raid-wide damage — pull carefully and burst them down fast.",
+        trash: "Snow Giants (Dec 10 Nerf): Frostbolt Volley hits 10 targets (was 15), casts less often (+20% dmg); Frost Nova -50%.",
         raidTips: [
-          "Huge DPS race — play tightly as a group (boss inner ring, raid stacked/rotating together).",
-          "Starfall hits previous positions: rotate right right as the cast finishes.",
-          "Debuffs (Lunar / Umbral Mark): run left to the edge (20 yds out) BEFORE getting dispelled — they drop a slowing star (P1) or pulling black hole (P2) wherever removed.",
-          "Tank debuff: taunt swap; debuffed tank runs 20 yds away from raid before getting dispelled.",
-          "Transition: you can LOS under the ramp. Top raid for Lunar Cascade knockback and sprint out of lethal 15s Singularity pull."
+          "Dec 10 Hotfix: Boss HP -20%, Lunar Cascade -20%, Singularity periodic -20%, melee dmg -25%. Starfall now has +0.5s impact delay, a ground visual indicator, and snapshots your location at cast finish (not after).",
+          "Boss inside ring, ranged outside rotating cleanly around the ring on every Starfall cast.",
+          "Debuffs (Lunar / Umbral Mark): run to the outer edge BEFORE getting dispelled — dispelling drops a star hazard (P1) or pull-in black hole (P2, 3 dispels).",
+          "Tank debuff: taunt swap; debuffed tank runs 20 yds away before dispel. Watch center teleport AoE knockback (P1 Lunar Cascade) and pull-in (P2 Singularity)."
         ],
-        holy: "HOLD DISPELS until debuffed players reach the left edge (20 yds out) — dispelling Lunar/Umbral Marks in the stack drops stars/black holes on the raid! Top raid before Lunar Cascade knockback.",
-        danger: "Instant-dispelling Marks inside the group (causes instant wipes on 90%+ of night-1 pulls) or getting sucked into Singularity.",
+        holy: "HOLD DISPELS until debuffed players reach the outer edge (20 yds out) — dispelling inside the stack drops stars/black holes on the raid! Top raid before Lunar Cascade knockback and sprint out of Singularity.",
+        danger: "Instant-dispelling Marks inside the group, or getting sucked into Singularity.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
       },
@@ -511,15 +513,15 @@ const RAIDS = {
         name: "6. Elder Minderel",
         wing: "Snow Wing · Bear Boss",
         status: "open",
-        tag: "Long Chaotic Fight",
+        tag: "Dec 10: -10% HP & Moonfire",
         consumes: "Arcane Prot Pot (smooths healer load)",
         raidTips: [
-          "P1: Tank 2 Huntresses far outside the raid. Focus one until Lunar Rage → everyone moves away → swap to other Huntress & repeat.",
-          "Hostile Brown Bear melee one-shots people: Hunter kites it (slowable & stunnable) through BOTH P1 and P2.",
-          "Ranged DoT & kill channeling druids draining the friendly white bear while healers heal the white bear to 100%.",
-          "P2 (starts when white bear hits 100%): adds & brown bear kiting continue. White bear periodically freezes boss/adds (+25% Fire dmg taken). Tanks swap on Faerie Fire. Dodge Cyclone (stuns 6s & boomerangs back!)."
+          "Dec 10 Hotfix: Minderel & Ala'ro HP -10%, Moonfire direct & periodic dmg -10%, melee dmg -25%.",
+          "P1: Heal the friendly white bear (Ala'ro) to 100% while ranged kill channeling druids. Tank the 2 Huntresses separately and stay out of melee during their channels (Lunar Rage).",
+          "Stun and kite Druid of the Claw / hostile Brown Bear adds (slowable & stunnable) through P1 and P2.",
+          "P2 (shield drops): Ala'ro periodically freezes boss/adds (+25% Fire dmg taken). Tanks swap on Faerie Fire; everyone dodge Minderel's directional Cyclones (stuns 6s & boomerangs back!)."
         ],
-        holy: "Pump heals into the friendly white bear in P1 while stabilizing raid with Arcane Prot Pot. In P2, remove Enfeeble before its 10s expiry, let Poison cleansers handle Bloom, and dodge both passes of Cyclone.",
+        holy: "Pump heals into Ala'ro (friendly white bear) in P1 while stabilizing raid with Arcane Prot Pot. In P2, remove Enfeeble before 10s expiry, let Poison cleansers handle Bloom, and dodge both passes of Cyclone.",
         danger: "Getting hit by Cyclone's return boomerang (6s stun) or the kited Brown Bear catching a player.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
@@ -529,15 +531,14 @@ const RAIDS = {
         name: "7. Tracker Stillwind",
         wing: "Snow Wing · Mountain Top",
         status: "open",
-        tag: "Fire / Frost Modes",
+        tag: "Fire / Frost Modes (-25% Melee)",
         raidTips: [
-          "Alternates Frost and Fire modes. Huge tank danger: auto-attacks proc ~3k Fire + Thrash multi-hits; tanks swap at 3 stacks of the Frost debuff.",
-          "Spread 360° around the boss (stay close enough to sidestep cones easily) — never stand in front (Cleave).",
-          "Move out of directional Multi-Shot ASAP and avoid Frost Traps.",
-          "Bird wind knockback pushes very far: angle against the wind — getting knocked outside the arena is instant death."
+          "Alternates Frost and Fire modes (melee dmg -25% Dec 10). Tanks swap at 3 stacks of the Frost debuff and watch Fire procs + Thrash.",
+          "Stay close to the boss (spread 360° around him) to sidestep the frontal cone / directional Multi-Shot easily — never stand in front (Cleave).",
+          "Dodge Frost Traps and angle/run against the wind before the heavy Bird pushback — getting knocked outside the arena is instant death."
         ],
         holy: "Steady raid-wide Biting Chill ticks all fight (great for efficient group heals/Renew), plus immediate spot-healing on Serrated Barb bleeds and spiky tank Fire procs.",
-        danger: "Getting knocked outside the mountain arena by the Bird wind pushback, or eating a directional Multi-Shot.",
+        danger: "Getting knocked outside the mountain arena by the wind pushback, or eating a directional Multi-Shot.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
       },
@@ -546,15 +547,15 @@ const RAIDS = {
         name: "8. Ancient of Decay",
         wing: "Middle Path",
         status: "open",
-        tag: "Space Preservation",
+        tag: "Dec 10: -20% HP & Mycosis",
         consumes: "Nature Prot Pot",
         raidTips: [
-          "Grobbulus-style room-space fight. Drop permanent dispel debuffs (Mycosis) near existing pools — dispelling spawns a mushroom patch that re-applies the debuff.",
-          "Putrefaction (temporary debuff): debuffed players go left, raid runs right, then reset back to previous spot to preserve room space.",
-          "Tanks taunt-swap to reset stacking Breath debuff. Avoid brown mushrooms and run out of 5s Spore Explosion."
+          "Dec 10 Hotfix: Boss HP -20%, Mycosis damage -20%, melee dmg -25%.",
+          "Grobbulus-style room-space fight: move affected players to designated drop zones BEFORE cleansing Pure Putrefaction / Mycosis — cleansing spawns mushrooms that explode and reapply the disease if stepped on.",
+          "Rotate the boss cleanly through room sections to preserve space. Tanks taunt-swap to reset stacking Breath debuff; run out of 5s Spore Explosion."
         ],
-        holy: "Stand >40 yards out whenever possible to dodge Breath of Decay (~3.7k Nature + 60% Nature dmg taken). Wait until Mycosis targets reach the pool edge before casting Abolish/Cure Disease.",
-        danger: "Curing Mycosis in the middle of the raid (fills room with mushrooms) or eating Breath of Decay + Spore Explosion.",
+        holy: "Stand >40 yards out whenever possible to dodge Breath of Decay (~3.7k Nature + 60% Nature dmg taken). Wait until diseased targets reach designated drop zones before casting Abolish/Cure Disease.",
+        danger: "Cleansing in the middle of the raid (fills room with exploding mushrooms) or eating Breath of Decay + Spore Explosion.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
       },
@@ -563,15 +564,16 @@ const RAIDS = {
         name: "9. Time-Lost Battalion",
         wing: "Middle Path",
         status: "open",
-        tag: "Longest Fight (5–7m)",
+        tag: "Dec 10: -10% Chaotic/Phasic",
         consumes: "Greater Mageblood · Major Mana · Dark Runes",
         raidTips: [
-          "3-commander Third War gauntlet (longest Hyjal kill, 5–7+ min): push each boss cleanly to minimize overlaps.",
-          "1) Demon Hunter: AoE adds, drops fire under him, spread in demon form, push to 35% ASAP.",
-          "2) Giant (Basaltus): dodge directional Boulder Toss, prepare for Avalanche Wave raid knockup + adds.",
-          "3) Dragon (Astraea): Geddon-style bomb puddle debuff + absorb shield shooting dodgeable orbs; Demon Hunter returns at 45% (OT be ready!)."
+          "Dec 10 Hotfix: Chaotic Attack & Phasic Rend damage -10%, melee dmg -25%.",
+          "3-commander gauntlet (5-7m marathon): push each boss cleanly to minimize overlaps.",
+          "1) Demon Hunter: burn to 35% ASAP (AoE adds, spread in demon form, avoid fire).",
+          "2) Giant (Basaltus): dodge directional Boulder Toss, heal Avalanche knockup, kill adds.",
+          "3) Dragon (Astraea): run out with bomb puddle, break absorb shield, dodge orbs; OT be ready when Demon Hunter returns at 45%!"
         ],
-        holy: "Marathon mana endurance test (32%+ tank/melee damage). Downrank Greater Heal, ride 5-second rule gaps, chain Major Mana + Dark Runes early, dispel Fel Kindling, and top raid for Avalanche Wave / Phasic Rend.",
+        holy: "Marathon mana endurance test. Downrank Greater Heal, ride 5-second rule gaps, chain Major Mana + Dark Runes early, dispel Fel Kindling, and top raid for Avalanche Wave / Phasic Rend.",
         danger: "Healers going OOM at minute 5, OT missing the Demon Hunter return at 45%, or blowing up Dragon bomb inside raid.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
@@ -581,12 +583,12 @@ const RAIDS = {
         name: "10. Sylvestris Dusksong",
         wing: "Middle Path",
         status: "open",
-        tag: "Twin Shared HP · ~4:20",
+        tag: "Twin Shared HP (-25% Melee)",
         raidTips: [
-          "Fights alongside Stormwraith sharing one health pool.",
+          "Fights alongside Stormwraith sharing one health pool (melee dmg -25% Dec 10).",
           "Elune's Grace reduces all damage on one of them by 99% — call target swaps out loud every time the shield moves.",
-          "Stay spread for Ricochet AoE and Storm Leap (~2.3k Nature + 10-yd 10s slow).",
-          "Swap to the gryphon when it comes down, watch heavy tank shots, and cleave cleanly once mounted."
+          "Spread for Ricochet AoE and Storm Leap (~2.3k Nature + 10-yd slow); watch heavy tank shots.",
+          "Hard-swap to the gryphon when it lands (dispel debuffs, watch charges), then cleave cleanly once mounted."
         ],
         holy: "Keep ranged/healers spread to avoid chaining Ricochet and Storm Leap splash; spot-heal heavy tank shots and dispel debuffs promptly.",
         danger: "Tunneling into the 99% DR Elune's Grace shield or clumping tightly for Storm Leap.",
@@ -598,15 +600,15 @@ const RAIDS = {
         name: "11. Council of Thorns",
         wing: "Final Wing",
         status: "open",
-        tag: "4-Tank Druid Council",
+        tag: "3-4 Tank Council (-25% Melee)",
         consumes: "Major Mana · Dark Runes · Full Consumes",
         raidTips: [
-          "Difficult 4-boss council (Sendariel, Starsong, Baelin, Mave) with shared HP — do NOT stack bosses.",
-          "Run 4 tanks: isolate Elder Sendariel so the raid outranges Hurricane; drag other bosses up the ramp (focus Ashleaf/priority kill target).",
-          "Assign a dedicated kicker on Mave, LOS casts using the pillar, and kite Treants at the bottom with slow traps + Mages."
+          "4-boss council (Sendariel, Starsong, Baelin, Mave) with shared HP — do NOT stack bosses (3-4 tanks recommended; melee dmg -25% Dec 10).",
+          "Isolate Elder Sendariel so the raid outranges Hurricane; pull remaining bosses up the ramp (kill Ashleaf/priority target first).",
+          "Assign 1 dedicated kicker on Mave, LoS casts with the pillar, and slow/kite Treants at the bottom."
         ],
-        holy: "Brutal tank-damage fight across 4 split tanks! Lock in tank healing assignments before pull, watch range fade on Danders Frames across the ramp, and heal through Arcane Wrath / Starsurge.",
-        danger: "Bosses stacking together, missed Mave interrupts, or losing range/LOS on one of the 4 tanks.",
+        holy: "Heavy split-tank healing across 3-4 tanks! Lock in tank healing assignments before pull, watch range fade across the ramp, and heal through Arcane Wrath / Starsurge.",
+        danger: "Bosses stacking together, missed Mave interrupts, or losing range/LoS on a split tank.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
       },
@@ -615,15 +617,15 @@ const RAIDS = {
         name: "12. Nythus the Dreambound",
         wing: "Final Wing",
         status: "open",
-        tag: "Nature Res · Infinite Mana Window",
+        tag: "No Enrage · Infinite Mana Phase",
         consumes: "Nature Prot Pot · Nature Resistance",
         raidTips: [
-          "Tanks stand off to the side and swap on Breath at 2 stacks.",
-          "Rest of raid spreads out (C'Thun style, pairs/max trios) for Emerald Chain Lightning.",
-          "Kill Roots fast (stuns interrupt their cast). No hard enrage — early clears brought 6 healers.",
-          "At full energy: raid takes heavy AoE while Unstable Dream grants huge mana regen & haste (but increases damage taken); Emerald Stasis triggers stun + burn phase."
+          "Tanks stand off to the side and swap on Breath at 2 stacks (melee dmg -25% Dec 10).",
+          "Raid spreads out in pairs (max trios, C'Thun-style) for Emerald Chain Lightning.",
+          "Stun and kill Roots fast (stuns interrupt their cast). No enrage timer — 5-6 healers works great.",
+          "Heavy healing phase grants healers infinite mana & haste (Unstable Dream — note affected players take amplified damage); Emerald Stasis triggers burn phase."
         ],
-        holy: "Constant Nature damage (Rootbound Agony every 2s). Take advantage of Unstable Dream's massive mana/haste buff to blast heals, while watching allies with Unstable Dream who take amplified damage.",
+        holy: "Constant Nature damage (Rootbound Agony every 2s). Blast heals during Unstable Dream's infinite mana/haste window while watching allies taking amplified damage.",
         danger: "Chaining Emerald Lightning through stacked clumps, letting Roots cast, or tank eating 3+ Breath stacks.",
         guideUrl: "https://timesaver.gg/guides/wow-forever/hyjal-summit",
         guideLabel: "Timesaver Logs"
@@ -633,16 +635,17 @@ const RAIDS = {
         name: "13. The Wild King",
         wing: "Final Wing · End Boss",
         status: "open",
-        tag: "Final Boss · T1 Chest!",
+        tag: "Dec 10: -10% Dreamfall · Cast Fix",
         consumes: "Nature Prot Pot · Flask of Distilled Wisdom / Natural Swiftness",
         raidTips: [
-          "Valdrus Blackthorne (~7–9 min multi-form finale). Dreamfall ticks Nature damage on the whole raid every 2s (69% of total damage).",
+          "Dec 10 Hotfix: Dreamfall damage -10%, melee dmg -25%, and FIXED a bug that was preventing Dreamfall & Convoke the Spirits casts (expect full casts now!).",
+          "Valdrus Blackthorne (~7-9 min finale). Dreamfall ticks Nature damage on the whole raid every 2s.",
           "Tanks: call external CDs on Dire Laceration (30s bleed + 50% healing reduction — #1 tank-death cause).",
-          "Melee: step out of Assimilation pools immediately (they heal the boss!) and mind Savage Slam (15-yd 4s stun).",
-          "Ranged: spread for Chain Lightning and dodge/kite Convoke the Spirits Wild Spirits (#1 raid-wipe killer)."
+          "Melee: step out of Assimilation pools immediately (they heal the boss!) and mind Savage Slam (15-yd 4s stun). Ranged: spread for Chain Lightning and dodge/kite Convoke the Spirits Wild Spirits.",
+          "Known Quest Bug: 'The Wild King Must Die' currently gives no rewards; Blizzard confirmed a retroactive fix next week."
         ],
-        holy: "Relentless 8-minute healing marathon (Dreamfall = 69% of raid damage). Dispel Dreadful Screech (Magic), let Poison cleansers cure Malignancy, rotate Fear Ward on tanks, and pump heavy heals through Dire Laceration's -50% healing debuff.",
-        danger: "Wild Spirit blasts wiping ranged, melee letting Assimilation pools heal the boss, or tank dying during Dire Laceration.",
+        holy: "Relentless healing marathon (expect full Dreamfall & Convoke casts post-fix). Dispel Dreadful Screech (Magic), let Poison cleansers cure Malignancy, rotate Fear Ward on tanks, and pump heavy heals through Dire Laceration's -50% healing debuff.",
+        danger: "Wild Spirit blasts from Convoke wiping ranged, melee letting Assimilation pools heal the boss, or tank dying during Dire Laceration.",
         guideUrl: "https://talentsforever.com/raids/hyjal-summit/the-wild-king",
         guideLabel: "Talents Forever"
       }
@@ -1069,8 +1072,8 @@ function formatLoadoutRich(title, map) {
       const enchStr = e.enchant
         ? ` [Enchant: ${e.enchant}]`
         : s.enchantable
-          ? ` [NO ENCHANT]`
-          : "";
+        ? ` [NO ENCHANT]`
+        : "";
       lines.push(`- ${s.label}: ${nameStr}${ilvlStr}${statStr}${enchStr}`);
     } else {
       lines.push(`- ${s.label}: (empty)`);
@@ -1174,8 +1177,8 @@ async function askGeminiAboutCurrentPage() {
   const lead = isSim
     ? `I just ran a MythicSim simulation / Droptimizer for my ${c.raceClass || "Alliance Priest (Level 60)"} (${c.profs || "300 Herbalism / Alchemy"}, ${c.reals || 0} Undermine Reals, ${c.gold || 0}g). Using the ranked upgrades below AND my Current Equipped Enchants Audit:\n1. Group the best realistic gear upgrades into my fastest dungeon, quest, and Pix Xizzix farming route (flag any items marked Classic data that may not exist in Forever).\n2. Audit my missing or upgradeable enchants using verified WoW: Forever Phase 1 enchants—tell me which enchants to apply right now on keeper slots vs. hold until a top Droptimizer drop lands, and include them as "category": "Enchant" steps in the wowhub-route JSON block:`
     : isSelection
-      ? `Analyze this highlighted excerpt from a WoW: Forever page for my ${c.raceClass || "Alliance Holy Priest"}:`
-      : `I'm reading this WoW: Forever page inside my companion app. Summarize the most actionable takeaways for my ${c.raceClass || "Alliance Holy Priest"} (plus any Shadow crossover or gold-saving tips):`;
+    ? `Analyze this highlighted excerpt from a WoW: Forever page for my ${c.raceClass || "Alliance Holy Priest"}:`
+    : `I'm reading this WoW: Forever page inside my companion app. Summarize the most actionable takeaways for my ${c.raceClass || "Alliance Holy Priest"} (plus any Shadow crossover or gold-saving tips):`;
 
   const pixNote = isSim
     ? (ctx.pixCount > 0 ? ` · ${ctx.pixCount} Pix Xizzix · +Enchants` : ` · +Enchants`)
@@ -1184,8 +1187,8 @@ async function askGeminiAboutCurrentPage() {
   const label = isSelection
     ? "Highlighted Selection"
     : isSim
-      ? `MythicSim (${ctx.charCount || 0} chars${pixNote})`
-      : `Page Context (${ctx.charCount || 0} chars)`;
+    ? `MythicSim (${ctx.charCount || 0} chars${pixNote})`
+    : `Page Context (${ctx.charCount || 0} chars)`;
 
   const prompt = [
     isWowSite ? buildForeverRulesAnchor() : "",
@@ -1489,9 +1492,9 @@ function computeDmfMonth(year, monthIndex) {
   const firstDow = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay(); // 0=Sun..5=Fri
   const daysToFri = (5 - firstDow + 7) % 7;
   const setupMs = firstDayUtc + daysToFri * 86400000;
-  const openMs = setupMs + 3 * 86400000;                  // Monday 00:00 PST
-  const lastSunMs = setupMs + 9 * 86400000;               // Sunday
-  const closeMs = setupMs + 10 * 86400000 + 4 * 3600000;  // Following Monday 04:00 AM PST
+  const openMs = setupMs + 3 * 86400000; // Monday 00:00 PST
+  const lastSunMs = setupMs + 9 * 86400000; // Sunday
+  const closeMs = setupMs + 10 * 86400000 + 4 * 3600000; // Following Monday 04:00 AM PST
   const location = ((year * 12 + monthIndex) % 2 === 1) ? "Mulgore" : "Elwynn Forest";
   return { year, monthIndex, location, setupMs, openMs, lastSunMs, closeMs };
 }
@@ -3154,10 +3157,10 @@ function renderRouteRowHtml(s) {
   const ownedBadge = s.ownedStatus === "equipped"
     ? `<span class="tag green" style="margin-left:5px;">Equipped ✓</span>`
     : s.ownedStatus === "applied"
-      ? `<span class="tag shadow" style="margin-left:5px;">Applied ✓</span>`
-      : s.ownedStatus === "bags"
-        ? `<span class="tag accent" style="margin-left:5px;">In Bags ✓</span>`
-        : "";
+    ? `<span class="tag shadow" style="margin-left:5px;">Applied ✓</span>`
+    : s.ownedStatus === "bags"
+    ? `<span class="tag accent" style="margin-left:5px;">In Bags ✓</span>`
+    : "";
   const classicBadge = s.classicData
     ? `<span class="tag fire" style="margin-left:5px;" title="Flagged as Classic data — verify drop exists in WoW: Forever">⚠ Classic data</span>`
     : "";
@@ -3688,9 +3691,10 @@ async function init() {
     }
     updateWowSyncBanner();
   }).catch(() => {});
-
-  // Silently resolve any existing raw item IDs in save.json on startup!
-  setTimeout(() => resolveAllCharacterItems(true), 800);
 }
 
-init();
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", init);
+} else {
+  init();
+}
