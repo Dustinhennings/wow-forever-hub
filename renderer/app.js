@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.6.4";
+const RENDERER_VERSION = "1.6.5";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -3333,6 +3333,82 @@ function setRouteMinGain(val) {
   renderUpgradeRoute();
 }
 
+
+const FOREVER_P1_ENCHANTS = {
+  holy: {
+    head: { name: "Lesser Arcanum of Voracity (+8 Spirit/Int)", gain: "+8 Stat", notes: "Hold if upgrading Head soon (Libram of Voracity)" },
+    neck: { name: "Enchant Necklace - Healing Power (+11 Heal / +4 SP)", gain: "+11 Healing", notes: "WoW: Forever exclusive — apply on keeper neck" },
+    back: { name: "Enchant Cloak - Greater Resistance (+5 All Resist)", gain: "+5 All Resist", notes: "Cheap raid survival (or +15 FR for Onyxia swap)" },
+    chest: { name: "Enchant Chest - Greater Stats (+4 All Stats)", gain: "+4 All Stats", notes: "Or Major Mana (+100 Mana) on budget chest" },
+    wrist: { name: "Enchant Bracer - Healing Power (+24 Healing)", gain: "+24 Healing", notes: "Or Mana Regen (+4 MP5) for long fights" },
+    hands: { name: "Enchant Gloves - Healing Power (+35 Heal / +12 SP)", gain: "+35 Healing", notes: "Or Minor Haste (+1% Haste) on budget gloves" },
+    legs: { name: "Lesser Arcanum of Voracity (+8 Spirit/Int)", gain: "+8 Stat", notes: "Hold if upgrading Legs soon (Libram of Voracity)" },
+    feet: { name: "Enchant Boots - Minor Speed", gain: "+8% Run Speed", notes: "Mandatory cheap raid survival enchant — apply now" },
+    mainhand: { name: "Enchant Weapon - Insight (or +55 Healing)", gain: "Forever BiS", notes: "Apply on keeper weapon; +55 Healing is classic alt" },
+    offhand: { name: "Enchant Off-Hand - Wisdom", gain: "Forever BiS", notes: "WoW: Forever exclusive off-hand enchant" }
+  },
+  shadow: {
+    head: { name: "Lesser Arcanum of Focus (+8 Spell Power)", gain: "+8 SP", notes: "Hold if upgrading Head soon" },
+    neck: { name: "Enchant Necklace - Spell Power (+6 SP)", gain: "+6 SP", notes: "WoW: Forever exclusive — apply on keeper neck" },
+    back: { name: "Enchant Cloak - Subtlety (or +5 All Resist)", gain: "-2% Threat", notes: "Raid survival / threat reduction" },
+    chest: { name: "Enchant Chest - Greater Stats (+4 All Stats)", gain: "+4 All Stats", notes: "Or Major Mana (+100 Mana) on budget chest" },
+    wrist: { name: "Enchant Bracer - Mana Regeneration (+4 MP5)", gain: "+4 MP5", notes: "Or +7 Intellect" },
+    hands: { name: "Enchant Gloves - Shadow Power (+20 Shadow)", gain: "+20 Shadow", notes: "BiS Shadow gloves enchant" },
+    legs: { name: "Lesser Arcanum of Focus (+8 Spell Power)", gain: "+8 SP", notes: "Hold if upgrading Legs soon" },
+    feet: { name: "Enchant Boots - Minor Speed", gain: "+8% Run Speed", notes: "Mandatory cheap raid survival enchant — apply now" },
+    mainhand: { name: "Enchant Weapon - Spell Power (+30 SP)", gain: "+30 SP", notes: "Apply on keeper Shadow weapon" },
+    offhand: { name: "Enchant Off-Hand - Wisdom", gain: "Forever BiS", notes: "WoW: Forever exclusive off-hand enchant" }
+  }
+};
+
+function buildAutoEnchantStepsForSpec(spec) {
+  const sp = spec === "shadow" ? "shadow" : "holy";
+  const recs = FOREVER_P1_ENCHANTS[sp];
+  const loadouts = (state.character && state.character.loadouts) || {};
+  const gearMap = (loadouts[sp] && Object.keys(loadouts[sp]).length) ? loadouts[sp] : (loadouts.holy || {});
+  const out = [];
+  let idx = 0;
+
+  GEAR_SLOTS.filter(s => s.enchantable && recs[s.id]).forEach(slotDef => {
+    const eq = gearMap[slotDef.id];
+    if (!eq || (!eq.name && !eq.id)) return;
+    if (eq.enchant && String(eq.enchant).trim()) return;
+    const rec = recs[slotDef.id];
+    out.push({
+      id: "rs_ench_" + Date.now() + "_" + (idx++),
+      priority: 90 + idx,
+      item: rec.name,
+      slot: slotDef.label,
+      source: `Enchanter / AH (for ${eq.name || slotDef.label})`,
+      category: "Enchant",
+      gain: rec.gain,
+      gainNum: 0,
+      notes: rec.notes,
+      classicData: false,
+      done: false,
+      ownedStatus: ""
+    });
+  });
+  return out;
+}
+
+function auditMissingEnchantsToRouteUI() {
+  const ur = ensureUpgradeRoutesState();
+  const sp = ur.activeSpec === "shadow" ? "shadow" : "holy";
+  const route = ur[sp];
+  const existingKeys = new Set((route.steps || []).filter(s => s.category === "Enchant").map(s => normalizeItemKey(s.slot || s.item)));
+  const fresh = buildAutoEnchantStepsForSpec(sp).filter(s => !existingKeys.has(normalizeItemKey(s.slot || s.item)));
+  if (!fresh.length) {
+    showToast("All missing equipped enchants are already in your Enchants tab (or every slot is enchanted)!");
+    return;
+  }
+  route.steps = [...(route.steps || []), ...fresh];
+  route.updatedAt = Date.now();
+  renderUpgradeRoute();
+  scheduleSave();
+  showToast(`✨ Added ${fresh.length} missing ${sp.toUpperCase()} Phase 1 enchant(s) to your Enchants tab!`);
+}
+
 async function pullRouteFromMythicSimTab() {
   showToast("⚡ Reading live Droptimizer results from MythicSim tab...");
   const res = await window.wowHub.pullMythicSim();
@@ -3365,8 +3441,11 @@ async function pullRouteFromMythicSimTab() {
     slotObj.history = slotObj.history.slice(0, 5);
   }
 
-  // Preserve any existing open Enchant steps from prior AI audits so they aren't lost on a fresh Droptimizer pull!
-  const keptEnchants = (slotObj.steps || []).filter(s => s.category === "Enchant" && !s.done);
+  // Preserve any existing open Enchant steps from prior AI audits — or auto-audit missing Phase 1 enchants from equipped gear!
+  let keptEnchants = (slotObj.steps || []).filter(s => s.category === "Enchant" && !s.done);
+  if (keptEnchants.length === 0) {
+    keptEnchants = buildAutoEnchantStepsForSpec(targetSpec);
+  }
 
   const newSteps = (res.items || []).map((it, idx) => ({
     id: "rs_" + Date.now() + "_" + idx,

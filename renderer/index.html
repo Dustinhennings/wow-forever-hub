@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.6.4</span>
+        <span class="ver-pill" id="appVersionBadge">v1.6.5</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -278,6 +278,7 @@
                   <button class="bar-btn accent" onclick="openPasteRouteModal()" title="Paste an AI route or wowhub-route JSON manually">📋 Paste Route</button>
                   <button class="bar-btn" onclick="openAddRouteStepModal()">+ Add Target</button>
                   <button class="bar-btn" id="btnVerifyForeverRoute" onclick="verifyRouteForeverIdsUI()" title="Look up missing Forever item IDs, fix slots, enable mouseover tooltips & verify Classic Data tags">📘 Verify Forever IDs</button>
+                  <button class="bar-btn" onclick="auditMissingEnchantsToRouteUI()" title="Scan your equipped gear for unenchanted slots and add verified WoW: Forever Phase 1 enchants">✨ Audit Enchants</button>
                   <button class="bar-btn gold" onclick="syncRouteWithGearUI()" title="Scan your equipped gear & bags and auto-check anything you now own">🔄 Sync w/ Gear</button>
                 </div>
               </div>

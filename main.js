@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.6.4";
+const APP_VERSION = "1.6.5";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -1320,12 +1320,14 @@ ipcMain.handle("web:pull-mythicsim", async () => {
       function inferCategory(sourceStr, itemStr, badgeHint) {
         const b = String(badgeHint || '').toLowerCase();
         const s = ((sourceStr || '') + ' ' + (itemStr || '')).toLowerCase();
+        // Tier 0.5 (Virtuous / Dungeon Set 2) is a quest chain, never Pix Xizzix
+        if (/\\bvirtuous\\b|dungeon set|t0\\.5|tier 0\\.5|deliana|mokvar/i.test(s)) return 'Quest';
         if (/pix xizzix|undermine real|real vendor|booty bay/i.test(s)) return 'Pix Xizzix';
         if (b === 'raid' || /hyjal|barrow deeps|onyxia|raid|chillhowl|tangleclaw|khalith|well of sorrow|amethrax|bandalar|gloomlurker|gharalis|kathris|anara|minderel|stillwind|ancient of decay|time-lost|sylvestris|council of thorns|nythus|wild king/i.test(s)) return 'Raid';
-        if (b === 'quest' || /\\bquest\\b|in dreams|azshara|tribute quest|t0\\.5|tier 0\\.5/i.test(s)) return 'Quest';
+        if (b === 'quest' || /\\bquest\\b|in dreams|azshara|tribute quest/i.test(s)) return 'Quest';
         if (b === 'crafted' || b === 'profession' || b === 'boe' || b === 'world' || /craft|tailor|alchemy|blacksmith|leatherwork|engineer|auction|boe|world drop/i.test(s)) return 'Crafted / AH';
-        if (b === 'reputation' || /reputation|honored|revered|exalted|argent|timbermaw|watchers|cenarion|thorium/i.test(s)) return 'Reputation';
-        if (b === 'vendor') return 'Pix Xizzix';
+        if (b === 'reputation' || b === 'pvp' || /reputation|honored|revered|exalted|argent|timbermaw|watchers|cenarion|thorium|field marshal|knight-captain|lieutenant commander|marshal/i.test(s)) return 'Reputation';
+        if (b === 'vendor') return 'Crafted / AH';
         return 'Dungeon';
       }
 
