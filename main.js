@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.6.1";
+const APP_VERSION = "1.6.2";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -1054,7 +1054,42 @@ ipcMain.handle("web:clip-current", async () => {
 });
 
 
-// Direct 1-Click MythicSim Droptimizer Pull (v1.6.1 — ignores Ability Breakdown & reads Droptimizer cards/tables)
+// Direct 1-Click MythicSim Droptimizer Pull (v1.6.2 — strict single-row boundary + Wowhead/name slot resolution + clean source extraction)
+function inferSlotFromItemName(name) {
+  const s = String(name || "").toLowerCase();
+  if (/\b(robe|robes|vestments|vest|tunic|raiment|padded armor|chestguard|breastplate|hauberk|jerkin|shroud of the)\b/.test(s)) return "Chest";
+  if (/\b(belt|cord|sash|cinch|girdle|waistguard|waistband)\b/.test(s)) return "Waist";
+  if (/\b(gloves|gauntlets|handwraps|handguards|mitts|grips)\b/.test(s)) return "Hands";
+  if (/\b(necklace|pendant|amulet|choker|collar|talisman of|medallion|locket|chain of)\b/.test(s)) {
+    if (/mindtap talisman|flamebreak talisman/i.test(s)) return "Trinket";
+    return "Neck";
+  }
+  if (/\b(ring|band|signet|seal|loop|circle of)\b/.test(s)) return "Ring";
+  if (/\b(boots|sandals|slippers|treads|striders|greaves|sabatons|footpads)\b/.test(s)) return "Feet";
+  if (/\b(cloak|cape|drape|shawl|wrap)\b/.test(s)) return "Back";
+  if (/\b(shoulders|spaulders|mantle|epaulets|pauldrons|amice)\b/.test(s)) return "Shoulders";
+  if (/\b(hat|helm|helmet|crown|cowl|hood|circlet|diadem|cap|headpiece|coif|tiara|visor)\b/.test(s)) return "Head";
+  if (/\b(pants|leggings|trousers|legplates|legwraps|kilt|breeches|legguards)\b/.test(s)) return "Legs";
+  if (/\b(bracers|bracer|wrists|wristguards|cuffs|bindings|armguards|vambraces)\b/.test(s)) return "Wrist";
+  if (/\b(wand|rod of|baton)\b/.test(s)) return "Wand";
+  if (/\b(staff|stave|spire|gavel|mace|hammer|scepter|dagger|blade|fang|spellblade|sword|axe)\b/.test(s)) return "Main Hand";
+  if (/\b(off-hand|tome|grimoire|codex|orb|lantern|scepter|shield|buckler|aegis|stone|focus|handbook|ledger)\b/.test(s)) return "Off-Hand";
+  if (/\b(trinket|charm|lodestone|recombobulator|emblem|eye of|heart of|shard of|briarwood|serenity field|weakness analyzer|royal seal|eye of the beast|mindtap)\b/.test(s)) return "Trinket";
+  return "";
+}
+
+function normalizeWowheadSlotLabel(rawSlot) {
+  const s = String(rawSlot || "").trim().toLowerCase();
+  if (!s) return "";
+  if (s === "finger" || s === "ring") return "Ring";
+  if (s === "shoulder" || s === "shoulders") return "Shoulders";
+  if (s === "cloak" || s === "back") return "Back";
+  if (s === "held in off-hand" || s === "off hand" || s === "off-hand" || s === "shield") return "Off-Hand";
+  if (s === "two-hand" || s === "one-hand" || s === "main hand" || s === "staff") return "Main Hand";
+  if (s === "ranged" || s === "wand") return "Wand";
+  return rawSlot.charAt(0).toUpperCase() + rawSlot.slice(1);
+}
+
 ipcMain.handle("web:pull-mythicsim", async () => {
   let targetTab = null;
   const active = getActiveTab();
@@ -1102,15 +1137,14 @@ ipcMain.handle("web:pull-mythicsim", async () => {
 
       const IGNORE_SECTION_RE = /(ability breakdown|spell breakdown|healing breakdown|damage breakdown|mana breakdown|stat weights|combat log|buff uptime|cast breakdown)/i;
       const IGNORE_SPELL_RE = /^(greater heal|flash heal|prayer of mending|prayer of healing|renew\\b|power word: shield|holy binding|circle of healing|holy nova|desperate prayer|mind blast|mind flay|shadow word:|vampiric|smite|holy fire|auto attack|melee|wand)/i;
-      const SLOT_RE = /\\b(Head|Neck|Shoulder|Shoulders|Back|Cloak|Chest|Wrist|Bracer|Bracers|Hands|Gloves|Waist|Belt|Legs|Feet|Boots|Finger|Ring|Trinket|Main Hand|One-Hand|Two-Hand|Staff|Off-Hand|Off Hand|Held In Off-hand|Wand|Ranged)\\b/i;
+      const UI_NOISE_RE = /^(show \\d+ more|show more|show all|show less|hide|expand|collapse|droptimizer|rank by|by source|by slot|classic data|view on wowhead|copy|share|edit and re-sim|equipped|best gear|top gear)$/i;
+      const SLOT_EXACT_RE = /^(Head|Neck|Shoulder|Shoulders|Back|Cloak|Chest|Wrist|Bracer|Bracers|Hands|Gloves|Waist|Belt|Legs|Feet|Boots|Finger|Ring|Trinket|Main Hand|One-Hand|Two-Hand|Staff|Off-Hand|Off Hand|Held In Off-hand|Wand|Ranged)$/i;
 
-      // Require an explicit "+" sign so Ability Breakdown shares (e.g. "39.9%") are NEVER mistaken for upgrades!
       function parsePositiveGain(str) {
         const s = String(str || '');
         const m = s.match(/\\+\\s*(\\d+(?:\\.\\d+)?)\\s*(HPS|DPS)?/i);
         const pctM = s.match(/\\+\\s*(\\d+(?:\\.\\d+)?%)/);
         if (!m && !pctM) return null;
-        // If only a bare "+12" with no HPS/DPS and no %, ignore (could be "+12 Intellect"!)
         if (m && !m[2] && !pctM) return null;
         const num = m ? parseFloat(m[1]) : parseFloat(pctM[1]);
         if (isNaN(num) || num <= 0) return null;
@@ -1132,6 +1166,12 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         return 'Dungeon';
       }
 
+      function cleanSourceText(str) {
+        const s = String(str || '').replace(/\\s+/g, ' ').trim();
+        if (!s || s.length < 3 || UI_NOISE_RE.test(s) || /^show \\d+/i.test(s)) return '';
+        return s;
+      }
+
       const items = [];
       const seen = new Set();
 
@@ -1143,15 +1183,16 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         if (IGNORE_SPELL_RE.test(cleanName)) return;
         if (IGNORE_SECTION_RE.test(rec.source || '')) return;
         if (!rec.gainNum || rec.gainNum <= 0) return;
-        const key = (cleanName.toLowerCase().replace(/[^a-z0-9]/g, '') + '|' + (rec.source || '').toLowerCase().slice(0, 20));
+        const cleanSrc = cleanSourceText(rec.source) || 'MythicSim Droptimizer';
+        const key = (cleanName.toLowerCase().replace(/[^a-z0-9]/g, '') + '|' + cleanSrc.toLowerCase().slice(0, 20));
         if (seen.has(key)) return;
         seen.add(key);
         items.push({
           item: cleanName,
           itemId: rec.itemId || null,
           slot: (rec.slot || '').trim(),
-          source: (rec.source || 'MythicSim Droptimizer').trim(),
-          category: inferCategory(rec.source, cleanName),
+          source: cleanSrc,
+          category: inferCategory(cleanSrc, cleanName),
           gain: rec.gain,
           gainNum: rec.gainNum,
           gainPct: rec.gainPct || '',
@@ -1164,10 +1205,12 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         const grp = el && el.closest('details, section, .group, .source-group');
         if (!grp) return '';
         const hdr = grp.querySelector('summary, h2, h3, h4');
-        return hdr ? (hdr.innerText || hdr.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 70) : '';
+        const txt = hdr ? (hdr.innerText || hdr.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 70) : '';
+        return cleanSourceText(txt);
       }
 
-      // Strategy A: Scan Wowhead / item links inside Droptimizer rows/cards (primary MythicSim structure)
+      // Strategy A: Scan Wowhead / item links inside Droptimizer rows/cards
+      // STRICT SINGLE-ROW BOUNDARY: never walk up into a parent that contains >1 item link!
       const itemLinks = [...root.querySelectorAll('a[href*="item="], a[data-wowhead*="item="]')];
       for (const a of itemLinks) {
         const groupHdr = getGroupHeader(a);
@@ -1178,33 +1221,44 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         const idM = href.match(/item=(\\d+)/i);
         const itemId = idM ? parseInt(idM[1], 10) : null;
 
-        // Walk up to find the row container that includes the +HPS / +DPS / +% delta
         let rowEl = a.closest('tr, li, [role="row"]') || a.parentElement;
+        let bestRowEl = null;
         let gainInfo = null;
         let rowText = '';
-        for (let up = 0; up < 4 && rowEl && rowEl !== root; up++) {
-          rowText = (rowEl.innerText || rowEl.textContent || '').replace(/\\s+/g, ' ').trim();
-          gainInfo = parsePositiveGain(rowText);
-          if (gainInfo && rowText.length <= 320) break;
+
+        for (let up = 0; up < 5 && rowEl && rowEl !== root; up++) {
+          const linkCount = rowEl.querySelectorAll('a[href*="item="], a[data-wowhead*="item="]').length;
+          if (linkCount > 1) break; // Stop! We hit a multi-item list container
+          const txt = (rowEl.innerText || rowEl.textContent || '').replace(/\\s+/g, ' ').trim();
+          const g = parsePositiveGain(txt);
+          if (g && txt.length <= 280) {
+            bestRowEl = rowEl;
+            gainInfo = g;
+            rowText = txt;
+            break;
+          }
           rowEl = rowEl.parentElement;
         }
-        if (!gainInfo) continue;
+        if (!gainInfo || !bestRowEl) continue;
 
-        const slotM = rowText.match(SLOT_RE);
-        const slot = slotM ? slotM[1] : '';
+        // Extract exact slot token & source from individual child text segments of THIS single row only
+        const rawSegments = (bestRowEl.innerText || '')
+          .split(/[\\n|·•]+/)
+          .map(p => p.replace(/\\s+/g, ' ').trim())
+          .filter(Boolean);
 
-        // Extract source text from row if not in group header
+        let slot = '';
         let source = groupHdr;
-        if (!source && rowEl) {
-          const parts = rowText.split(/[\\n|·•—–]+/).map(p => p.trim()).filter(Boolean);
-          const srcCand = parts.find(p =>
-            p !== itemName &&
-            p.length >= 3 &&
-            p.length <= 70 &&
-            !/^\\+\\d/.test(p) &&
-            !SLOT_RE.test('^' + p + '$')
-          );
-          if (srcCand) source = srcCand;
+        for (const seg of rawSegments) {
+          if (seg === itemName) continue;
+          if (UI_NOISE_RE.test(seg) || /^show \\d+/i.test(seg)) continue;
+          if (!slot && SLOT_EXACT_RE.test(seg)) {
+            slot = seg;
+            continue;
+          }
+          if (!source && seg.length >= 3 && seg.length <= 75 && !/^\\+\\s*\\d/.test(seg) && !/^#\\d+$/.test(seg) && !/^ilvl\\s*\\d+/i.test(seg)) {
+            source = seg;
+          }
         }
 
         pushItem({
@@ -1220,95 +1274,63 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         });
       }
 
-      // Strategy B: Scan upgrade tables (explicitly skipping Ability Breakdown tables!)
-      const tables = [...root.querySelectorAll('table')];
-      for (const tbl of tables) {
-        const groupHdr = getGroupHeader(tbl);
-        const tblHead = (tbl.querySelector('thead') ? tbl.querySelector('thead').innerText : '').toLowerCase();
-        if (IGNORE_SECTION_RE.test(groupHdr) || /casts|hits|crits|overheal|ability|spell/i.test(tblHead)) continue;
+      // Strategy B: Scan upgrade tables (skipping Ability Breakdown tables)
+      if (items.length < 3) {
+        const tables = [...root.querySelectorAll('table')];
+        for (const tbl of tables) {
+          const groupHdr = getGroupHeader(tbl);
+          const tblHead = (tbl.querySelector('thead') ? tbl.querySelector('thead').innerText : '').toLowerCase();
+          if (IGNORE_SECTION_RE.test(groupHdr) || /casts|hits|crits|overheal|ability|spell/i.test(tblHead)) continue;
 
-        const rows = [...tbl.querySelectorAll('tbody tr, tr')];
-        for (const tr of rows) {
-          const cells = [...tr.querySelectorAll('td')];
-          if (cells.length < 2) continue;
-          const rowText = (tr.innerText || tr.textContent || '').replace(/\\s+/g, ' ').trim();
-          const gainInfo = parsePositiveGain(rowText);
-          if (!gainInfo) continue;
+          const rows = [...tbl.querySelectorAll('tbody tr, tr')];
+          for (const tr of rows) {
+            const cells = [...tr.querySelectorAll('td')];
+            if (cells.length < 2) continue;
+            const rowText = (tr.innerText || tr.textContent || '').replace(/\\s+/g, ' ').trim();
+            const gainInfo = parsePositiveGain(rowText);
+            if (!gainInfo) continue;
 
-          const itemLink = tr.querySelector('a[href*="item="], a[data-wowhead*="item="]');
-          let itemName = itemLink ? (itemLink.innerText || itemLink.textContent || '').trim() : '';
-          let itemId = null;
-          if (itemLink) {
-            const href = (itemLink.getAttribute('href') || '') + ' ' + (itemLink.getAttribute('data-wowhead') || '');
-            const idM = href.match(/item=(\\d+)/i);
-            if (idM) itemId = parseInt(idM[1], 10);
-          }
+            const itemLink = tr.querySelector('a[href*="item="], a[data-wowhead*="item="]');
+            let itemName = itemLink ? (itemLink.innerText || itemLink.textContent || '').trim() : '';
+            let itemId = null;
+            if (itemLink) {
+              const href = (itemLink.getAttribute('href') || '') + ' ' + (itemLink.getAttribute('data-wowhead') || '');
+              const idM = href.match(/item=(\\d+)/i);
+              if (idM) itemId = parseInt(idM[1], 10);
+            }
 
-          const cellTexts = cells.map(c => (c.innerText || c.textContent || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
-          if (!itemName) {
-            itemName = cellTexts.find(t => t.length >= 3 && !/^[#+\\-\\d.%\\s]+$/.test(t) && !SLOT_RE.test('^' + t + '$')) || '';
-          }
-          if (!itemName) continue;
+            const cellTexts = cells.map(c => (c.innerText || c.textContent || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
+            if (!itemName) {
+              itemName = cellTexts.find(t => t.length >= 3 && !/^[#+\\-\\d.%\\s]+$/.test(t) && !SLOT_EXACT_RE.test(t) && !UI_NOISE_RE.test(t)) || '';
+            }
+            if (!itemName) continue;
 
-          let slot = '';
-          let source = groupHdr;
-          for (const ct of cellTexts) {
-            if (ct === itemName) continue;
-            if (!slot && SLOT_RE.test(ct) && ct.length <= 22) {
-              slot = ct.match(SLOT_RE)[1];
-            } else if (!/^[+\\-]?\\d+(\\.\\d+)?\\s*(HPS|DPS|%)/i.test(ct) && ct.length >= 3 && ct.length <= 80) {
-              if (!source || source === groupHdr) {
-                source = groupHdr && !ct.toLowerCase().includes(groupHdr.toLowerCase())
-                  ? (groupHdr + ' — ' + ct)
-                  : ct;
+            let slot = '';
+            let source = groupHdr;
+            for (const ct of cellTexts) {
+              if (ct === itemName || UI_NOISE_RE.test(ct) || /^show \\d+/i.test(ct)) continue;
+              if (!slot && SLOT_EXACT_RE.test(ct)) {
+                slot = ct;
+              } else if (!/^[+\\-]?\\d+(\\.\\d+)?\\s*(HPS|DPS|%)/i.test(ct) && ct.length >= 3 && ct.length <= 80) {
+                if (!source || source === groupHdr) {
+                  source = groupHdr && !ct.toLowerCase().includes(groupHdr.toLowerCase())
+                    ? (groupHdr + ' — ' + ct)
+                    : ct;
+                }
               }
             }
-          }
 
-          pushItem({
-            item: itemName,
-            itemId,
-            slot,
-            source: source || 'MythicSim Droptimizer',
-            gain: gainInfo.gain,
-            gainNum: gainInfo.gainNum,
-            gainPct: gainInfo.gainPct,
-            classicData: /classic data/i.test(rowText),
-            notes: ''
-          });
-        }
-      }
-
-      // Strategy C: Line-by-line Droptimizer fallback (only lines with explicit +HPS / +DPS / +%)
-      if (items.length === 0) {
-        let curGroup = 'MythicSim Droptimizer';
-        let inIgnored = false;
-        for (let i = 0; i < lines.length; i++) {
-          const ln = lines[i];
-          if (IGNORE_SECTION_RE.test(ln)) { inIgnored = true; continue; }
-          if (/^(Rank by|By source|By slot|Droptimizer|Barrow Deeps|Hyjal Summit|Onyxia|Dire Maul|Scholomance|Stratholme|BRD|UBRS|LBRS|Blackmaw|Shaper|Pix Xizzix|Vendor|Quest|Crafted)/i.test(ln) && ln.length < 65 && !/\\+\\d/.test(ln)) {
-            inIgnored = false;
-            curGroup = ln;
-            continue;
-          }
-          if (inIgnored) continue;
-          const gainInfo = parsePositiveGain(ln);
-          if (gainInfo && i > 0) {
-            const prev = lines[i - 1];
-            if (prev && prev.length >= 3 && prev.length <= 65 && !/\\+\\d/.test(prev)) {
-              const slotM = (prev + ' ' + ln).match(SLOT_RE);
-              pushItem({
-                item: prev,
-                itemId: null,
-                slot: slotM ? slotM[1] : '',
-                source: curGroup,
-                gain: gainInfo.gain,
-                gainNum: gainInfo.gainNum,
-                gainPct: gainInfo.gainPct,
-                classicData: /classic data/i.test(prev + ' ' + ln),
-                notes: ''
-              });
-            }
+            pushItem({
+              item: itemName,
+              itemId,
+              slot,
+              source: source || 'MythicSim Droptimizer',
+              gain: gainInfo.gain,
+              gainNum: gainInfo.gainNum,
+              gainPct: gainInfo.gainPct,
+              classicData: /classic data/i.test(rowText),
+              notes: ''
+            });
           }
         }
       }
@@ -1334,6 +1356,30 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         error: "No Droptimizer upgrade rows found yet on the MythicSim tab. Make sure you clicked 'Droptimizer' (not Quick Sim) and waited for the upgrade list to finish loading!"
       };
     }
+
+    // Enrich missing slots using live Wowhead Forever tooltip cache (dataEnv=16) + item-name fallback
+    const needLookup = data.items.filter(it => it.itemId && !it.slot).map(it => ({ id: it.itemId, enchantId: "" }));
+    let resolvedMap = {};
+    if (needLookup.length > 0) {
+      try {
+        const batch = await resolveItemBatch(needLookup.slice(0, 60));
+        if (batch && batch.ok && batch.results) resolvedMap = batch.results;
+      } catch (_) {}
+    }
+
+    for (const it of data.items) {
+      if (it.slot) {
+        it.slot = normalizeWowheadSlotLabel(it.slot);
+      } else {
+        const rec = it.itemId ? resolvedMap[String(it.itemId)] : null;
+        if (rec && rec.slot) {
+          it.slot = normalizeWowheadSlotLabel(rec.slot);
+        } else {
+          it.slot = inferSlotFromItemName(it.item);
+        }
+      }
+    }
+
     return { ...data, url, title };
   } catch (err) {
     return { ok: false, error: err.message || "Error reading MythicSim tab." };
