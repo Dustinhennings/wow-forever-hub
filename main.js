@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.6.2";
+const APP_VERSION = "1.6.3";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -976,6 +976,11 @@ ipcMain.handle("app:relaunch", () => {
 ipcMain.handle("state:load", () => readSaveFile());
 ipcMain.handle("state:save", (_e, data) => ({ ok: true, savedAt: writeSaveFile(data) }));
 ipcMain.handle("items:resolve-batch", (_e, entries) => resolveItemBatch(entries));
+ipcMain.handle("items:enrich-route", async (_e, items) => {
+  const enriched = await enrichRouteItemsForever(items || []);
+  return { ok: true, items: enriched };
+});
+
 
 // Persistent Multi-Tab IPC
 ipcMain.handle("web:select-tab", (_e, opts) => createOrSelectTab(opts || {}));
@@ -1055,6 +1060,146 @@ ipcMain.handle("web:clip-current", async () => {
 
 
 // Direct 1-Click MythicSim Droptimizer Pull (v1.6.2 — strict single-row boundary + Wowhead/name slot resolution + clean source extraction)
+
+function fetchTextUrl(urlStr, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      urlStr,
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          "Accept": "text/html,application/xhtml+xml,application/json,*/*"
+        }
+      },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          const nextUrl = res.headers.location.startsWith("http")
+            ? res.headers.location
+            : "https://www.wowhead.com" + res.headers.location;
+          fetchTextUrl(nextUrl, timeoutMs).then(resolve).catch(reject);
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", chunk => { body += chunk; });
+        res.on("end", () => resolve(body));
+      }
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error("Timeout")));
+    req.on("error", reject);
+  });
+}
+
+async function searchForeverItemIdByName(itemName, cache) {
+  const clean = String(itemName || "").trim();
+  if (!clean || clean.length < 3) return null;
+  if (!cache.nameToId) cache.nameToId = {};
+  const key = clean.toLowerCase().replace(/[^a-z0-9']+/g, " ").trim();
+  if (cache.nameToId[key]) return cache.nameToId[key];
+
+  try {
+    const url = `https://www.wowhead.com/forever/search?q=${encodeURIComponent(clean)}`;
+    const html = await fetchTextUrl(url, 8000);
+    const targetLow = clean.toLowerCase();
+    // 1. Match JSON item entries in Wowhead Listview: "id":12345,"name":"Second Wind" or "name_enus":"Second Wind"
+    const jsonMatches = [...html.matchAll(/"id"\s*:\s*(\d{2,7})[^{}\n]{0,200}?"name(?:_enus)?"\s*:\s*"([^"]+)"/gi)];
+    for (const m of jsonMatches) {
+      const candId = parseInt(m[1], 10);
+      const candName = decodeHtmlEntities(m[2]).replace(/^[\d]/, "").trim().toLowerCase();
+      if (candId && (candName === targetLow || candName.endsWith(targetLow))) {
+        cache.nameToId[key] = candId;
+        return candId;
+      }
+    }
+    // 2. Fallback: match /forever/item=12345/slug links
+    const slugTarget = targetLow.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const linkMatches = [...html.matchAll(/\/forever\/item=(\d{2,7})(?:\/([a-z0-9-]+))?/gi)];
+    for (const m of linkMatches) {
+      const candId = parseInt(m[1], 10);
+      const slug = (m[2] || "").toLowerCase();
+      if (candId && slug && slug === slugTarget) {
+        cache.nameToId[key] = candId;
+        return candId;
+      }
+    }
+    // 3. Direct canonical redirect page
+    const canonM = html.match(/rel="canonical"\s+href="https:\/\/www\.wowhead\.com\/forever\/item=(\d{2,7})/i);
+    if (canonM) {
+      const candId = parseInt(canonM[1], 10);
+      if (candId) {
+        cache.nameToId[key] = candId;
+        return candId;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function enrichRouteItemsForever(itemsList) {
+  const cache = readItemCache();
+  if (!cache.nameToId) cache.nameToId = {};
+  const list = Array.isArray(itemsList) ? itemsList : [];
+  const CONCURRENCY = 5;
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < list.length) {
+      const it = list[cursor++];
+      if (!it || !it.item || it.category === "Enchant") continue;
+
+      let resolved = null;
+      let foreverId = it.itemId ? parseInt(it.itemId, 10) : null;
+
+      // If we have an ID and it's NOT flagged classicData, try direct Forever tooltip first
+      if (foreverId && !it.classicData) {
+        resolved = await resolveSingleItem(foreverId, "", cache);
+        if (!resolved || !resolved.name) {
+          foreverId = null;
+          resolved = null;
+        }
+      }
+
+      // If classicData OR missing ID OR direct ID didn't resolve in dataEnv=16, search WoW: Forever by name!
+      if (!resolved || it.classicData) {
+        const foundId = await searchForeverItemIdByName(it.item, cache);
+        if (foundId) {
+          const check = await resolveSingleItem(foundId, "", cache);
+          if (check && check.name) {
+            foreverId = foundId;
+            resolved = check;
+            it.itemId = foundId;
+            it.foreverVerified = true;
+            if (it.classicData) {
+              it.classicData = false;
+              it.notes = it.notes ? it.notes : "Verified in WoW: Forever DB";
+            }
+          }
+        }
+      }
+
+      if (foreverId && !it.itemId) it.itemId = foreverId;
+
+      if (resolved && resolved.slot) {
+        it.slot = normalizeWowheadSlotLabel(resolved.slot);
+      } else if (it.slot) {
+        it.slot = normalizeWowheadSlotLabel(it.slot);
+      } else {
+        it.slot = inferSlotFromItemName(it.item);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, list.length) }, () => worker()));
+  writeItemCache(cache);
+  return list;
+}
+
 function inferSlotFromItemName(name) {
   const s = String(name || "").toLowerCase();
   if (/\b(robe|robes|vestments|vest|tunic|raiment|padded armor|chestguard|breastplate|hauberk|jerkin|shroud of the)\b/.test(s)) return "Chest";
@@ -1068,13 +1213,13 @@ function inferSlotFromItemName(name) {
   if (/\b(boots|sandals|slippers|treads|striders|greaves|sabatons|footpads)\b/.test(s)) return "Feet";
   if (/\b(cloak|cape|drape|shawl|wrap)\b/.test(s)) return "Back";
   if (/\b(shoulders|spaulders|mantle|epaulets|pauldrons|amice)\b/.test(s)) return "Shoulders";
-  if (/\b(hat|helm|helmet|crown|cowl|hood|circlet|diadem|cap|headpiece|coif|tiara|visor)\b/.test(s)) return "Head";
-  if (/\b(pants|leggings|trousers|legplates|legwraps|kilt|breeches|legguards)\b/.test(s)) return "Legs";
+  if (/\b(hat|helm|helmet|crown|cowl|hood|circlet|diadem|cap|headpiece|headdress|headgear|coif|tiara|visor)\b/.test(s)) return "Head";
+  if (/\b(pants|leggings|trousers|legplates|legwraps|kilt|skirt|breeches|legguards)\b/.test(s)) return "Legs";
   if (/\b(bracers|bracer|wrists|wristguards|cuffs|bindings|armguards|vambraces)\b/.test(s)) return "Wrist";
   if (/\b(wand|rod of|baton)\b/.test(s)) return "Wand";
   if (/\b(staff|stave|spire|gavel|mace|hammer|scepter|dagger|blade|fang|spellblade|sword|axe)\b/.test(s)) return "Main Hand";
-  if (/\b(off-hand|tome|grimoire|codex|orb|lantern|scepter|shield|buckler|aegis|stone|focus|handbook|ledger)\b/.test(s)) return "Off-Hand";
-  if (/\b(trinket|charm|lodestone|recombobulator|emblem|eye of|heart of|shard of|briarwood|serenity field|weakness analyzer|royal seal|eye of the beast|mindtap)\b/.test(s)) return "Trinket";
+  if (/\b(off-hand|tome|grimoire|codex|orb|lantern|shield|buckler|aegis|stone|focus|handbook|ledger)\b/.test(s)) return "Off-Hand";
+  if (/\b(trinket|charm|lodestone|recombobulator|emblem|eye of|heart of|shard of|briarwood|serenity field|weakness analyzer|royal seal|eye of the beast|mindtap|second wind|bauble|prayer beads|beads|figurine|darkmoon card|brooch|insignia|compass)\b/.test(s)) return "Trinket";
   return "";
 }
 
@@ -1137,7 +1282,7 @@ ipcMain.handle("web:pull-mythicsim", async () => {
 
       const IGNORE_SECTION_RE = /(ability breakdown|spell breakdown|healing breakdown|damage breakdown|mana breakdown|stat weights|combat log|buff uptime|cast breakdown)/i;
       const IGNORE_SPELL_RE = /^(greater heal|flash heal|prayer of mending|prayer of healing|renew\\b|power word: shield|holy binding|circle of healing|holy nova|desperate prayer|mind blast|mind flay|shadow word:|vampiric|smite|holy fire|auto attack|melee|wand)/i;
-      const UI_NOISE_RE = /^(show \\d+ more|show more|show all|show less|hide|expand|collapse|droptimizer|rank by|by source|by slot|classic data|view on wowhead|copy|share|edit and re-sim|equipped|best gear|top gear)$/i;
+      const UI_NOISE_RE = /^(show \\d+ more|show more|show all|show less|hide|expand|collapse|droptimizer|droptimizer beta|rank by|by source|by slot|classic data|view on wowhead|copy|share|edit and re-sim|equipped|best gear|top gear)$/i;
       const SLOT_EXACT_RE = /^(Head|Neck|Shoulder|Shoulders|Back|Cloak|Chest|Wrist|Bracer|Bracers|Hands|Gloves|Waist|Belt|Legs|Feet|Boots|Finger|Ring|Trinket|Main Hand|One-Hand|Two-Hand|Staff|Off-Hand|Off Hand|Held In Off-hand|Wand|Ranged)$/i;
 
       function parsePositiveGain(str) {
@@ -1357,28 +1502,8 @@ ipcMain.handle("web:pull-mythicsim", async () => {
       };
     }
 
-    // Enrich missing slots using live Wowhead Forever tooltip cache (dataEnv=16) + item-name fallback
-    const needLookup = data.items.filter(it => it.itemId && !it.slot).map(it => ({ id: it.itemId, enchantId: "" }));
-    let resolvedMap = {};
-    if (needLookup.length > 0) {
-      try {
-        const batch = await resolveItemBatch(needLookup.slice(0, 60));
-        if (batch && batch.ok && batch.results) resolvedMap = batch.results;
-      } catch (_) {}
-    }
-
-    for (const it of data.items) {
-      if (it.slot) {
-        it.slot = normalizeWowheadSlotLabel(it.slot);
-      } else {
-        const rec = it.itemId ? resolvedMap[String(it.itemId)] : null;
-        if (rec && rec.slot) {
-          it.slot = normalizeWowheadSlotLabel(rec.slot);
-        } else {
-          it.slot = inferSlotFromItemName(it.item);
-        }
-      }
-    }
+    // Enrich missing slots, resolve missing Forever item IDs, and force-verify Classic Data items against WoW: Forever (dataEnv=16)
+    await enrichRouteItemsForever(data.items);
 
     return { ...data, url, title };
   } catch (err) {

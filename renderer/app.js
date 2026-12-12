@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.6.2";
+const RENDERER_VERSION = "1.6.3";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -3423,6 +3423,41 @@ function getCategoryTagClass(cat) {
   return "accent";
 }
 
+
+async function verifyRouteForeverIdsUI() {
+  const route = getActiveRouteObj();
+  const steps = route.steps || [];
+  if (!steps.length) {
+    showToast("No route targets to verify yet.");
+    return;
+  }
+  const btn = document.getElementById("btnVerifyForeverRoute");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Verifying..."; }
+  showToast("📘 Checking WoW: Forever DB for item IDs, slots & Classic Data updates...");
+  try {
+    const res = await window.wowHub.enrichRouteItems(steps);
+    if (res && res.ok && Array.isArray(res.items)) {
+      route.steps = res.items;
+      renderUpgradeRoute();
+      scheduleSave();
+      const linked = route.steps.filter(s => s.itemId).length;
+      showToast(`✅ Verified Forever tooltips & slots (${linked}/${route.steps.length} items linked)!`);
+    }
+  } catch (_) {
+    showToast("Could not reach Wowhead Forever right now.");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "📘 Verify Forever IDs"; }
+  }
+}
+
+function renderRouteItemTitleHtml(s) {
+  if (s.itemId) {
+    const url = `https://www.wowhead.com/forever/item=${s.itemId}`;
+    return `<a class="wow-link" href="${url}" data-wowhead="item=${s.itemId}&domain=forever" onclick="event.preventDefault(); event.stopPropagation(); openSite('${url}')">${esc(s.item)}</a>`;
+  }
+  return `<strong style="color:#fff;">${esc(s.item)}</strong>`;
+}
+
 function renderRouteRowHtml(s, slotRankMap) {
   const catClass = getCategoryTagClass(s.category);
   const ownedBadge = s.ownedStatus === "equipped"
@@ -3450,7 +3485,7 @@ function renderRouteRowHtml(s, slotRankMap) {
       </td>
       <td style="width:48px;"><span class="route-prio-pill">#${s.priority || "?"}</span></td>
       <td>
-        <strong style="color:#fff;">${esc(s.item)}</strong>${s.slot ? ` <span class="tag muted">${esc(s.slot)}</span>` : ""}${rankBadge}${ownedBadge}${classicBadge}
+        ${renderRouteItemTitleHtml(s)}${s.slot ? ` <span class="tag muted">${esc(s.slot)}</span>` : ""}${rankBadge}${ownedBadge}${classicBadge}
         ${s.notes ? `<div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${esc(s.notes)}</div>` : ""}
       </td>
       <td><span class="tag ${catClass}">${esc(s.category || "Dungeon")}</span></td>
@@ -3596,7 +3631,7 @@ function renderUpgradeRoute() {
                   <tr class="${s.done ? "done" : ""}">
                     <td style="width:32px;text-align:center;" class="keep-bright"><input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleRouteStep('${s.id}', this.checked)" /></td>
                     <td>
-                      <strong style="color:#fff;">${esc(s.item)}</strong>${rBadge}
+                      ${renderRouteItemTitleHtml(s)}${rBadge}
                       <div style="font-size:11px;color:var(--muted);margin-top:1px;">${esc(s.source || "—")}</div>
                     </td>
                     <td class="route-gain" style="text-align:right;">${esc(s.gain || "—")}</td>
@@ -3667,6 +3702,7 @@ function renderUpgradeRoute() {
   } else {
     histCard.style.display = "none";
   }
+  setTimeout(refreshWowhead, 60);
 }
 
 function toggleRouteStep(stepId, done) {
