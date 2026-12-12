@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.4.0";
+const APP_VERSION = "1.5.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -1051,6 +1051,265 @@ ipcMain.handle("web:clip-current", async () => {
     } catch (_) {}
   }
   return { url, title, note: extraNote };
+});
+
+
+// Direct 1-Click MythicSim Droptimizer Pull (v1.5.0 — works even when MythicSim is in a background tab!)
+ipcMain.handle("web:pull-mythicsim", async () => {
+  let targetTab = null;
+  const active = getActiveTab();
+  if (active && active.view && !active.view.webContents.isDestroyed() && /mythicsim\.com/i.test(active.view.webContents.getURL() || active.url || "")) {
+    targetTab = active;
+  } else {
+    for (const t of webTabs.values()) {
+      if (!t.view || t.view.webContents.isDestroyed()) continue;
+      const u = t.view.webContents.getURL() || t.url || "";
+      if (/mythicsim\.com/i.test(u)) {
+        if (!targetTab || (t.lastActiveAt || 0) > (targetTab.lastActiveAt || 0)) {
+          targetTab = t;
+        }
+      }
+    }
+  }
+
+  if (!targetTab) {
+    return { ok: false, noTab: true, error: "No open MythicSim tab found. Click Launch MythicSim, run a Droptimizer sim, then click Pull from MythicSim!" };
+  }
+
+  const wc = targetTab.view.webContents;
+  const url = wc.getURL() || targetTab.url || "";
+  const title = wc.getTitle() || "";
+
+  try {
+    const data = await wc.executeJavaScript(`(() => {
+      const root = document.querySelector('main, article, #root, #app') || document.body;
+      if (!root) return { ok: false, error: 'Empty page' };
+
+      const fullText = (root.innerText || '').replace(/\\r/g, '');
+      const lines = fullText.split('\\n').map(l => l.replace(/[ \\t]+/g, ' ').trim()).filter(Boolean);
+
+      // 1. Detect baseline Equipped HPS / DPS & Spec
+      let equippedScore = '';
+      let metric = 'HPS';
+      const eqMatch = fullText.match(/(?:Equipped|Baseline|Current)\\s+(?:HPS|DPS)[:\\s]*(\\d{2,5}(?:\\.\\d+)?)\\s*(HPS|DPS)?/i)
+        || fullText.match(/(\\d{3,5}(?:\\.\\d+)?)\\s*(HPS|DPS)/i);
+      if (eqMatch) {
+        metric = (eqMatch[2] || (/DPS/i.test(eqMatch[0]) ? 'DPS' : 'HPS')).toUpperCase();
+        equippedScore = eqMatch[1] + ' ' + metric;
+      }
+      const isShadow = /shadow\\s+priest|spec[=:\\s]+shadow/i.test(document.title + ' ' + fullText.slice(0, 600)) || metric === 'DPS';
+      const spec = isShadow ? 'shadow' : 'holy';
+
+      const SLOT_RE = /\\b(Head|Neck|Shoulder|Shoulders|Back|Cloak|Chest|Wrist|Bracer|Bracers|Hands|Gloves|Waist|Belt|Legs|Feet|Boots|Finger|Ring|Trinket|Main Hand|One-Hand|Two-Hand|Staff|Off-Hand|Off Hand|Held In Off-hand|Wand|Ranged)\\b/i;
+      const GAIN_RE = /([+]\\s*\\d+(?:\\.\\d+)?)\\s*(HPS|DPS)?(?:\\s*[\\(\\[]?([+]?\\d+(?:\\.\\d+)?%)\\)?\\]?)?/i;
+      const PCT_ONLY_RE = /([+]\\d+(?:\\.\\d+)?%)/;
+
+      function parseGain(str) {
+        const m = String(str || '').match(/([+]\\d+(?:\\.\\d+)?)\\s*(HPS|DPS)?/i);
+        const pctM = String(str || '').match(/([+]?\\d+(?:\\.\\d+)?%)/);
+        if (!m && !pctM) return null;
+        const num = m ? parseFloat(m[1]) : parseFloat(pctM[1]);
+        if (isNaN(num) || num <= 0) return null;
+        const unit = m && m[2] ? m[2].toUpperCase() : (m ? metric : '%');
+        const pct = pctM ? pctM[1] : '';
+        const display = m
+          ? ('+' + num.toFixed(1).replace(/\\.0$/, '') + ' ' + unit + (pct ? ' (' + pct + ')' : ''))
+          : ('+' + num.toFixed(2) + '%');
+        return { gainNum: num, gainPct: pct, gain: display };
+      }
+
+      function inferCategory(sourceStr, itemStr) {
+        const s = ((sourceStr || '') + ' ' + (itemStr || '')).toLowerCase();
+        if (/pix xizzix|undermine real|real vendor|booty bay/i.test(s)) return 'Pix Xizzix';
+        if (/hyjal|barrow deeps|onyxia|raid|chillhowl|tangleclaw|khalith|well of sorrow|amethrax|bandalar|gloomlurker|gharalis|kathris|anara|minderel|stillwind|ancient of decay|time-lost|sylvestris|council of thorns|nythus|wild king/i.test(s)) return 'Raid';
+        if (/quest|in dreams|azshara|tribute quest/i.test(s)) return 'Quest';
+        if (/craft|tailor|alchemy|blacksmith|leatherwork|engineer|auction|boe|world drop/i.test(s)) return 'Crafted / AH';
+        if (/reputation|honored|revered|exalted|argent|timbermaw|watchers|cenarion|thorium/i.test(s)) return 'Reputation';
+        return 'Dungeon';
+      }
+
+      const items = [];
+      const seen = new Set();
+
+      function pushItem(rec) {
+        if (!rec || !rec.item || rec.item.length < 3 || rec.item.length > 75) return;
+        if (/^(item|upgrade|source|boss|slot|gain|hps|dps|rank|equipped|droptimizer|best gear|quick sim)/i.test(rec.item)) return;
+        if (!rec.gainNum || rec.gainNum <= 0) return;
+        const key = (rec.item.toLowerCase().replace(/[^a-z0-9]/g, '') + '|' + (rec.source || '').toLowerCase().slice(0, 20));
+        if (seen.has(key)) return;
+        seen.add(key);
+        items.push({
+          item: rec.item.trim(),
+          itemId: rec.itemId || null,
+          slot: (rec.slot || '').trim(),
+          source: (rec.source || 'MythicSim Droptimizer').trim(),
+          category: inferCategory(rec.source, rec.item),
+          gain: rec.gain,
+          gainNum: rec.gainNum,
+          gainPct: rec.gainPct || '',
+          classicData: !!rec.classicData,
+          notes: rec.notes || ''
+        });
+      }
+
+      // Strategy A: Scan all <tr> rows (including inside collapsed <details> / hidden sections!)
+      const tables = [...root.querySelectorAll('table')];
+      for (const tbl of tables) {
+        let groupSource = '';
+        const detailsParent = tbl.closest('details, section, .group, .source-group');
+        if (detailsParent) {
+          const hdr = detailsParent.querySelector('summary, h2, h3, h4');
+          if (hdr) groupSource = (hdr.innerText || hdr.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 65);
+        }
+
+        const rows = [...tbl.querySelectorAll('tbody tr, tr')];
+        for (const tr of rows) {
+          const cells = [...tr.querySelectorAll('td')];
+          if (cells.length < 2) continue;
+          const rowText = (tr.innerText || tr.textContent || '').replace(/\\s+/g, ' ').trim();
+          const gainInfo = parseGain(rowText);
+          if (!gainInfo) continue;
+
+          const itemLink = tr.querySelector('a[href*="item="], a[data-wowhead*="item="]');
+          let itemName = itemLink ? (itemLink.innerText || itemLink.textContent || '').trim() : '';
+          let itemId = null;
+          if (itemLink) {
+            const href = (itemLink.getAttribute('href') || '') + ' ' + (itemLink.getAttribute('data-wowhead') || '');
+            const idM = href.match(/item=(\\d+)/i);
+            if (idM) itemId = parseInt(idM[1], 10);
+          }
+
+          const cellTexts = cells.map(c => (c.innerText || c.textContent || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
+          if (!itemName) {
+            // Pick first non-numeric, non-gain cell as item name
+            itemName = cellTexts.find(t => t.length >= 3 && !/^[#+\\-\\d.%\\s]+$/.test(t) && !SLOT_RE.test('^' + t + '$')) || '';
+          }
+          if (!itemName) continue;
+
+          let slot = '';
+          let source = groupSource;
+          for (const ct of cellTexts) {
+            if (ct === itemName) continue;
+            if (!slot && SLOT_RE.test(ct) && ct.length <= 22) {
+              slot = ct.match(SLOT_RE)[1];
+            } else if (!/^[+\\-]?\\d+(\\.\\d+)?\\s*(HPS|DPS|%)/i.test(ct) && ct.length >= 3 && ct.length <= 80) {
+              if (!source || source === groupSource) {
+                source = groupSource && !ct.toLowerCase().includes(groupSource.toLowerCase())
+                  ? (groupSource + ' — ' + ct)
+                  : ct;
+              }
+            }
+          }
+
+          pushItem({
+            item: itemName.replace(/Classic data/i, '').trim(),
+            itemId,
+            slot,
+            source: source || 'MythicSim Droptimizer',
+            gain: gainInfo.gain,
+            gainNum: gainInfo.gainNum,
+            gainPct: gainInfo.gainPct,
+            classicData: /classic data/i.test(rowText),
+            notes: ''
+          });
+        }
+      }
+
+      // Strategy B: Scan flex/grid/list rows with Wowhead item links (MythicSim React/Svelte cards)
+      if (items.length < 3) {
+        const itemLinks = [...root.querySelectorAll('a[href*="item="], a[data-wowhead*="item="]')];
+        for (const a of itemLinks) {
+          const itemName = (a.innerText || a.textContent || '').replace(/\\s+/g, ' ').trim();
+          if (!itemName || itemName.length < 3) continue;
+          const href = (a.getAttribute('href') || '') + ' ' + (a.getAttribute('data-wowhead') || '');
+          const idM = href.match(/item=(\\d+)/i);
+          const itemId = idM ? parseInt(idM[1], 10) : null;
+
+          const rowEl = a.closest('tr, li, [role="row"], .row, .item-row, div');
+          if (!rowEl) continue;
+          const rowText = (rowEl.innerText || rowEl.textContent || '').replace(/\\s+/g, ' ').trim();
+          const gainInfo = parseGain(rowText);
+          if (!gainInfo) continue;
+
+          const slotM = rowText.match(SLOT_RE);
+          const slot = slotM ? slotM[1] : '';
+
+          let source = '';
+          const groupEl = rowEl.closest('details, section');
+          if (groupEl) {
+            const hdr = groupEl.querySelector('summary, h2, h3, h4');
+            if (hdr) source = (hdr.innerText || hdr.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 65);
+          }
+
+          pushItem({
+            item: itemName.replace(/Classic data/i, '').trim(),
+            itemId,
+            slot,
+            source: source || 'MythicSim Droptimizer',
+            gain: gainInfo.gain,
+            gainNum: gainInfo.gainNum,
+            gainPct: gainInfo.gainPct,
+            classicData: /classic data/i.test(rowText),
+            notes: ''
+          });
+        }
+      }
+
+      // Strategy C: Line-by-line fallback if no item links/tables matched
+      if (items.length === 0) {
+        let curGroup = 'MythicSim Droptimizer';
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          if (/^(Barrow Deeps|Hyjal Summit|Onyxia|Dire Maul|Scholomance|Stratholme|BRD|UBRS|LBRS|Blackmaw|Shaper|Pix Xizzix|Vendor|Quest|Crafted)/i.test(ln) && ln.length < 60 && !/[+]\\d/.test(ln)) {
+            curGroup = ln;
+            continue;
+          }
+          const gainInfo = parseGain(ln);
+          if (gainInfo && i > 0) {
+            const prev = lines[i - 1];
+            if (prev && prev.length >= 3 && prev.length <= 65 && !/[+]\\d/.test(prev)) {
+              const slotM = (prev + ' ' + ln).match(SLOT_RE);
+              pushItem({
+                item: prev.replace(/Classic data/i, '').trim(),
+                itemId: null,
+                slot: slotM ? slotM[1] : '',
+                source: curGroup,
+                gain: gainInfo.gain,
+                gainNum: gainInfo.gainNum,
+                gainPct: gainInfo.gainPct,
+                classicData: /classic data/i.test(prev + ' ' + ln),
+                notes: ''
+              });
+            }
+          }
+        }
+      }
+
+      items.sort((a, b) => (b.gainNum || 0) - (a.gainNum || 0));
+      return {
+        ok: true,
+        spec,
+        metric,
+        equippedScore,
+        count: items.length,
+        items: items.slice(0, 120)
+      };
+    })()`);
+
+    if (!data || !data.ok) {
+      return { ok: false, error: (data && data.error) || "Could not read MythicSim results." };
+    }
+    if (!data.items || data.items.length === 0) {
+      return {
+        ok: false,
+        empty: true,
+        error: "MythicSim tab is open, but no Droptimizer upgrade rows were found yet. Run a Droptimizer sim first, then click Pull from MythicSim!"
+      };
+    }
+    return { ...data, url, title };
+  } catch (err) {
+    return { ok: false, error: err.message || "Error reading MythicSim tab." };
+  }
 });
 
 ipcMain.handle("web:get-context", async () => {

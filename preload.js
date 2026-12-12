@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld("wowHub", {
   setWebVisible: (visible) => ipcRenderer.invoke("web:set-visible", visible),
   clipCurrentPage: () => ipcRenderer.invoke("web:clip-current"),
   getPageContext: () => ipcRenderer.invoke("web:get-context"),
+  pullMythicSim: () => ipcRenderer.invoke("web:pull-mythicsim"),
 
   // Gemini AI Drawer & 1-Click Context Bridge + Pinned Thread
   setGeminiOpen: (open, pinnedUrl) => ipcRenderer.invoke("gemini:set-open", { open, pinnedUrl }),

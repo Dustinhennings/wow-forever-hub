@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.4.0</span>
+        <span class="ver-pill" id="appVersionBadge">v1.5.0</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -269,8 +269,9 @@
                     <button class="pill-tab active holy" id="routeSpec-holy" onclick="switchRouteSpec('holy')">Holy Route</button>
                     <button class="pill-tab shadow" id="routeSpec-shadow" onclick="switchRouteSpec('shadow')">Shadow Route</button>
                   </div>
-                  <button class="bar-btn green" onclick="captureRouteFromGemini()" title="Pull Gemini's latest Droptimizer or Gear Review reply directly into this tab">📥 Pull Latest from Gemini</button>
-                  <button class="bar-btn accent" onclick="openPasteRouteModal()" title="Paste an AI route or wowhub-route JSON manually">📋 Paste AI Route</button>
+                  <button class="bar-btn green" onclick="pullRouteFromMythicSimTab()" title="Read Droptimizer results directly from your open MythicSim tab (no Gemini needed!)">⚡ Pull from MythicSim</button>
+                  <button class="bar-btn purple" onclick="captureRouteFromGemini()" title="Pull Gemini's latest Droptimizer or Gear Review reply directly into this tab">📥 Pull from Gemini</button>
+                  <button class="bar-btn accent" onclick="openPasteRouteModal()" title="Paste an AI route or wowhub-route JSON manually">📋 Paste Route</button>
                   <button class="bar-btn" onclick="openAddRouteStepModal()">+ Add Target</button>
                   <button class="bar-btn gold" onclick="syncRouteWithGearUI()" title="Scan your equipped gear & bags and auto-check anything you now own">🔄 Sync w/ Gear</button>
                 </div>
@@ -289,9 +290,17 @@
                     <button class="pill-tab" id="routeEnchFilterBtn" onclick="setRouteFilter('Enchant', this)">Enchants</button>
                   </div>
                   <div style="display:flex;gap:6px;align-items:center;">
+                    <select id="routeMinGainSelect" onchange="setRouteMinGain(this.value)" title="Hide tiny sidegrades below this HPS/DPS threshold" style="padding:4px 7px;border-radius:6px;border:1px solid var(--border);background:#0a0d15;color:var(--green);font-size:11.5px;font-weight:700;">
+                      <option value="0">All Gains</option>
+                      <option value="3">≥ +3</option>
+                      <option value="5">≥ +5</option>
+                      <option value="10">≥ +10</option>
+                      <option value="20">≥ +20</option>
+                    </select>
                     <div class="pill-tabs">
                       <button class="pill-tab active" id="routeView-ranked" onclick="setRouteViewMode('ranked')">Ranked</button>
-                      <button class="pill-tab" id="routeView-grouped" onclick="setRouteViewMode('grouped')">By Instance / Source</button>
+                      <button class="pill-tab" id="routeView-byslot" onclick="setRouteViewMode('byslot')">By Slot (Top 5)</button>
+                      <button class="pill-tab" id="routeView-grouped" onclick="setRouteViewMode('grouped')">By Boss / Source</button>
                     </div>
                     <button class="mini-btn danger" onclick="clearActiveRoute()" title="Clear current spec route (saved to history first)">Clear</button>
                   </div>
@@ -300,6 +309,16 @@
             </div>
 
             <div id="routeStepsMount"></div>
+
+            <!-- Pawn Forever Companion Tip (v1.5.0) -->
+            <div class="pawn-tip-bar">
+              <div>
+                <strong style="color:var(--gold);">⚖️ Pawn missing new Forever gear?</strong>
+                <span>Stock Pawn scores custom Forever tooltip lines as 0. Install <strong>Pawn Companion (Forever Weights)</strong> and run <code>/pff diag</code> in-game to fix tooltips — and use MythicSim Droptimizer above as your real tie-breaker.</span>
+              </div>
+              <button class="mini-btn gold" onclick="openSite('https://www.curseforge.com/wow/addons/pawn-forever-companion')">CurseForge ↗</button>
+            </div>
+
 
             <!-- Collapsible Full AI Breakdown -->
             <div class="card" id="routeRawNotesCard" style="display:none;">

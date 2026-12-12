@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.4.0";
+const RENDERER_VERSION = "1.5.0";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -839,6 +839,7 @@ let blockedAds = 0;
 let editingSlotId = null;
 let watchFilter = "open";
 let routeFilter = "open";
+let routeMinGain = 0;
 let consumeFilter = "all";
 let bossFilter = "all";
 let selectedReviewPreset = "roadmap";
@@ -2315,6 +2316,36 @@ function updateRaidBadge() {
   document.getElementById("badge-raid").textContent = `${killed}/${allBossIds.length}`;
 }
 
+
+function getBossUpgradeMatches(bossName, raidName) {
+  const ur = ensureUpgradeRoutesState();
+  const sp = ur.activeSpec === "shadow" ? "shadow" : "holy";
+  const steps = (ur[sp] && ur[sp].steps) || [];
+  const cleanBoss = String(bossName || "").replace(/^\d+\.\s*/, "").replace(/\s*—.*$/, "").trim().toLowerCase();
+  const cleanRaid = String(raidName || "").toLowerCase();
+  if (!cleanBoss || cleanBoss.length < 3) return [];
+
+  // Match boss name (or first significant word like "chillhowl", "kathris", "onyxia")
+  const tokens = cleanBoss.split(/\s+/).filter(w => w.length >= 4 && !/^(phase|elder|ancient|tracker|council|the|ground|airborne|landing|execute)$/i.test(w));
+  return steps.filter(s => {
+    if (s.done) return false;
+    const src = String(s.source || "").toLowerCase();
+    if (!src) return false;
+    if (src.includes(cleanBoss)) return true;
+    if (cleanRaid.includes("onyxia") && src.includes("onyxia")) return true;
+    return tokens.some(tk => src.includes(tk));
+  });
+}
+
+function jumpToRaidUpgrades() {
+  routeFilter = "Raid";
+  switchMode("route");
+  document.querySelectorAll("#routeCategoryFilters .pill-tab").forEach(b => {
+    b.classList.toggle("active", b.textContent.trim() === "Raids");
+  });
+  renderUpgradeRoute();
+}
+
 function renderRaidBosses() {
   const key = state.activeRaidTab && RAIDS[state.activeRaidTab] ? state.activeRaidTab : "barrow";
   const raid = RAIDS[key];
@@ -2354,6 +2385,10 @@ function renderRaidBosses() {
     const tagClass = isLocked ? "shadow" : killed ? "green" : "fire";
     const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(`wow forever ${raid.name} ${b.name.replace(/^\d+\.\s*/, "")} guide`)}`;
     const wingBadge = b.wing ? `<span class="tag muted">${esc(b.wing)}</span>` : "";
+    const bossUpgrades = getBossUpgradeMatches(b.name, raid.name);
+    const upgradeBadge = bossUpgrades.length
+      ? `<button type="button" class="boss-upgrade-pill" onclick="jumpToRaidUpgrades()" title="${esc(bossUpgrades.map(u => u.item + (u.gain ? ' (' + u.gain + ')' : '')).join(' · '))}">🎯 ${bossUpgrades.length} Upgrade${bossUpgrades.length === 1 ? "" : "s"}</button>`
+      : "";
     const consumesHtml = b.consumes
       ? `<div class="boss-consumes-line"><strong>🧪 Prep / Consumes:</strong> ${esc(b.consumes)}</div>`
       : "";
@@ -2372,6 +2407,7 @@ function renderRaidBosses() {
             <span class="boss-title">${esc(b.name)}</span>
           </div>
           <div class="boss-meta-bar">
+            ${upgradeBadge}
             ${wingBadge}
             <span class="tag ${tagClass}">${killed ? "Cleared ✓" : esc(b.tag)}</span>
           </div>
@@ -3212,9 +3248,102 @@ function setRouteFilter(f, btn) {
   renderUpgradeRoute();
 }
 
+
+function parseStepGainNum(step) {
+  if (typeof step.gainNum === "number" && !isNaN(step.gainNum)) return step.gainNum;
+  const m = String(step.gain || "").match(/([+]?\d+(?:\.\d+)?)/);
+  return m ? parseFloat(m[1]) : 0;
+}
+
+function computeSlotRanks(steps) {
+  const bySlot = new Map();
+  (steps || []).forEach(s => {
+    if (s.done || s.category === "Enchant" || !s.slot) return;
+    const key = normalizeItemKey(s.slot);
+    if (!bySlot.has(key)) bySlot.set(key, []);
+    bySlot.get(key).push(s);
+  });
+  const rankMap = new Map();
+  bySlot.forEach(list => {
+    list.sort((a, b) => parseStepGainNum(b) - parseStepGainNum(a) || (a.priority || 99) - (b.priority || 99));
+    list.forEach((s, idx) => rankMap.set(s.id, idx + 1));
+  });
+  return rankMap;
+}
+
+function setRouteMinGain(val) {
+  routeMinGain = parseFloat(val) || 0;
+  renderUpgradeRoute();
+}
+
+async function pullRouteFromMythicSimTab() {
+  showToast("⚡ Reading live Droptimizer results from MythicSim tab...");
+  const res = await window.wowHub.pullMythicSim();
+  if (!res || !res.ok) {
+    if (res && res.noTab) {
+      showToast(res.error);
+      launchMythicSimWithCopy();
+      return;
+    }
+    showToast((res && res.error) || "Could not pull from MythicSim tab.");
+    return;
+  }
+
+  const ur = ensureUpgradeRoutesState();
+  const targetSpec = res.spec === "shadow" ? "shadow" : "holy";
+  const slotObj = ur[targetSpec];
+
+  // Archive current route to history before replacing
+  if (slotObj.steps.length > 0 || slotObj.rawNotes) {
+    slotObj.history = slotObj.history || [];
+    slotObj.history.unshift({
+      savedAt: slotObj.updatedAt || Date.now(),
+      equippedScore: slotObj.equippedScore || "",
+      summary: slotObj.summary || "",
+      stepCount: slotObj.steps.length,
+      doneCount: slotObj.steps.filter(s => s.done).length,
+      rawNotes: slotObj.rawNotes || "",
+      steps: JSON.parse(JSON.stringify(slotObj.steps))
+    });
+    slotObj.history = slotObj.history.slice(0, 5);
+  }
+
+  // Preserve any existing open Enchant steps from prior AI audits so they aren't lost on a fresh Droptimizer pull!
+  const keptEnchants = (slotObj.steps || []).filter(s => s.category === "Enchant" && !s.done);
+
+  const newSteps = (res.items || []).map((it, idx) => ({
+    id: "rs_" + Date.now() + "_" + idx,
+    priority: idx + 1,
+    item: it.item,
+    itemId: it.itemId || null,
+    slot: it.slot || "",
+    source: it.source || "MythicSim Droptimizer",
+    category: it.category || normalizeRouteCategory("", it.source, it.item),
+    gain: it.gain || "",
+    gainNum: typeof it.gainNum === "number" ? it.gainNum : parseStepGainNum(it),
+    notes: it.notes || "",
+    classicData: !!it.classicData,
+    done: false,
+    ownedStatus: ""
+  }));
+
+  slotObj.steps = [...newSteps, ...keptEnchants];
+  slotObj.updatedAt = Date.now();
+  slotObj.equippedScore = res.equippedScore || slotObj.equippedScore || "";
+  slotObj.sourceUrl = res.url || "";
+  slotObj.summary = `Direct MythicSim Droptimizer pull (${newSteps.length} upgrades across all slots${keptEnchants.length ? ` + ${keptEnchants.length} tracked enchants` : ""}). Switch to "By Slot (Top 5)" or "By Boss / Source" to see every realistic drop worth rolling on!`;
+  ur.activeSpec = targetSpec;
+
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
+  renderRaidBosses();
+  scheduleSave();
+  showToast(`⚡ Pulled ${newSteps.length} upgrades directly from MythicSim (${targetSpec.toUpperCase()})!`);
+}
+
 function setRouteViewMode(mode) {
   const ur = ensureUpgradeRoutesState();
-  ur.viewMode = mode === "grouped" ? "grouped" : "ranked";
+  ur.viewMode = ["ranked", "byslot", "grouped"].includes(mode) ? mode : "ranked";
   renderUpgradeRoute();
   scheduleSave();
 }
@@ -3237,7 +3366,7 @@ function getCategoryTagClass(cat) {
   return "accent";
 }
 
-function renderRouteRowHtml(s) {
+function renderRouteRowHtml(s, slotRankMap) {
   const catClass = getCategoryTagClass(s.category);
   const ownedBadge = s.ownedStatus === "equipped"
     ? `<span class="tag green" style="margin-left:5px;">Equipped ✓</span>`
@@ -3249,7 +3378,13 @@ function renderRouteRowHtml(s) {
   const classicBadge = s.classicData
     ? `<span class="tag fire" style="margin-left:5px;" title="Flagged as Classic data — verify drop exists in WoW: Forever">⚠ Classic data</span>`
     : "";
-  const whSearchUrl = `https://www.wowhead.com/forever/search?q=${encodeURIComponent(s.item)}`;
+  const sRank = slotRankMap ? slotRankMap.get(s.id) : null;
+  const rankBadge = sRank === 1
+    ? `<span class="slot-rank-badge bis" title="#1 highest-simming upgrade for this slot">#1 BiS</span>`
+    : (sRank && sRank <= 5 ? `<span class="slot-rank-badge alt" title="#${sRank} upgrade for this slot">#${sRank}</span>` : "");
+  const whUrl = s.itemId
+    ? `https://www.wowhead.com/forever/item=${s.itemId}`
+    : `https://www.wowhead.com/forever/search?q=${encodeURIComponent(s.item)}`;
 
   return `
     <tr class="${s.done ? "done" : ""}">
@@ -3258,14 +3393,14 @@ function renderRouteRowHtml(s) {
       </td>
       <td style="width:48px;"><span class="route-prio-pill">#${s.priority || "?"}</span></td>
       <td>
-        <strong style="color:#fff;">${esc(s.item)}</strong>${s.slot ? ` <span class="tag muted">${esc(s.slot)}</span>` : ""}${ownedBadge}${classicBadge}
+        <strong style="color:#fff;">${esc(s.item)}</strong>${s.slot ? ` <span class="tag muted">${esc(s.slot)}</span>` : ""}${rankBadge}${ownedBadge}${classicBadge}
         ${s.notes ? `<div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${esc(s.notes)}</div>` : ""}
       </td>
       <td><span class="tag ${catClass}">${esc(s.category || "Dungeon")}</span></td>
       <td style="color:#cbd5e1;">${esc(s.source || "—")}</td>
       <td class="route-gain">${esc(s.gain || "—")}</td>
       <td class="keep-bright" style="text-align:right;white-space:nowrap;">
-        <button class="mini-btn accent" onclick="openSite('${esc(whSearchUrl)}')" title="Look up on Wowhead Forever">🔍</button>
+        <button class="mini-btn accent" onclick="openSite('${esc(whUrl)}')" title="Look up on Wowhead Forever">🔍</button>
         <button class="mini-btn gold" onclick="sendRouteStepToWatchlist('${s.id}')" title="Copy target to Watchlist & To-Do">📌</button>
         <button class="mini-btn danger" onclick="deleteRouteStep('${s.id}')" title="Remove target">×</button>
       </td>
@@ -3277,16 +3412,18 @@ function renderUpgradeRoute() {
   const ur = ensureUpgradeRoutesState();
   const sp = ur.activeSpec === "shadow" ? "shadow" : "holy";
   const route = ur[sp];
-  const viewMode = ur.viewMode === "grouped" ? "grouped" : "ranked";
+  const viewMode = ["ranked", "byslot", "grouped"].includes(ur.viewMode) ? ur.viewMode : "ranked";
 
   ["holy", "shadow"].forEach(k => {
     const el = document.getElementById(`routeSpec-${k}`);
     if (el) el.classList.toggle("active", k === sp);
   });
-  const vr = document.getElementById("routeView-ranked");
-  const vg = document.getElementById("routeView-grouped");
-  if (vr) vr.classList.toggle("active", viewMode === "ranked");
-  if (vg) vg.classList.toggle("active", viewMode === "grouped");
+  ["ranked", "byslot", "grouped"].forEach(m => {
+    const el = document.getElementById(`routeView-${m}`);
+    if (el) el.classList.toggle("active", viewMode === m);
+  });
+  const minSel = document.getElementById("routeMinGainSelect");
+  if (minSel) minSel.value = String(routeMinGain || 0);
 
   const steps = route.steps || [];
   const doneCount = steps.filter(s => s.done).length;
@@ -3328,9 +3465,14 @@ function renderUpgradeRoute() {
     `;
   }
 
+  const slotRankMap = computeSlotRanks(steps);
   const filtered = steps.filter(s => {
     if (routeFilter === "open" && s.done) return false;
     if (routeFilter !== "all" && routeFilter !== "open" && s.category !== routeFilter) return false;
+    if (routeMinGain > 0 && s.category !== "Enchant") {
+      const g = parseStepGainNum(s);
+      if (g > 0 && g < routeMinGain) return false;
+    }
     return true;
   });
 
@@ -3339,7 +3481,7 @@ function renderUpgradeRoute() {
     mount.innerHTML = `
       <div class="card">
         <div class="card-body" style="text-align:center;color:var(--muted);padding:22px;">
-          ${steps.length ? "No route targets match this filter (great job if you checked them all off!)." : "Your saved AI upgrade targets will appear here as an interactive checklist."}
+          ${steps.length ? "No route targets match this filter (try lowering Min Gain or switching to All)." : "Run a MythicSim Droptimizer and click ⚡ Pull from MythicSim above to populate your upgrades!"}
         </div>
       </div>
     `;
@@ -3359,11 +3501,59 @@ function renderUpgradeRoute() {
             </tr>
           </thead>
           <tbody>
-            ${filtered.map(renderRouteRowHtml).join("")}
+            ${filtered.map(s => renderRouteRowHtml(s, slotRankMap)).join("")}
           </tbody>
         </table>
       </div>
     `;
+  } else if (viewMode === "byslot") {
+    const slotGroups = new Map();
+    filtered.forEach(s => {
+      const sl = (s.slot || (s.category === "Enchant" ? "Enchants" : "Other")).trim();
+      if (!slotGroups.has(sl)) slotGroups.set(sl, []);
+      slotGroups.get(sl).push(s);
+    });
+    const loadoutMap = (state.character && state.character.loadouts && state.character.loadouts[sp]) || {};
+    mount.innerHTML = `<div class="slot-upgrade-grid">` + [...slotGroups.entries()].map(([slotLabel, list]) => {
+      list.sort((a, b) => parseStepGainNum(b) - parseStepGainNum(a) || (a.priority || 99) - (b.priority || 99));
+      const topList = list.slice(0, 5);
+      const slotKey = mapSlotName(slotLabel);
+      const eq = slotKey ? loadoutMap[slotKey] : null;
+      const eqName = eq && (eq.name || (eq.id ? `Item #${eq.id}` : "")) || "";
+      const eqIlvl = eq && eq.ilvl ? ` (ilvl ${eq.ilvl})` : "";
+      return `
+        <div class="slot-upgrade-card">
+          <div class="slot-upgrade-head">
+            <strong style="color:#fff;font-size:13.5px;">🛡️ ${esc(slotLabel)}</strong>
+            <span class="tag accent">Top ${topList.length}${list.length > 5 ? ` of ${list.length}` : ""} Upgrades</span>
+          </div>
+          ${eqName ? `<div class="slot-equipped-bar"><span>Equipped: <strong>${esc(eqName)}</strong>${esc(eqIlvl)}</span>${eq.enchant ? `<span style="color:var(--green);">✦ ${esc(eq.enchant)}</span>` : ""}</div>` : ""}
+          <table>
+            <tbody>
+              ${topList.map((s, idx) => {
+                const whUrl = s.itemId
+                  ? `https://www.wowhead.com/forever/item=${s.itemId}`
+                  : `https://www.wowhead.com/forever/search?q=${encodeURIComponent(s.item)}`;
+                const rBadge = idx === 0 ? `<span class="slot-rank-badge bis">#1 BiS</span>` : `<span class="slot-rank-badge alt">#${idx + 1}</span>`;
+                return `
+                  <tr class="${s.done ? "done" : ""}">
+                    <td style="width:32px;text-align:center;" class="keep-bright"><input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleRouteStep('${s.id}', this.checked)" /></td>
+                    <td>
+                      <strong style="color:#fff;">${esc(s.item)}</strong>${rBadge}
+                      <div style="font-size:11px;color:var(--muted);margin-top:1px;">${esc(s.source || "—")}</div>
+                    </td>
+                    <td class="route-gain" style="text-align:right;">${esc(s.gain || "—")}</td>
+                    <td class="keep-bright" style="text-align:right;white-space:nowrap;">
+                      <button class="mini-btn accent" onclick="openSite('${esc(whUrl)}')" title="Look up on Wowhead Forever">🔍</button>
+                    </td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }).join("") + `</div>`;
   } else {
     const groups = new Map();
     filtered.forEach(s => {
@@ -3382,7 +3572,7 @@ function renderUpgradeRoute() {
           </div>
           <table>
             <tbody>
-              ${list.map(renderRouteRowHtml).join("")}
+              ${list.map(s => renderRouteRowHtml(s, slotRankMap)).join("")}
             </tbody>
           </table>
         </div>
