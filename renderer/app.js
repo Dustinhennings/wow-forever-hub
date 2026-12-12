@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.6.0";
+const RENDERER_VERSION = "1.6.1";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
