@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.5.0</span>
+        <span class="ver-pill" id="appVersionBadge">v1.6.0</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -76,6 +76,10 @@
             <button class="side-item" id="nav-raid" onclick="switchMode('raid')">
               <span class="side-item-left"><span>⚔️</span><span class="side-item-label">Raid Prep Hub</span></span>
               <span class="side-badge" id="badge-raid">0/22</span>
+            </button>
+            <button class="side-item" id="nav-professions" onclick="switchMode('professions')">
+              <span class="side-item-left"><span>⚗️</span><span class="side-item-label">Professions</span></span>
+              <span class="side-badge" id="badge-prof">0/0</span>
             </button>
             <button class="side-item" id="nav-watchlist" onclick="switchMode('watchlist')">
               <span class="side-item-left"><span>📌</span><span class="side-item-label">Watchlist &amp; To-Do</span></span>
@@ -443,6 +447,94 @@
                   <div class="two-col" id="consumeGrid"></div>
                 </div>
               </div>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- LOCAL PANEL 2B: PROFESSIONS & RECIPE TRACKER (v1.6.0) -->
+        <section class="local-panel" id="panel-professions">
+          <div class="panel-inner">
+            <div class="kpi-row">
+              <div class="kpi">
+                <div class="kpi-label">Alchemy Progress</div>
+                <div class="kpi-val" id="profKnownVal" style="color:var(--green);">0 / 0</div>
+                <div class="kpi-sub" id="profKnownSub">Open Alchemy in-game + /reload or /hub to auto-sync</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Merchant's Favor Needed</div>
+                <div class="kpi-val" id="profFavorVal" style="color:var(--gold);">0 Favor</div>
+                <div class="kpi-sub" id="profFavorSub">Nina Surefire (Redridge · /way 10.8 72.4)</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Wishlisted Recipes</div>
+                <div class="kpi-val" id="profWishVal" style="color:var(--accent);">0</div>
+                <div class="kpi-sub" id="profWishSub">Click ★ on any recipe to plan your next unlock</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Live Addon Sync (v1.1.0)</div>
+                <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px;">
+                  <button class="mini-btn gold" onclick="installWowSyncAddonUI()" title="Install or update WoWForeverHubSync v1.1.0 (syncs Known Recipes + Raid Lockouts!)">🧩 Update Addon</button>
+                  <button class="mini-btn accent" onclick="syncFromWowNowUI()" title="Pull latest known recipes, transmutes & raid lockouts from WoW">🔄 Sync WoW</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>⚗️ WoW: Forever Alchemy Recipe Tracker <span class="tag green" id="profFilterCountTag">0 shown</span></h2>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                  <button class="mini-btn gold" onclick="copySimple('/way Redridge Mountains 10.8 72.4 Nina Surefire', 'Copied Nina Surefire /way!')">📍 Nina Surefire /way</button>
+                  <button class="mini-btn accent" onclick="openSite('https://www.wowhead.com/forever/items/recipes/alchemy')">📘 Wowhead Alchemy ↗</button>
+                  <button class="mini-btn" onclick="openSite('https://timesaver.gg/tools/wow-forever/merchants-favor/alchemy')">💰 Favor Planner ↗</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="prof-filter-bar">
+                  <div class="pill-tabs" id="profOwnerFilters">
+                    <button class="pill-tab active" onclick="setProfOwnerFilter('missing', this)">Missing</button>
+                    <button class="pill-tab" onclick="setProfOwnerFilter('wishlist', this)">★ Wishlisted</button>
+                    <button class="pill-tab" onclick="setProfOwnerFilter('known', this)">Known ✓</button>
+                    <button class="pill-tab" onclick="setProfOwnerFilter('all', this)">All</button>
+                  </div>
+
+                  <select id="profSourceFilter" onchange="renderProfessionsTab()" class="prof-select">
+                    <option value="all">All Sources</option>
+                    <option value="Merchant's Favor">Merchant's Favor (Nina Surefire)</option>
+                    <option value="Vendor">Vendor (Gold / Limited)</option>
+                    <option value="Dungeon / Raid">Dungeon / Raid Drop</option>
+                    <option value="World Drop / AH">World Drop / AH</option>
+                    <option value="Reputation">Reputation Vendor</option>
+                    <option value="Trainer">Trainer</option>
+                  </select>
+
+                  <select id="profCatFilter" onchange="renderProfessionsTab()" class="prof-select">
+                    <option value="all">All Categories</option>
+                    <option value="Forever Exclusive">✨ Forever Exclusives Only</option>
+                    <option value="Flask">Flasks</option>
+                    <option value="Elixir">Elixirs</option>
+                    <option value="Potion">Potions</option>
+                    <option value="Transmute">Transmutes</option>
+                    <option value="Camp / Reagent">Camp &amp; Reagents</option>
+                  </select>
+
+                  <input type="text" id="profSearchInput" placeholder="Search recipe, NPC, zone, effect..." oninput="renderProfessionsTab()" class="prof-search" />
+                </div>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:36px;text-align:center;">Got</th>
+                    <th style="width:34px;text-align:center;">★</th>
+                    <th>Recipe &amp; Effect</th>
+                    <th style="width:54px;">Skill</th>
+                    <th>Source / NPC / Zone</th>
+                    <th>Cost / Req</th>
+                    <th style="text-align:right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="profRecipesBody"></tbody>
+              </table>
             </div>
           </div>
         </section>
