@@ -20,7 +20,12 @@ contextBridge.exposeInMainWorld("wowHub", {
   startWowWatcher: (wowDir) => ipcRenderer.invoke("wow:watch-start", wowDir),
   onWowSyncData: (cb) => ipcRenderer.on("wow:sync-data", (_e, payload) => cb(payload)),
 
-  // Browser WebContentsView controls
+  // Persistent Multi-Tab Browser WebContentsView controls (v1.4.0)
+  selectTab: (opts) => ipcRenderer.invoke("web:select-tab", opts),
+  openSubTab: (opts) => ipcRenderer.invoke("web:open-subtab", opts),
+  closeTab: (tabId) => ipcRenderer.invoke("web:close-tab", tabId),
+  resetTab: (tabId, url) => ipcRenderer.invoke("web:reset-tab", { tabId, url }),
+  getTabs: () => ipcRenderer.invoke("web:get-tabs"),
   navigate: (url) => ipcRenderer.invoke("web:navigate", url),
   goBack: () => ipcRenderer.invoke("web:back"),
   goForward: () => ipcRenderer.invoke("web:forward"),
@@ -52,6 +57,7 @@ contextBridge.exposeInMainWorld("wowHub", {
 
   // Event listeners from main process
   onWebUpdated: (cb) => ipcRenderer.on("web:updated", (_e, payload) => cb(payload)),
+  onTabsChanged: (cb) => ipcRenderer.on("web:tabs-changed", (_e, payload) => cb(payload)),
   onAdblockStats: (cb) => ipcRenderer.on("adblock:stats", (_e, count) => cb(count)),
   onShortcut: (cb) => ipcRenderer.on("app:shortcut", (_e, action) => cb(action))
 });

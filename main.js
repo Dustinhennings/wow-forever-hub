@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.3.1";
+const APP_VERSION = "1.4.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -150,7 +150,8 @@ const ALLOW_HOST_SUBSTRINGS = [
 ];
 
 let mainWindow = null;
-let webView = null;
+const webTabs = new Map(); // tabId -> { id, view, url, title, label, isSubTab, pinnedUrl, isLoading, canGoBack, canGoForward, lastActiveAt }
+let activeTabId = null;
 let geminiView = null;
 
 let adblockEnabled = true;
@@ -162,7 +163,7 @@ let viewsSuspended = false;
 let geminiLoaded = false;
 
 let lastLayout = {
-  web: { x: 240, y: 86, width: 1000, height: 800 },
+  web: { x: 240, y: 120, width: 1000, height: 800 },
   gemini: { x: 1000, y: 86, width: 440, height: 800 }
 };
 
@@ -269,7 +270,6 @@ function decodeHtmlEntities(str) {
 function parseWowheadTooltipHtml(html, expectedItemName) {
   if (!html) return { ilvl: null, slot: "", stats: [], enchantText: "" };
 
-  // Extract explicit enchant span if present (Wowhead renders applied enchants with class="q2" before Durability/Requires)
   let enchantText = "";
   const enchMatches = [...html.matchAll(/<span class="q2">([^<]{3,90})<\/span>/gi)].map(m =>
     decodeHtmlEntities(m[1]).trim()
@@ -281,7 +281,6 @@ function parseWowheadTooltipHtml(html, expectedItemName) {
     }
   }
 
-  // Convert block breaks to newlines and strip HTML tags
   const text = decodeHtmlEntities(
     html
       .replace(/<br\s*\/?>/gi, "\n")
@@ -314,13 +313,11 @@ function parseWowheadTooltipHtml(html, expectedItemName) {
       continue;
     }
 
-    // Skip noise lines
     if (/^(Binds when|Unique|Requires Level|Durability|Sell Price|Classes:|Races:|Item Level|\d+\s+Armor$|Cloth$|Leather$|Mail$|Plate$|\d+\s*-\s*\d+\s+Damage|Speed\s+\d|\([\d.]+\s+damage per second\)|"[^"]+"$)/i.test(line)) {
       continue;
     }
 
-    // Keep primary stats, resistances, Equip/Use/Set effects
-    if (/^(\+\d+|\-\d+|Equip:|Use:|Chance on hit:|Set:|\(\d\)\s*Set:)/i.test(line)) {
+    if (/^(\+\d+|-\d+|Equip:|Use:|Chance on hit:|Set:|\(\d\)\s*Set:)/i.test(line)) {
       if (!stats.includes(line)) stats.push(line);
     }
   }
@@ -334,7 +331,6 @@ async function resolveSingleItem(itemId, enchantId, cache) {
   const cachedBase = cache.items[idKey];
   const cachedEnch = enchKey ? (cache.enchants[enchKey] || KNOWN_ENCHANTS[enchKey] || "") : "";
 
-  // If we already have base item cached AND either no enchant or enchant is already known, return immediately!
   if (cachedBase && (!enchKey || cachedEnch)) {
     return {
       id: Number(itemId),
@@ -385,7 +381,6 @@ async function resolveSingleItem(itemId, enchantId, cache) {
     }
   } catch (_) {}
 
-  // Fallback if Wowhead timed out or returned non-200
   return {
     id: Number(itemId),
     name: cachedBase ? cachedBase.name : "",
@@ -403,7 +398,6 @@ async function resolveItemBatch(entries) {
   const list = Array.isArray(entries) ? entries : [];
   const results = {};
 
-  // Deduplicate requests by (id, enchantId)
   const uniqueTasks = [];
   const seen = new Set();
   for (const e of list) {
@@ -417,7 +411,6 @@ async function resolveItemBatch(entries) {
     }
   }
 
-  // Run with bounded concurrency (6 concurrent HTTPS lookups)
   const CONCURRENCY = 6;
   let cursor = 0;
   async function worker() {
@@ -435,7 +428,7 @@ async function resolveItemBatch(entries) {
 }
 
 // ==============================================================================
-// Adblocker & Browser Session Management
+// Adblocker & Persistent Multi-Tab WebContentsView Pool
 // ==============================================================================
 function isAuthPopupUrl(url) {
   return /accounts\.google\.com|battle\.net|blizzard\.com\/oauth|discord\.com\/oauth2|login\.live\.com|appleid\.apple\.com/i.test(
@@ -463,17 +456,78 @@ function shouldBlockUrl(urlStr) {
   return false;
 }
 
+function getActiveTab() {
+  if (!activeTabId) return null;
+  return webTabs.get(activeTabId) || null;
+}
+
+function getActiveWebView() {
+  const tab = getActiveTab();
+  return tab ? tab.view : null;
+}
+
+function serializeTabs() {
+  return [...webTabs.values()].map(t => ({
+    id: t.id,
+    url: t.url || "",
+    title: t.title || t.label || t.url || "Tab",
+    label: t.label || "",
+    isSubTab: !!t.isSubTab,
+    isLoading: !!t.isLoading,
+    isActive: t.id === activeTabId
+  }));
+}
+
+function sendTabsState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send("web:tabs-changed", {
+    activeTabId,
+    tabs: serializeTabs()
+  });
+}
+
+function sendWebState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const tab = getActiveTab();
+  if (!tab || !tab.view || tab.view.webContents.isDestroyed()) {
+    mainWindow.webContents.send("web:updated", {
+      tabId: null,
+      url: "",
+      title: "",
+      canGoBack: false,
+      canGoForward: false,
+      isLoading: false
+    });
+    return;
+  }
+  const wc = tab.view.webContents;
+  mainWindow.webContents.send("web:updated", {
+    tabId: tab.id,
+    url: wc.getURL() || tab.url || "",
+    title: wc.getTitle() || tab.title || "",
+    canGoBack: wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack(),
+    canGoForward: wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward(),
+    isLoading: wc.isLoading()
+  });
+}
+
 function applyViewBounds() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const content = mainWindow.contentView;
 
   const showWeb = webVisible && !viewsSuspended && lastLayout.web.width > 10 && lastLayout.web.height > 10;
-  if (webView) {
-    if (showWeb) {
-      if (!content.children.includes(webView)) content.addChildView(webView);
-      webView.setBounds(lastLayout.web);
-    } else if (content.children.includes(webView)) {
-      content.removeChildView(webView);
+  const activeView = getActiveWebView();
+
+  // Detach all non-active web views (keeps their WebContents & DOM alive in memory!)
+  for (const tab of webTabs.values()) {
+    if (!tab.view) continue;
+    const isTarget = showWeb && tab.view === activeView;
+    const isAttached = content.children.includes(tab.view);
+    if (isTarget) {
+      if (!isAttached) content.addChildView(tab.view);
+      tab.view.setBounds(lastLayout.web);
+    } else if (isAttached) {
+      content.removeChildView(tab.view);
     }
   }
 
@@ -486,18 +540,6 @@ function applyViewBounds() {
       content.removeChildView(geminiView);
     }
   }
-}
-
-function sendWebState() {
-  if (!mainWindow || mainWindow.isDestroyed() || !webView) return;
-  const wc = webView.webContents;
-  mainWindow.webContents.send("web:updated", {
-    url: wc.getURL(),
-    title: wc.getTitle(),
-    canGoBack: wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack(),
-    canGoForward: wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward(),
-    isLoading: wc.isLoading()
-  });
 }
 
 function setupSession(ses) {
@@ -518,8 +560,126 @@ function setupSession(ses) {
   });
 }
 
-function attachWebViewEvents(view, isGemini) {
-  const wc = view.webContents;
+function wireShortcutsOnWebContents(wc) {
+  wc.on("before-input-event", (event, input) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (input.type !== "keyDown") return;
+    const key = (input.key || "").toLowerCase();
+    if (input.control && key === "g") {
+      event.preventDefault();
+      mainWindow.webContents.send("app:shortcut", "toggle-gemini");
+    } else if (input.control && key === "l") {
+      event.preventDefault();
+      mainWindow.webContents.send("app:shortcut", "focus-omnibar");
+    } else if (input.control && input.shift && key === "s") {
+      event.preventDefault();
+      mainWindow.webContents.send("app:shortcut", "clip-page");
+    } else if (input.control && key === "w") {
+      const tab = getActiveTab();
+      if (tab && tab.isSubTab) {
+        event.preventDefault();
+        closeTabById(tab.id);
+      }
+    } else if (input.control && key === "t") {
+      event.preventDefault();
+      openSubTab("https://www.wowhead.com/forever", "New Tab");
+      mainWindow.webContents.send("app:shortcut", "focus-web");
+    }
+  });
+}
+
+function createOrSelectTab({ tabId, url, label, isSubTab = false, forceNavigate = false }) {
+  const id = tabId || `sub_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+  let tab = webTabs.get(id);
+
+  if (tab && tab.view && !tab.view.webContents.isDestroyed()) {
+    activeTabId = id;
+    tab.lastActiveAt = Date.now();
+    if (label && !tab.isSubTab) tab.label = label;
+    if (forceNavigate && url) {
+      tab.url = url;
+      tab.view.webContents.loadURL(url);
+    }
+    applyViewBounds();
+    sendTabsState();
+    sendWebState();
+    return { tabId: id, created: false };
+  }
+
+  const targetUrl = url || "https://www.wowhead.com/forever";
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: SESSION_PARTITION,
+      contextIsolation: true,
+      sandbox: true
+    }
+  });
+
+  tab = {
+    id,
+    view,
+    url: targetUrl,
+    title: label || targetUrl,
+    label: label || "",
+    isSubTab: !!isSubTab,
+    pinnedUrl: targetUrl,
+    isLoading: true,
+    canGoBack: false,
+    canGoForward: false,
+    lastActiveAt: Date.now()
+  };
+  webTabs.set(id, tab);
+  activeTabId = id;
+
+  attachWebTabEvents(tab);
+  view.webContents.loadURL(targetUrl);
+
+  applyViewBounds();
+  sendTabsState();
+  sendWebState();
+  return { tabId: id, created: true };
+}
+
+function openSubTab(url, label = "") {
+  const id = `sub_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+  return createOrSelectTab({ tabId: id, url, label, isSubTab: true, forceNavigate: false });
+}
+
+function closeTabById(tabId) {
+  const tab = webTabs.get(tabId);
+  if (!tab) return { ok: false };
+
+  if (mainWindow && !mainWindow.isDestroyed() && tab.view) {
+    const content = mainWindow.contentView;
+    if (content.children.includes(tab.view)) {
+      content.removeChildView(tab.view);
+    }
+  }
+  if (tab.view && tab.view.webContents && !tab.view.webContents.isDestroyed()) {
+    try { tab.view.webContents.close(); } catch (_) {}
+  }
+  webTabs.delete(tabId);
+
+  if (activeTabId === tabId) {
+    // Switch to most recently active remaining tab
+    let nextTab = null;
+    for (const cand of webTabs.values()) {
+      if (!nextTab || (cand.lastActiveAt || 0) > (nextTab.lastActiveAt || 0)) {
+        nextTab = cand;
+      }
+    }
+    activeTabId = nextTab ? nextTab.id : null;
+  }
+
+  applyViewBounds();
+  sendTabsState();
+  sendWebState();
+  return { ok: true, activeTabId };
+}
+
+function attachWebTabEvents(tab) {
+  const wc = tab.view.webContents;
+  wireShortcutsOnWebContents(wc);
 
   wc.setWindowOpenHandler(({ url }) => {
     if (isAuthPopupUrl(url)) {
@@ -530,45 +690,77 @@ function attachWebViewEvents(view, isGemini) {
           height: 700,
           autoHideMenuBar: true,
           webPreferences: {
-            partition: isGemini ? GEMINI_PARTITION : SESSION_PARTITION,
+            partition: SESSION_PARTITION,
             contextIsolation: true
           }
         }
       };
     }
-    if (!isGemini) {
-      wc.loadURL(url);
-      return { action: "deny" };
-    }
-    if (webView) {
-      webView.webContents.loadURL(url);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("app:shortcut", "focus-web");
-      }
+    // Open target="_blank" / Ctrl+Click / Middle-Click in a new sub-tab so the current site stays intact!
+    openSubTab(url, "");
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("app:shortcut", "focus-web");
     }
     return { action: "deny" };
   });
 
-  if (!isGemini) {
-    wc.on("dom-ready", () => {
-      const url = wc.getURL() || "";
-      if (/wowhead\.com|icy-veins\.com|zockify\.com|method\.gg|mobalytics\.gg|foreverchanges\.pro/i.test(url)) {
-        wc.insertCSS(`
-          .blocks-ad, .ad-wrapper, .video-ad-container, [id*="playwire"],
-          [class*="playwire"], [id*="nitropay"], [data-pw-desk], .sidebar-ad,
-          .fixed-footer-ad, .sticky-ad, #ad-leaderboard, .ad-container {
-            display: none !important;
-          }
-        `).catch(() => {});
-      }
-    });
+  wc.on("dom-ready", () => {
+    const url = wc.getURL() || "";
+    if (/wowhead\.com|icy-veins\.com|zockify\.com|method\.gg|mobalytics\.gg|foreverchanges\.pro/i.test(url)) {
+      wc.insertCSS(`
+        .blocks-ad, .ad-wrapper, .video-ad-container, [id*="playwire"],
+        [class*="playwire"], [id*="nitropay"], [data-pw-desk], .sidebar-ad,
+        .fixed-footer-ad, .sticky-ad, #ad-leaderboard, .ad-container {
+          display: none !important;
+        }
+      `).catch(() => {});
+    }
+  });
 
-    wc.on("did-start-loading", sendWebState);
-    wc.on("did-stop-loading", sendWebState);
-    wc.on("did-navigate", sendWebState);
-    wc.on("did-navigate-in-page", sendWebState);
-    wc.on("page-title-updated", sendWebState);
+  function syncTabMeta() {
+    if (wc.isDestroyed()) return;
+    tab.url = wc.getURL() || tab.url;
+    tab.title = wc.getTitle() || tab.label || tab.url;
+    tab.isLoading = wc.isLoading();
+    tab.canGoBack = wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack();
+    tab.canGoForward = wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward();
+    sendTabsState();
+    if (tab.id === activeTabId) sendWebState();
   }
+
+  wc.on("did-start-loading", syncTabMeta);
+  wc.on("did-stop-loading", syncTabMeta);
+  wc.on("did-navigate", syncTabMeta);
+  wc.on("did-navigate-in-page", syncTabMeta);
+  wc.on("page-title-updated", syncTabMeta);
+}
+
+function attachGeminiViewEvents(view) {
+  const wc = view.webContents;
+  wireShortcutsOnWebContents(wc);
+
+  wc.setWindowOpenHandler(({ url }) => {
+    if (isAuthPopupUrl(url)) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 540,
+          height: 700,
+          autoHideMenuBar: true,
+          webPreferences: {
+            partition: GEMINI_PARTITION,
+            contextIsolation: true
+          }
+        }
+      };
+    }
+    // Links clicked inside Gemini open in a fresh sub-tab so pinned sites aren't overwritten
+    openSubTab(url, "");
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("app:shortcut", "focus-web");
+    }
+    return { action: "deny" };
+  });
 }
 
 function createWindow() {
@@ -591,15 +783,6 @@ function createWindow() {
     }
   });
 
-  webView = new WebContentsView({
-    webPreferences: {
-      partition: SESSION_PARTITION,
-      contextIsolation: true,
-      sandbox: true
-    }
-  });
-  attachWebViewEvents(webView, false);
-
   // Dedicated clean session for Gemini with untouched Electron UA & zero interception
   geminiView = new WebContentsView({
     webPreferences: {
@@ -608,27 +791,15 @@ function createWindow() {
       sandbox: true
     }
   });
-  attachWebViewEvents(geminiView, true);
+  attachGeminiViewEvents(geminiView);
 
   mainWindow.loadFile(path.join(APP_DIR, "renderer", "index.html"));
-  webView.webContents.loadURL("https://www.wowhead.com/forever");
-
-  mainWindow.webContents.on("before-input-event", (event, input) => {
-    if (input.control && input.key.toLowerCase() === "g") {
-      event.preventDefault();
-      mainWindow.webContents.send("app:shortcut", "toggle-gemini");
-    } else if (input.control && input.key.toLowerCase() === "l") {
-      event.preventDefault();
-      mainWindow.webContents.send("app:shortcut", "focus-omnibar");
-    } else if (input.control && input.shift && input.key.toLowerCase() === "s") {
-      event.preventDefault();
-      mainWindow.webContents.send("app:shortcut", "clip-page");
-    }
-  });
+  wireShortcutsOnWebContents(mainWindow.webContents);
 
   mainWindow.on("closed", () => {
+    webTabs.clear();
+    activeTabId = null;
     mainWindow = null;
-    webView = null;
     geminiView = null;
   });
 }
@@ -806,26 +977,49 @@ ipcMain.handle("state:load", () => readSaveFile());
 ipcMain.handle("state:save", (_e, data) => ({ ok: true, savedAt: writeSaveFile(data) }));
 ipcMain.handle("items:resolve-batch", (_e, entries) => resolveItemBatch(entries));
 
+// Persistent Multi-Tab IPC
+ipcMain.handle("web:select-tab", (_e, opts) => createOrSelectTab(opts || {}));
+ipcMain.handle("web:open-subtab", (_e, opts) => {
+  const o = opts || {};
+  return openSubTab(o.url || "https://www.wowhead.com/forever", o.label || "");
+});
+ipcMain.handle("web:close-tab", (_e, tabId) => closeTabById(tabId));
+ipcMain.handle("web:reset-tab", (_e, payload) => {
+  const { tabId, url } = payload || {};
+  if (!tabId || !url) return { ok: false };
+  return createOrSelectTab({ tabId, url, isSubTab: false, forceNavigate: true });
+});
+ipcMain.handle("web:get-tabs", () => ({ activeTabId, tabs: serializeTabs() }));
+
 ipcMain.handle("web:navigate", (_e, url) => {
-  if (webView) webView.webContents.loadURL(url);
+  const active = getActiveTab();
+  if (active && active.view && !active.view.webContents.isDestroyed()) {
+    active.url = url;
+    active.view.webContents.loadURL(url);
+  } else {
+    openSubTab(url, "");
+  }
 });
 
 ipcMain.handle("web:back", () => {
-  if (!webView) return;
-  const wc = webView.webContents;
+  const v = getActiveWebView();
+  if (!v) return;
+  const wc = v.webContents;
   if (wc.navigationHistory && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
   else if (wc.canGoBack()) wc.goBack();
 });
 
 ipcMain.handle("web:forward", () => {
-  if (!webView) return;
-  const wc = webView.webContents;
+  const v = getActiveWebView();
+  if (!v) return;
+  const wc = v.webContents;
   if (wc.navigationHistory && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
   else if (wc.canGoForward()) wc.goForward();
 });
 
 ipcMain.handle("web:reload", () => {
-  if (webView) webView.webContents.reload();
+  const v = getActiveWebView();
+  if (v) v.webContents.reload();
 });
 
 ipcMain.handle("web:set-visible", (_e, visible) => {
@@ -834,8 +1028,9 @@ ipcMain.handle("web:set-visible", (_e, visible) => {
 });
 
 ipcMain.handle("web:clip-current", async () => {
-  if (!webView) return null;
-  const wc = webView.webContents;
+  const v = getActiveWebView();
+  if (!v) return null;
+  const wc = v.webContents;
   let url = wc.getURL() || "";
   let title = wc.getTitle() || url;
   let extraNote = "";
@@ -859,8 +1054,9 @@ ipcMain.handle("web:clip-current", async () => {
 });
 
 ipcMain.handle("web:get-context", async () => {
-  if (!webView) return null;
-  const wc = webView.webContents;
+  const v = getActiveWebView();
+  if (!v) return null;
+  const wc = v.webContents;
   const url = wc.getURL() || "";
   const title = wc.getTitle() || url;
   let result = { snippet: "", mode: "page", charCount: 0, pixCount: 0 };
@@ -871,14 +1067,12 @@ ipcMain.handle("web:get-context", async () => {
       const isMythicSim = host.includes('mythicsim.com');
       const MAX_CHARS = isMythicSim ? 12000 : 8500;
 
-      // 1. If the user highlighted specific text, send that exact selection!
       const sel = (window.getSelection && window.getSelection().toString() || '').trim();
       if (sel.length >= 25) {
         const cleanSel = sel.replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').slice(0, MAX_CHARS);
         return { snippet: cleanSel, mode: 'selection', charCount: cleanSel.length, pixCount: 0 };
       }
 
-      // Helper: serialize tables cleanly into pipe-delimited rows (optional includeHidden for collapsed accordions)
       function extractTableRows(root, includeHidden = false) {
         const tables = [...root.querySelectorAll('table')];
         const allRows = [];
@@ -900,11 +1094,6 @@ ipcMain.handle("web:get-context", async () => {
       const root = document.querySelector('main, article, .guide-body, .text, #main-contents') || document.body;
       if (!root) return { snippet: '', mode: 'page', charCount: 0, pixCount: 0 };
 
-      // 2. MythicSim-aware smart extractor:
-      //    - Strips methodology & FAQ boilerplate
-      //    - Scans the ENTIRE DOM (even past truncation & inside collapsed sections) for Pix Xizzix / Vendor rows
-      //      and pins them right beneath SIM SUMMARY so Real gear deltas are never truncated!
-      //    - Avoids duplicating table + raw text dumps so far more ranked rows fit in the 12,000-char budget
       if (isMythicSim) {
         const rawText = (root.innerText || '').replace(/\\r/g, '');
         const lines = rawText
@@ -913,8 +1102,6 @@ ipcMain.handle("web:get-context", async () => {
           .filter(Boolean);
 
         const BOILERPLATE_RE = /^(How the healing sim works|How the sim works|Every heal lands on a target|Shields count in full|Prayer of Mending and Chain Heal|Those rates are an estimate|Your HPS is what your mana|Burst HPS, experimental|The shares come from level|Simmed at level 60|A ring or trinket shows|Your picks held|A quick estimate picked|Crafted, reputation, PvP|Each row names the standing|Items marked Classic data|Runs on the MythicSim Rust engine|What do I paste|Where do I get the MythicSim|What does the sim assume|Edit and re-sim|Share$|Experimental\\.?$)/i;
-
-        // Matches Pix Xizzix vendor tag (all classes) + specific caster/healer Real items
         const PIX_RE = /(Pix Xizzix|Undermine Real|Serenity Field|Weakness Analyzer|Blessed Band of Light|Channeler'?s Ring|Drape of Recovery|Arcanoweave Cloak|Penitent'?s Cinch|Magician'?s Cord)/i;
 
         const summaryLines = [];
@@ -924,20 +1111,16 @@ ipcMain.handle("web:get-context", async () => {
 
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
-
           if (/^(Rank by (HPS|DPS) gain|By source|By slot|Best Enchants|Top Gear|Best Gear results|Upgrade|Source\\s+Item)/i.test(line)) {
             inResults = true;
           }
-
           if (BOILERPLATE_RE.test(line)) {
             seenBoilerplate = true;
             continue;
           }
-
           if (!inResults && seenBoilerplate && line.length > 140 && !/[+-]\\d+(\\.\\d+)?\\s*(HPS|DPS|%)/i.test(line)) {
             continue;
           }
-
           if (!inResults) {
             if (summaryLines.length < 18 || /[+-]\\d+(\\.\\d+)?\\s*(HPS|DPS|%)|Equipped (HPS|DPS)|Burst HPS|Droptimizer/i.test(line)) {
               summaryLines.push(line);
@@ -947,11 +1130,9 @@ ipcMain.handle("web:get-context", async () => {
           }
         }
 
-        // Pull structured table rows (visible + hidden/collapsed)
         const visibleTableRows = extractTableRows(root, false);
         const allTableRows = extractTableRows(root, true);
 
-        // Extract every Pix Xizzix / Undermine Real row anywhere on the page before truncation!
         const pixSeen = new Set();
         const pixRows = [];
         function addPixRow(str) {
@@ -964,18 +1145,15 @@ ipcMain.handle("web:get-context", async () => {
           }
         }
 
-        // 2a. Check all HTML table rows (including inside collapsed <details> / hidden sections)
         for (const row of allTableRows) {
           if (PIX_RE.test(row)) addPixRow(row);
         }
 
-        // 2b. Check card/div/list row containers in the DOM (MythicSim Droptimizer often renders flex/grid rows instead of <table>)
         if (pixRows.length === 0) {
           const rowCandidates = [...root.querySelectorAll('li, [role="row"], details, tr, a')];
           for (const el of rowCandidates) {
             const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
             if (txt.length >= 6 && txt.length <= 260 && PIX_RE.test(txt)) {
-              // If it's just an <a> with the item name, grab its immediate parent row so HPS/DPS delta stays attached
               if (el.tagName === 'A' && el.parentElement) {
                 const pTxt = (el.parentElement.innerText || el.parentElement.textContent || '').replace(/\\s+/g, ' ').trim();
                 if (pTxt.length <= 260) {
@@ -988,7 +1166,6 @@ ipcMain.handle("web:get-context", async () => {
           }
         }
 
-        // 2c. Final fallback: scan resultLines with +/-2 line context window so multi-line cards keep their +HPS/+% numbers
         if (pixRows.length === 0 && resultLines.length) {
           for (let i = 0; i < resultLines.length; i++) {
             if (PIX_RE.test(resultLines[i])) {
@@ -1003,14 +1180,12 @@ ipcMain.handle("web:get-context", async () => {
         if (summaryLines.length) {
           bodyParts.push('--- SIM SUMMARY ---\\n' + summaryLines.slice(0, 22).join('\\n'));
         }
-
         if (pixRows.length > 0) {
           bodyParts.push('--- PIX XIZZIX / UNDERMINE REAL ITEMS IN THIS SIM ---\\n' + pixRows.slice(0, 25).join('\\n'));
         } else {
           bodyParts.push('--- PIX XIZZIX / UNDERMINE REAL ITEMS IN THIS SIM ---\\n(None found in DOM — either Vendor / Quest & World sources were unchecked in Droptimizer, the Vendor group is unmounted until expanded, or no Pix Xizzix items ranked as upgrades.)');
         }
 
-        // Choose ONE primary ranked dump (table OR lines — never duplicate both!)
         const tableDump = visibleTableRows.join('\\n');
         const linesDump = resultLines.join('\\n');
         const primaryDump = (tableDump.length >= 200 && tableDump.length >= linesDump.length * 0.6)
@@ -1029,7 +1204,6 @@ ipcMain.handle("web:get-context", async () => {
         return { snippet: out, mode: 'mythicsim', charCount: out.length, pixCount: pixRows.length };
       }
 
-      // 3. General webpage extractor (preserves newlines & strips nav/footer clutter)
       const clone = root.cloneNode(true);
       clone.querySelectorAll('script, style, noscript, nav, footer, .sidebar, .ad-wrapper, .blocks-ad, [role="navigation"]').forEach(el => el.remove());
 
@@ -1112,7 +1286,6 @@ ipcMain.handle("gemini:capture-response", async () => {
 
   try {
     const res = await wc.executeJavaScript(`(() => {
-      // Find the latest assistant response container in Gemini's live web UI
       const containerSelectors = [
         'model-response',
         'message-content.model-response-text',
@@ -1135,7 +1308,6 @@ ipcMain.handle("gemini:capture-response", async () => {
         .map(el => (el.innerText || el.textContent || '').trim())
         .filter(txt => txt.length > 20);
 
-      // Clean readable text of latest assistant response
       let rawText = '';
       if (latestEl) {
         const clone = latestEl.cloneNode(true);
@@ -1145,7 +1317,6 @@ ipcMain.handle("gemini:capture-response", async () => {
         rawText = (document.body.innerText || '').replace(/\\r/g, '').trim().slice(-12000);
       }
 
-      // Also scan document-wide <pre>/<code> in case Gemini nested the code block outside the matched wrapper
       const allPageCodeBlocks = [...document.querySelectorAll('pre, code')]
         .map(el => (el.innerText || el.textContent || '').trim())
         .filter(txt => txt.includes('"steps"') && txt.includes('{') && txt.includes('}'));
@@ -1217,7 +1388,6 @@ ipcMain.handle("clipboard:write", (_e, text) => {
   clipboard.writeText(String(text || ""));
   return true;
 });
-
 
 // ==============================================================================
 // WoW: Forever Companion Addon Installer & SavedVariables Auto-Sync Watcher

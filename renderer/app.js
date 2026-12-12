@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.3.3";
+const RENDERER_VERSION = "1.4.0";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -46,7 +46,6 @@ const DEFAULT_SITES = [
   { id: "site_yt", icon: "▶️", label: "YouTube", url: "https://www.youtube.com/" }
 ];
 
-// Dynamic Ground-Truth Anchor injected into AI prompts (auto-pipes equipped & owned items to block duplicate recommendations)
 const PIX_XIZZIX_CASTER_ITEMS = [
   { id: 272439, name: "Serenity Field", role: "Holy BiS" },
   { id: 272438, name: "Weakness Analyzer", role: "Shadow/Dual" },
@@ -84,7 +83,6 @@ function collectOwnedCharacterItems() {
     }
   }
 
-  // Prioritize active loadout first, then remaining loadouts, then unique bag items
   const activeKey = c.activeLoadout || "holy";
   const order = [activeKey, ...["holy", "shadow", "fr"].filter(k => k !== activeKey)];
   order.forEach(lk => {
@@ -125,8 +123,6 @@ function buildForeverRulesAnchor() {
   return lines.join("\n");
 }
 
-
-// Compact equipped enchant audit block injected into MythicSim Droptimizer prompts
 function buildCurrentEnchantsAuditBlock(specHint) {
   const sp = specHint === "shadow" ? "shadow" : "holy";
   const c = (state && state.character) || {};
@@ -163,7 +159,6 @@ function buildCurrentEnchantsAuditBlock(specHint) {
   ].join("\n");
 }
 
-// Structured JSON footer appended to MythicSim & Gear Review prompts so Gemini's output saves cleanly into Upgrade Route
 function buildRouteJsonInstruction(specHint, includeEnchants = true) {
   const sp = specHint === "shadow" ? "shadow" : "holy";
   const enchHint = includeEnchants
@@ -838,6 +833,8 @@ function defaultState() {
 
 let state = defaultState();
 let currentWebUrl = "https://www.wowhead.com/forever";
+let openTabs = [];
+let activeTabId = null;
 let blockedAds = 0;
 let editingSlotId = null;
 let watchFilter = "open";
@@ -1096,7 +1093,6 @@ function selectReviewPreset(preset, btn) {
 async function submitGearReviewPrompt() {
   closeAllModals();
 
-  // Auto-resolve any unresolved item IDs first so Gemini never sees raw "Item #254137"
   const c = state.character || {};
   const needsResolve = ["holy", "shadow"].some(lk =>
     Object.values((c.loadouts && c.loadouts[lk]) || {}).some(it => it && it.id && (!it.name || /^Item #\d+$/i.test(it.name) || !it.stats || !it.stats.length))
@@ -1152,7 +1148,6 @@ async function askGeminiAboutCurrentPage() {
   const c = state.character || {};
   const isSelection = ctx.mode === "selection";
 
-  // Ensure equipped item names & enchant names are resolved before injecting ALREADY OWNED / Enchants Audit
   if (isWowSite) {
     const needsResolve = ["holy", "shadow", "fr"].some(lk =>
       Object.values((c.loadouts && c.loadouts[lk]) || {}).some(it =>
@@ -1249,14 +1244,13 @@ function launchMythicSimWithCopy() {
 /* ============================================================================
    TRANSMUTE COOLDOWN TRACKER
    ============================================================================ */
-const WOW_UINT32_MS = 4294967296; // 2^32 ms (~49d 17h 2m 47s) WoW GetTime() wraparound
+const WOW_UINT32_MS = 4294967296;
 
 function sanitizeReadyAtMs(readyAtMs, maxHours) {
   let ts = Number(readyAtMs) || 0;
   if (!ts) return 0;
   const now = Date.now();
   const maxMs = maxHours * 3600000;
-  // Auto-unwrap any 32-bit GetSpellCooldown wraparound (fixes 50-day bug immediately!)
   if (ts - now > maxMs && ts - now > (WOW_UINT32_MS - 72 * 3600000)) {
     ts -= WOW_UINT32_MS;
   }
@@ -1330,7 +1324,6 @@ function applyWowHubSyncPayload(data, isAuto = false) {
 
   if (data.charName && !state.character.name) state.character.name = data.charName;
   if (typeof data.gold === "number" && data.gold >= 0) {
-    // Only overwrite non-zero gold with 0 if the addon explicitly verified it during live gameplay (not session teardown)
     if (data.gold > 0 || data.goldVerified === true || !state.character.gold) {
       state.character.gold = data.gold;
     }
@@ -1432,7 +1425,6 @@ function updateTransmuteUI() {
   const xm = state.transmutes || { greaterReadyAt: 0, greaterType: "", lesserReadyAt: 0 };
   const now = Date.now();
 
-  // Greater
   const gDiff = (xm.greaterReadyAt || 0) - now;
   const gBox = document.getElementById("greaterXmuteBox");
   const gTimer = document.getElementById("greaterXmuteTimer");
@@ -1459,7 +1451,6 @@ function updateTransmuteUI() {
     if (chipTxt) chipTxt.textContent = formatDiff(gDiff);
   }
 
-  // Lesser
   const lDiff = (xm.lesserReadyAt || 0) - now;
   const lBox = document.getElementById("lesserXmuteBox");
   const lTimer = document.getElementById("lesserXmuteTimer");
@@ -1486,15 +1477,14 @@ function formatDiff(ms) {
   return d > 0 ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`;
 }
 
-// Compute WoW: Forever Darkmoon Faire window for a given (year, monthIndex 0..11) in PST (UTC-8)
 function computeDmfMonth(year, monthIndex) {
-  const firstDayUtc = Date.UTC(year, monthIndex, 1, 8, 0, 0); // 1st of month 00:00 PST
-  const firstDow = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay(); // 0=Sun..5=Fri
+  const firstDayUtc = Date.UTC(year, monthIndex, 1, 8, 0, 0);
+  const firstDow = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay();
   const daysToFri = (5 - firstDow + 7) % 7;
   const setupMs = firstDayUtc + daysToFri * 86400000;
-  const openMs = setupMs + 3 * 86400000; // Monday 00:00 PST
-  const lastSunMs = setupMs + 9 * 86400000; // Sunday
-  const closeMs = setupMs + 10 * 86400000 + 4 * 3600000; // Following Monday 04:00 AM PST
+  const openMs = setupMs + 3 * 86400000;
+  const lastSunMs = setupMs + 9 * 86400000;
+  const closeMs = setupMs + 10 * 86400000 + 4 * 3600000;
   const location = ((year * 12 + monthIndex) % 2 === 1) ? "Mulgore" : "Elwynn Forest";
   return { year, monthIndex, location, setupMs, openMs, lastSunMs, closeMs };
 }
@@ -1543,12 +1533,10 @@ function updateResetTimers() {
   document.getElementById("dailyResetTimer").textContent = formatDiff(nextDaily - now);
   document.getElementById("weeklyResetTimer").textContent = formatDiff(nextWeekly - now);
 
-  // Weekly In Demand hint on bar
   const wq = state.weeklyQuests || { inDemandRotation: "elven", inDemand: false };
   const rot = IN_DEMAND_ROTATIONS[wq.inDemandRotation] || IN_DEMAND_ROTATIONS.elven;
   document.getElementById("weeklyQuestHint").textContent = wq.inDemand ? "· ✓" : `· ${rot.short}`;
 
-  // DMF Chip
   const dmf = getDmfStatus(nowMs);
   const dmfBtn = document.getElementById("dmfChipBtn");
   const dmfTxt = document.getElementById("dmfChipText");
@@ -1595,7 +1583,6 @@ function renderResetModalContent() {
     </ul>
   `;
 
-  // Weekly raid summary from live bossKills
   const kills = state.bossKills || {};
   const bdKilled = RAIDS.barrow.bosses.filter(b => kills[b.id]).length;
   const hsKilled = RAIDS.hyjal.bosses.filter(b => kills[b.id]).length;
@@ -1615,7 +1602,6 @@ function renderResetModalContent() {
     </div>
   `;
 
-  // Darkmoon Faire Banner & 5-Month Table
   const dmf = getDmfStatus(Date.now());
   const banner = document.getElementById("dmfStatusBanner");
   banner.classList.toggle("live", dmf.phase === "open");
@@ -1672,12 +1658,14 @@ function toggleWeeklyCheck(key, val) {
 }
 
 /* ============================================================================
-   MODE SWITCHING, SITES & OMNIBAR
+   PERSISTENT MULTI-TAB BROWSER, MODE SWITCHING, SITES & OMNIBAR (v1.4.0)
    ============================================================================ */
 function switchMode(mode) {
   state.activeMode = mode;
   const isWeb = mode === "web";
 
+  const tabBar = document.getElementById("browserTabBar");
+  if (tabBar) tabBar.style.display = isWeb ? "flex" : "none";
   document.getElementById("webViewport").style.display = isWeb ? "flex" : "none";
   ["character", "route", "raid", "watchlist", "macros"].forEach(id => {
     document.getElementById(`panel-${id}`).classList.toggle("active", mode === id);
@@ -1685,6 +1673,7 @@ function switchMode(mode) {
   });
 
   renderPinnedSites();
+  renderBrowserTabs();
   window.wowHub.setWebVisible(isWeb);
   setTimeout(pushLayoutBounds, 20);
   if (mode === "character") setTimeout(refreshWowhead, 60);
@@ -1692,15 +1681,123 @@ function switchMode(mode) {
   scheduleSave();
 }
 
-function openSite(url, siteId = null) {
+function openSite(url, siteId = null, opts = {}) {
   if (!url) return;
   if (!/^https?:\/\//i.test(url)) url = "https://" + url;
-  state.activeSiteId = siteId;
+
   state.lastUrl = url;
   currentWebUrl = url;
   document.getElementById("omniInput").value = url;
+
+  if (siteId) {
+    const pinned = (state.pinnedSites || []).find(s => s.id === siteId);
+    state.activeSiteId = siteId;
+    switchMode("web");
+    window.wowHub.selectTab({
+      tabId: siteId,
+      url: url,
+      label: (pinned && pinned.label) || opts.label || "",
+      isSubTab: false,
+      forceNavigate: !!opts.forceNavigate
+    });
+    return;
+  }
+
+  if (opts.inActiveTab && activeTabId) {
+    switchMode("web");
+    window.wowHub.navigate(url);
+    return;
+  }
+
+  // Open non-pinned links (Wowhead item lookups, Watchlist, Raid guides) in a fresh sub-tab
+  // so your open Wowhead/Zockify/MythicSim tabs stay untouched!
+  state.activeSiteId = null;
   switchMode("web");
-  window.wowHub.navigate(url);
+  window.wowHub.openSubTab({ url, label: opts.label || "" });
+}
+
+function selectBrowserTab(tabId) {
+  const pinned = (state.pinnedSites || []).find(s => s.id === tabId);
+  state.activeSiteId = pinned ? pinned.id : null;
+  switchMode("web");
+  window.wowHub.selectTab({ tabId });
+}
+
+function closeBrowserTab(tabId, ev) {
+  if (ev) ev.stopPropagation();
+  window.wowHub.closeTab(tabId);
+}
+
+function resetPinnedSiteTab(siteId, ev) {
+  if (ev) ev.stopPropagation();
+  const site = (state.pinnedSites || []).find(s => s.id === siteId);
+  if (!site) return;
+  state.activeSiteId = site.id;
+  switchMode("web");
+  window.wowHub.resetTab(site.id, site.url);
+  showToast(`🏠 Reset "${site.label}" to home page`);
+}
+
+function openNewBlankSubTab() {
+  state.activeSiteId = null;
+  switchMode("web");
+  window.wowHub.openSubTab({ url: "https://www.wowhead.com/forever", label: "New Tab" });
+  setTimeout(() => {
+    const el = document.getElementById("omniInput");
+    if (el) { el.focus(); el.select(); }
+  }, 60);
+}
+
+function getTabDisplayIcon(tab) {
+  const pinned = (state.pinnedSites || []).find(s => s.id === tab.id);
+  if (pinned && pinned.icon) return pinned.icon;
+  const u = tab.url || "";
+  if (/wowhead\.com/i.test(u)) return "📘";
+  if (/mythicsim\.com/i.test(u)) return "📊";
+  if (/zockify\.com/i.test(u)) return "✨";
+  if (/youtube\.com|youtu\.be/i.test(u)) return "▶️";
+  if (/reddit\.com/i.test(u)) return "💬";
+  if (/method\.gg/i.test(u)) return "⚔️";
+  return "🌐";
+}
+
+function getTabShortTitle(tab) {
+  const pinned = (state.pinnedSites || []).find(s => s.id === tab.id);
+  let raw = tab.title || (pinned && pinned.label) || tab.label || tab.url || "Tab";
+  raw = raw.replace(/\s*[-–|]\s*(Wowhead|YouTube|Zockify|Method|MythicSim).*$/i, "").trim();
+  if (!raw || /^https?:\/\//i.test(raw)) {
+    if (pinned && pinned.label) return pinned.label;
+    try {
+      return new URL(tab.url).hostname.replace(/^www\./, "");
+    } catch (_) {
+      return "Tab";
+    }
+  }
+  return raw;
+}
+
+function renderBrowserTabs() {
+  const mount = document.getElementById("browserTabsList");
+  if (!mount) return;
+  if (!openTabs.length) {
+    mount.innerHTML = `<span style="font-size:11.5px;color:var(--muted);padding:0 6px;">No open tabs — click any pinned site on the left or +</span>`;
+    return;
+  }
+  mount.innerHTML = openTabs.map(t => {
+    const isActive = t.id === activeTabId;
+    const icon = t.isLoading ? "⏳" : getTabDisplayIcon(t);
+    const title = getTabShortTitle(t);
+    return `
+      <div class="btab ${isActive ? "active" : ""} ${t.isSubTab ? "subtab" : ""}"
+           onclick="selectBrowserTab('${esc(t.id)}')"
+           onauxclick="if(event.button===1){event.preventDefault();closeBrowserTab('${esc(t.id)}', event);}"
+           title="${esc(t.title || t.url)}">
+        <span class="btab-icon">${icon}</span>
+        <span class="btab-title">${esc(title)}</span>
+        <button class="btab-close" onclick="closeBrowserTab('${esc(t.id)}', event)" title="Close tab (frees memory; keeps sidebar pin)">×</button>
+      </div>
+    `;
+  }).join("");
 }
 
 function handleOmnibarSubmit(e) {
@@ -1708,8 +1805,10 @@ function handleOmnibarSubmit(e) {
   const raw = document.getElementById("omniInput").value.trim();
   if (!raw) return;
 
+  const stayInActive = state.activeMode === "web" && !!activeTabId;
+
   if (/^https?:\/\//i.test(raw) || (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(raw) && !raw.includes(" "))) {
-    openSite(raw, null);
+    openSite(raw, null, { inActiveTab: stayInActive });
     return;
   }
 
@@ -1724,20 +1823,26 @@ function handleOmnibarSubmit(e) {
       ? `https://worldofwarcraft.blizzard.com/en-us/forever/us/armory/character/${encodeURIComponent(slug)}`
       : `https://foreverarmoury.com/search?q=${q}`;
   }
-  openSite(target, null);
+  openSite(target, null, { inActiveTab: stayInActive });
 }
 
 function renderPinnedSites() {
   const list = document.getElementById("pinnedSitesList");
+  const loadedSet = new Set(openTabs.map(t => t.id));
   list.innerHTML = (state.pinnedSites || []).map(s => {
-    const active = state.activeMode === "web" && state.activeSiteId === s.id;
+    const isLoaded = loadedSet.has(s.id);
+    const active = state.activeMode === "web" && activeTabId === s.id;
     return `
-      <button class="side-item ${active ? "active" : ""}" onclick="openSite('${esc(s.url)}', '${s.id}')" title="${esc(s.url)}">
+      <button class="side-item ${active ? "active" : ""}" onclick="openSite('${esc(s.url)}', '${s.id}')" title="${esc(s.url)}${isLoaded ? " (Live in background — click to switch without reloading)" : ""}">
         <span class="side-item-left">
           <span>${esc(s.icon || "🌐")}</span>
           <span class="side-item-label">${esc(s.label)}</span>
         </span>
-        <span class="side-del" title="Remove pin" onclick="event.stopPropagation(); removePinnedSite('${s.id}')">×</span>
+        <span class="side-item-right">
+          ${isLoaded ? `<span class="side-home-btn" title="Reset to pinned home URL" onclick="resetPinnedSiteTab('${s.id}', event)">⌂</span>` : ""}
+          ${isLoaded ? `<span class="side-live-dot" title="Open in memory (no reload on switch)"></span>` : ""}
+          <span class="side-del" title="Remove pin" onclick="event.stopPropagation(); removePinnedSite('${s.id}')">×</span>
+        </span>
       </button>
     `;
   }).join("");
@@ -1745,6 +1850,9 @@ function renderPinnedSites() {
 
 function removePinnedSite(id) {
   state.pinnedSites = state.pinnedSites.filter(s => s.id !== id);
+  if (openTabs.some(t => t.id === id)) {
+    window.wowHub.closeTab(id);
+  }
   renderPinnedSites();
   scheduleSave();
   showToast("Removed pinned site.");
@@ -1948,7 +2056,6 @@ function renderCharacter() {
   document.getElementById("charPaperdollWeapons").innerHTML = GEAR_SLOTS.filter(s => s.col === "weapon").map(slotCardHtml).join("");
   document.getElementById("badge-char").textContent = `${filledCount}/${GEAR_SLOTS.length}`;
 
-  // Deduplicated Bag Items View
   const bags = getDeduplicatedBagItems();
   const bagCard = document.getElementById("bagItemsCard");
   if (bags.length) {
@@ -2174,7 +2281,7 @@ function openArmoryForChar() {
     const slug = name.toLowerCase().replace(/\s+/g, "-");
     openSite(`https://worldofwarcraft.blizzard.com/en-us/forever/us/armory/character/${encodeURIComponent(slug)}`);
   } else {
-    openSite("https://worldofwarcraft.blizzard.com/en-us/forever/us/armory");
+    openSite("https://worldofwarcraft.blizzard.com/en-us/forever/us/armory", "site_ba");
     showToast("Tip: Enter your full First + Last name for a direct Armory link!");
   }
 }
@@ -2320,7 +2427,7 @@ function resetWeeklyKills() {
 }
 
 /* ============================================================================
-   RAID STRAT EXPORTER (Per-Boss & Full-Raid — Discord, WoW /raid Chat & TL;DR)
+   RAID STRAT EXPORTER
    ============================================================================ */
 let activeExportRaidKey = "hyjal";
 let lastExportFullText = "";
@@ -2467,7 +2574,6 @@ function buildRaidExportBundle(raidKey, scopeId, fmt, opts) {
     return { text, chunks, wowLines: [], bossCount: targets.length };
   }
 
-  // Default: Discord Markdown
   const header = scopeId === "ALL"
     ? `## ⚔️ ${raid.name} — Raid Strats (${targets.length} Bosses)\n*${raid.subtitle}*`
     : "";
@@ -2483,13 +2589,8 @@ function quickCopyBoss(raidKey, bossId) {
   if (!boss) return;
   const fmt = getRaidExportFormat();
   const bundle = buildRaidExportBundle(raidKey, bossId, fmt, {
-    mechanics: true,
-    consumes: true,
-    danger: true,
-    holy: true,
-    notes: true,
-    onlyRemaining: false,
-    skipLocked: false
+    mechanics: true, consumes: true, danger: true, holy: true, notes: true,
+    onlyRemaining: false, skipLocked: false
   });
   window.wowHub.copyText(bundle.text);
   const fmtLabel = fmt === "wow" ? "WoW /raid" : fmt === "tldr" ? "TL;DR" : "Discord";
@@ -2502,13 +2603,8 @@ function quickCopyActiveRaid() {
   if (!raid) return;
   const fmt = getRaidExportFormat();
   const bundle = buildRaidExportBundle(key, "ALL", fmt, {
-    mechanics: true,
-    consumes: true,
-    danger: true,
-    holy: true,
-    notes: true,
-    onlyRemaining: bossFilter === "remaining",
-    skipLocked: true
+    mechanics: true, consumes: true, danger: true, holy: true, notes: true,
+    onlyRemaining: bossFilter === "remaining", skipLocked: true
   });
   if (!bundle.bossCount) {
     showToast("No bosses matched to copy.");
@@ -2719,9 +2815,8 @@ function setConsumeFilter(f, btn) { consumeFilter = f; btn.parentElement.querySe
 function toggleConsume(id, checked) { state.consumeChecked[id] = checked; renderRaidPrepSubtab(); scheduleSave(); }
 function copyPawn(spec) { window.wowHub.copyText(PAWN_STRINGS[spec]); showToast(`Copied ${spec.toUpperCase()} Pawn string!`); }
 
-
 /* ============================================================================
-   UPGRADE ROUTE TRACKER (v1.3.0 — AI Capture, Overwrite, Group-By, Auto-Loot Sync)
+   UPGRADE ROUTE TRACKER
    ============================================================================ */
 function ensureUpgradeRoutesState() {
   if (!state.upgradeRoutes) {
@@ -2884,16 +2979,13 @@ function parseAiRoutePayload(rawInput, extraCodeBlocks = []) {
   const text = String(rawInput || "").trim();
   const candidateJsonStrings = [];
 
-  // 1. Check fenced ```wowhub-route or ```json blocks in raw text
   const fenceMatches = [...text.matchAll(/```(?:wowhub-route|json)?\s*([\s\S]*?)```/gi)];
   for (const m of fenceMatches) {
     if (m[1] && m[1].includes('"steps"')) candidateJsonStrings.push(m[1].trim());
   }
-  // 2. Check extra code blocks captured directly from Gemini DOM
   for (const blk of (extraCodeBlocks || [])) {
     if (blk && blk.includes('"steps"')) candidateJsonStrings.push(blk.trim());
   }
-  // 3. Check raw JSON object pasted directly
   const firstBrace = text.indexOf("{");
   const lastBrace = text.lastIndexOf("}");
   if (firstBrace !== -1 && lastBrace > firstBrace) {
@@ -2901,7 +2993,6 @@ function parseAiRoutePayload(rawInput, extraCodeBlocks = []) {
     if (slice.includes('"steps"')) candidateJsonStrings.push(slice);
   }
 
-  // Strip fenced JSON from readable prose notes so the saved writeup stays clean
   const cleanProse = text
     .replace(/```(?:wowhub-route|json)?\s*[\s\S]*?```/gi, "")
     .replace(/\n{3,}/g, "\n\n")
@@ -2909,7 +3000,6 @@ function parseAiRoutePayload(rawInput, extraCodeBlocks = []) {
 
   for (const cand of candidateJsonStrings) {
     try {
-      // Tolerate trailing commas before closing delimiters
       const cleaned = cand.replace(/,\s*([\x7d\x5d])/g, "$1");
       const obj = JSON.parse(cleaned);
       if (obj && Array.isArray(obj.steps) && obj.steps.length > 0) {
@@ -2945,14 +3035,12 @@ function parseAiRoutePayload(rawInput, extraCodeBlocks = []) {
     } catch (_) {}
   }
 
-  // 4. Fallback heuristic parser for plain-text/Markdown AI responses without JSON
   const steps = [];
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   let currentSource = "";
   let prio = 1;
 
   for (const line of lines) {
-    // Detect section headings like "### Dire Maul West" or "1. Dire Maul West"
     if (/^#{1,4}\s+/.test(line)) {
       const h = line.replace(/^#{1,4}\s+/, "").replace(/\*\*/g, "").trim();
       if (h.length > 2 && h.length < 70 && !/summary|overview|how to|prevent|note/i.test(h)) {
@@ -2961,7 +3049,6 @@ function parseAiRoutePayload(rawInput, extraCodeBlocks = []) {
       continue;
     }
 
-    // Match bulleted/numbered lines mentioning an HPS/DPS gain or bold item name
     const bullet = line.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
     if (!bullet) continue;
     const body = bullet[1].trim();
@@ -3061,7 +3148,6 @@ function confirmSaveRouteImport() {
   const parsed = parseAiRoutePayload(raw, pendingRouteCodeBlocks);
   const slotObj = ur[targetSpec];
 
-  // Archive existing route snapshot before overwriting (keep last 5)
   if (slotObj.steps.length > 0 || slotObj.rawNotes) {
     slotObj.history = slotObj.history || [];
     slotObj.history.unshift({
@@ -3102,7 +3188,6 @@ function confirmSaveRouteImport() {
   slotObj.rawNotes = parsed.rawNotes || raw;
   ur.activeSpec = targetSpec;
 
-  // Auto-mark any items the character already wears or holds
   syncUpgradeRouteWithOwnedGear(false);
 
   pendingRouteCodeBlocks = [];
@@ -3215,7 +3300,6 @@ function renderUpgradeRoute() {
   }
   updateRouteBadge();
 
-  // Summary Banner
   const sumMount = document.getElementById("routeSummaryMount");
   if (steps.length > 0 || route.rawNotes) {
     const whenStr = route.updatedAt
@@ -3244,7 +3328,6 @@ function renderUpgradeRoute() {
     `;
   }
 
-  // Filter steps
   const filtered = steps.filter(s => {
     if (routeFilter === "open" && s.done) return false;
     if (routeFilter !== "all" && routeFilter !== "open" && s.category !== routeFilter) return false;
@@ -3282,7 +3365,6 @@ function renderUpgradeRoute() {
       </div>
     `;
   } else {
-    // Grouped by Instance / Source (cleanly extracts base instance name before "—" or "-")
     const groups = new Map();
     filtered.forEach(s => {
       const baseSrc = String(s.source || "Other").split(/\s+[—–-]\s+/)[0].trim() || "Other";
@@ -3308,7 +3390,6 @@ function renderUpgradeRoute() {
     }).join("");
   }
 
-  // Raw Notes Card
   const notesCard = document.getElementById("routeRawNotesCard");
   if (route.rawNotes) {
     notesCard.style.display = "block";
@@ -3317,7 +3398,6 @@ function renderUpgradeRoute() {
     notesCard.style.display = "none";
   }
 
-  // History Card
   const hist = route.history || [];
   const histCard = document.getElementById("routeHistoryCard");
   if (hist.length) {
@@ -3613,7 +3693,6 @@ async function init() {
         loadouts: { ...defaultState().character.loadouts, ...((loaded.character && loaded.character.loadouts) || {}) }
       }
     };
-    // One-time v1.2 migration: add ForeverChanges.pro & Method Raids to existing users' sidebar if missing
     if (!loaded.v12SitesAdded) {
       state.v12SitesAdded = true;
       const hasFc = (state.pinnedSites || []).some(s => /foreverchanges\.pro/i.test(s.url));
@@ -3640,6 +3719,16 @@ async function init() {
     document.getElementById("btnFwd").disabled = !info.canGoForward;
   });
 
+  window.wowHub.onTabsChanged(payload => {
+    if (!payload) return;
+    openTabs = payload.tabs || [];
+    activeTabId = payload.activeTabId || null;
+    const pinned = (state.pinnedSites || []).find(s => s.id === activeTabId);
+    if (pinned) state.activeSiteId = pinned.id;
+    renderBrowserTabs();
+    renderPinnedSites();
+  });
+
   window.wowHub.onAdblockStats(count => {
     blockedAds = count;
     updateAdblockBtn();
@@ -3652,10 +3741,18 @@ async function init() {
     else if (action === "focus-web") switchMode("web");
   });
 
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const anyOpen = document.querySelector(".modal-backdrop.open");
+      if (anyOpen) closeAllModals();
+    }
+  });
+
   await window.wowHub.setAdblockEnabled(state.adblockEnabled !== false);
   updateAdblockBtn();
   updatePinGeminiButton();
   renderPinnedSites();
+  renderBrowserTabs();
   renderCharacter();
   syncUpgradeRouteWithOwnedGear(false);
   renderUpgradeRoute();
@@ -3669,16 +3766,25 @@ async function init() {
   setupResizeSync();
 
   if (state.geminiOpen) toggleGemini(true);
-  if (state.lastUrl) {
-    currentWebUrl = state.lastUrl;
-    document.getElementById("omniInput").value = state.lastUrl;
-    window.wowHub.navigate(state.lastUrl);
-  }
+
+  // Initialize first persistent tab
+  const initialSite = (state.pinnedSites || []).find(s => s.id === state.activeSiteId) || (state.pinnedSites || [])[0];
+  const startUrl = state.lastUrl || (initialSite && initialSite.url) || "https://www.wowhead.com/forever";
+  const startTabId = (initialSite && initialSite.id) || "site_wh";
+  currentWebUrl = startUrl;
+  document.getElementById("omniInput").value = startUrl;
+  await window.wowHub.selectTab({
+    tabId: startTabId,
+    url: startUrl,
+    label: (initialSite && initialSite.label) || "Wowhead Forever",
+    isSubTab: false,
+    forceNavigate: false
+  });
+
   switchRaidTab(state.activeRaidTab || "barrow");
   switchMode(state.activeMode || "web");
   setTimeout(pushLayoutBounds, 120);
 
-  // Start WoW SavedVariables auto-watcher & listen for live updates on /reload or logout
   window.wowHub.onWowSyncData(payload => {
     if (payload && payload.ok && payload.data) {
       applyWowHubSyncPayload(payload.data, true);
@@ -3690,11 +3796,7 @@ async function init() {
       scheduleSave();
     }
     updateWowSyncBanner();
-  }).catch(() => {});
+  });
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", init);
-} else {
-  init();
-}
+init();

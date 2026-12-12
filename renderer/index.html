@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.3.2</span>
+        <span class="ver-pill" id="appVersionBadge">v1.4.0</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -98,7 +98,12 @@
 
       <!-- CENTER STAGE -->
       <main class="main-stage">
-        <div id="webViewport">Loading live website...</div>
+        <!-- PERSISTENT BROWSER TAB STRIP (v1.4.0) -->
+        <div class="browser-tabbar" id="browserTabBar">
+          <div class="browser-tabs-scroll" id="browserTabsList"></div>
+          <button class="btab-add" onclick="openNewBlankSubTab()" title="Open a new sub-tab (Ctrl+T)">+</button>
+        </div>
+        <div id="webViewport">Select a pinned site on the left or click + to open a tab...</div>
 
         <!-- LOCAL PANEL 1: MY CHARACTER -->
         <section class="local-panel" id="panel-character">
@@ -125,7 +130,7 @@
                 <p>Auto-copies your saved <code>/msim</code> string &amp; opens MythicSim. Hit <code>Ctrl+V</code> → run <strong>Best Gear</strong> or <strong>Droptimizer</strong>, then hit <strong>📄 Ask Page</strong>!</p>
                 <div class="sim-step-actions">
                   <button class="bar-btn gold" onclick="launchMythicSimWithCopy()">📊 Launch MythicSim (Auto-Copy)</button>
-                  <button class="bar-btn" onclick="openSite('https://www.zockify.com/forever/gear/')">⚙️ Zockify</button>
+                  <button class="bar-btn" onclick="openSite('https://www.zockify.com/forever/gear/', 'site_zg')">⚙️ Zockify</button>
                 </div>
               </div>
 
@@ -253,7 +258,6 @@
           </div>
         </section>
 
-
         <!-- LOCAL PANEL 1B: AI UPGRADE ROUTE TRACKER -->
         <section class="local-panel" id="panel-route">
           <div class="panel-inner">
@@ -314,7 +318,7 @@
             <!-- Collapsible Previous Snapshots -->
             <div class="card" id="routeHistoryCard" style="display:none;">
               <div class="card-head">
-                <h2>🕘 Previous Route Snapshots <span class="tag muted" id="routeHistoryCount">0</span></h2>
+                <h2>🕒 Previous Route Snapshots <span class="tag muted" id="routeHistoryCount">0</span></h2>
                 <button class="mini-btn" id="btnToggleRouteHistory" onclick="toggleRouteHistory()">Show History</button>
               </div>
               <div class="card-body" id="routeHistoryBody" style="display:none;">
@@ -352,7 +356,7 @@
                 </div>
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
                   <button class="bar-btn gold" onclick="quickCopyActiveRaid()" title="Copy all visible bosses in this raid to clipboard (Discord format)">📋 Copy All Bosses</button>
-                  <button class="bar-btn accent" onclick="openRaidExportModal(null)" title="Open Raid Strat Exporter (Discord, WoW /raid chat lines, TL;DR &amp; filters)">📤 Export Raid Strats...</button>
+                  <button class="bar-btn accent" onclick="openRaidExportModal(null)" title="Open Raid Strat Exporter (Discord, WoW /raid chat lines, TL;DR & filters)">📤 Export Raid Strats...</button>
                 </div>
               </div>
               <div class="boss-grid" id="bossGrid"></div>
@@ -717,7 +721,7 @@
     </div>
   </div>
 
-  <!-- EXISTING MODALS (Slot, Import, Clip, Site, Macro, Way, FR, Patch) -->
+  <!-- EXISTING MODALS -->
   <div class="modal-backdrop" id="slotModal">
     <div class="modal">
       <div class="modal-head">
@@ -918,8 +922,7 @@
     </div>
   </div>
 
-  
-  <!-- MODAL: SET REMAINING TRANSMUTE COOLDOWN (Replaces unsupported Electron prompt()) -->
+  <!-- MODAL: SET REMAINING TRANSMUTE COOLDOWN -->
   <div class="modal-backdrop" id="xmuteModal">
     <div class="modal">
       <div class="modal-head">
@@ -957,7 +960,6 @@
     </div>
   </div>
 
-  
   <!-- MODAL: IMPORT / OVERWRITE AI UPGRADE ROUTE -->
   <div class="modal-backdrop" id="routeImportModal">
     <div class="modal wide">
@@ -1058,8 +1060,7 @@
     </div>
   </div>
 
-
-  <!-- MODAL: RAID STRAT EXPORTER (Per-Boss & Full-Raid — Discord, WoW /raid Chat & TL;DR) -->
+  <!-- MODAL: RAID STRAT EXPORTER -->
   <div class="modal-backdrop" id="raidExportModal">
     <div class="modal wide">
       <div class="modal-head">
@@ -1111,7 +1112,7 @@
       </div>
       <div class="modal-foot">
         <button type="button" class="bar-btn" onclick="closeAllModals()">Close</button>
-        <button type="button" class="bar-btn green" onclick="copyCurrentRaidExport()">📋 Copy Full Export</button>
+        <button type="button" class="bar-btn green" onclick="copyCurrentRaidExport()">📋 Copy All</button>
       </div>
     </div>
   </div>
