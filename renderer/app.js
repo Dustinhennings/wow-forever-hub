@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.7.2";
+const RENDERER_VERSION = "1.7.3";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -2186,6 +2186,8 @@ async function saveSlotEdit(e) {
   }
   closeAllModals();
   renderCharacter();
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
   scheduleSave();
   if (id) {
     await resolveAllCharacterItems(true);
@@ -2323,11 +2325,10 @@ async function runCharacterImport() {
       (Array.isArray(parsed.bags) && parsed.bags) ||
       (Array.isArray(parsed.bagItems) && parsed.bagItems) ||
       [];
-    if (rawBags.length) {
-      state.character.bagItems = rawBags
-        .map(b => (typeof b === "object" ? { id: parseInt(b.id || b.itemId, 10), name: b.name || "" } : { id: parseInt(b, 10), name: "" }))
-        .filter(b => b.id && !isNaN(b.id));
-    }
+    // Always replace previous bag items on a new /msim import so sold/banked gear never lingers
+    state.character.bagItems = rawBags
+      .map(b => (typeof b === "object" ? { id: parseInt(b.id || b.itemId, 10), name: b.name || "" } : { id: parseInt(b, 10), name: "" }))
+      .filter(b => b.id && !isNaN(b.id));
   } catch (_) {
     const matches = [...raw.matchAll(/item=(\d+)/gi)].map(m => parseInt(m[1], 10));
     matches.slice(0, WOWSIMS_ORDER.length).forEach((id, idx) => {
