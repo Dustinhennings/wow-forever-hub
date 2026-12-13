@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.7.1";
+const RENDERER_VERSION = "1.7.2";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -2351,7 +2351,10 @@ async function runCharacterImport() {
 function clearBagItems() {
   state.character.bagItems = [];
   renderCharacter();
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
   scheduleSave();
+  showToast("Cleared imported bag items & refreshed Upgrade Route.");
 }
 
 function openArmoryForChar() {
@@ -3043,35 +3046,52 @@ function normalizeItemKey(str) {
     .trim();
 }
 
-function getOwnedGearLookup() {
+function getOwnedGearLookupForSpec(targetSpec) {
+  const sp = targetSpec === "shadow" ? "shadow" : "holy";
   const c = (state && state.character) || {};
   const loadouts = c.loadouts || {};
   const equippedSet = new Set();
+  const otherSpecMap = new Map(); // normalizedName -> "Holy" | "Shadow" | "Onyxia FR"
   const bagSet = new Set();
 
+  function addKeysToSet(it, setObj) {
+    if (!it) return;
+    if (it.name && !/^Item #\d+$/i.test(it.name)) {
+      setObj.add(normalizeItemKey(it.name));
+    }
+    if (it.id) {
+      const pix = PIX_XIZZIX_CASTER_ITEMS.find(p => p.id === Number(it.id));
+      if (pix) setObj.add(normalizeItemKey(pix.name));
+    }
+  }
+
+  // 1. Items equipped in THIS spec's own loadout
+  Object.values(loadouts[sp] || {}).forEach(it => addKeysToSet(it, equippedSet));
+
+  // 2. Items equipped in OTHER loadouts (never falsely marked "Equipped" on this spec!)
+  const otherLabels = { holy: "Holy Set", shadow: "Shadow Set", fr: "Onyxia FR" };
   ["holy", "shadow", "fr"].forEach(lk => {
+    if (lk === sp) return;
     Object.values(loadouts[lk] || {}).forEach(it => {
-      if (it && it.name && !/^Item #\d+$/i.test(it.name)) {
-        equippedSet.add(normalizeItemKey(it.name));
-      }
-      if (it && it.id) {
+      if (!it) return;
+      const keys = [];
+      if (it.name && !/^Item #\d+$/i.test(it.name)) keys.push(normalizeItemKey(it.name));
+      if (it.id) {
         const pix = PIX_XIZZIX_CASTER_ITEMS.find(p => p.id === Number(it.id));
-        if (pix) equippedSet.add(normalizeItemKey(pix.name));
+        if (pix) keys.push(normalizeItemKey(pix.name));
       }
+      keys.forEach(k => {
+        if (k && !equippedSet.has(k) && !otherSpecMap.has(k)) {
+          otherSpecMap.set(k, otherLabels[lk] || lk);
+        }
+      });
     });
   });
 
-  (c.bagItems || []).forEach(b => {
-    if (b && b.name && !/^Item #\d+$/i.test(b.name)) {
-      bagSet.add(normalizeItemKey(b.name));
-    }
-    if (b && b.id) {
-      const pix = PIX_XIZZIX_CASTER_ITEMS.find(p => p.id === Number(b.id));
-      if (pix) bagSet.add(normalizeItemKey(pix.name));
-    }
-  });
+  // 3. Items in imported bags
+  (c.bagItems || []).forEach(b => addKeysToSet(b, bagSet));
 
-  return { equippedSet, bagSet };
+  return { equippedSet, otherSpecMap, bagSet };
 }
 
 function normalizeEnchantCore(str) {
@@ -3111,20 +3131,28 @@ function isEnchantAppliedOnLoadout(step, loadoutMap) {
 
 function syncUpgradeRouteWithOwnedGear(showFeedback = false) {
   const ur = ensureUpgradeRoutesState();
-  const { equippedSet, bagSet } = getOwnedGearLookup();
   const loadouts = (state && state.character && state.character.loadouts) || {};
   const newlyFound = [];
 
   ["holy", "shadow"].forEach(sp => {
     const specMap = loadouts[sp] || {};
+    const { equippedSet, otherSpecMap, bagSet } = getOwnedGearLookupForSpec(sp);
+
     (ur[sp].steps || []).forEach(step => {
       if (step.category === "Enchant") {
         if (isEnchantAppliedOnLoadout(step, specMap)) {
           if (!step.done) newlyFound.push(step.item);
           step.done = true;
+          step.autoChecked = true;
           step.ownedStatus = "applied";
+          step.ownedDetail = "";
         } else {
+          if (step.autoChecked) {
+            step.done = false;
+            step.autoChecked = false;
+          }
           step.ownedStatus = "";
+          step.ownedDetail = "";
         }
         return;
       }
@@ -3134,13 +3162,31 @@ function syncUpgradeRouteWithOwnedGear(showFeedback = false) {
       if (equippedSet.has(k)) {
         if (!step.done) newlyFound.push(step.item);
         step.done = true;
+        step.autoChecked = true;
         step.ownedStatus = "equipped";
+        step.ownedDetail = "";
+      } else if (otherSpecMap.has(k)) {
+        // Equipped on another spec (e.g. Shadow Set) — show badge, do NOT falsely mark Equipped or auto-hide on this spec!
+        if (step.autoChecked) {
+          step.done = false;
+          step.autoChecked = false;
+        }
+        step.ownedStatus = "other";
+        step.ownedDetail = otherSpecMap.get(k);
       } else if (bagSet.has(k)) {
-        if (!step.done) newlyFound.push(step.item);
-        step.done = true;
+        if (step.autoChecked) {
+          step.done = false;
+          step.autoChecked = false;
+        }
         step.ownedStatus = "bags";
+        step.ownedDetail = "Imported Bags";
       } else {
+        if (step.autoChecked) {
+          step.done = false;
+          step.autoChecked = false;
+        }
         step.ownedStatus = "";
+        step.ownedDetail = "";
       }
     });
   });
@@ -3149,9 +3195,9 @@ function syncUpgradeRouteWithOwnedGear(showFeedback = false) {
     renderUpgradeRoute();
     scheduleSave();
     if (newlyFound.length) {
-      showToast(`🎉 Detected ${newlyFound.length} completed route item/enchant(s): ${newlyFound.slice(0, 3).join(", ")}`);
+      showToast(`🎉 Detected ${newlyFound.length} equipped route item/enchant(s): ${newlyFound.slice(0, 3).join(", ")}`);
     } else {
-      showToast("Route is up to date with your current equipped gear, enchants & bags.");
+      showToast("Route synced cleanly with your active spec's equipped gear & enchants.");
     }
   }
   return newlyFound;
@@ -3688,11 +3734,13 @@ function renderRouteItemTitleHtml(s) {
 function renderRouteRowHtml(s, slotRankMap) {
   const catClass = getCategoryTagClass(s.category);
   const ownedBadge = s.ownedStatus === "equipped"
-    ? `<span class="tag green" style="margin-left:5px;">Equipped ✓</span>`
+    ? `<span class="tag green" style="margin-left:5px;" title="Currently equipped on this spec's paperdoll">Equipped ✓</span>`
     : s.ownedStatus === "applied"
-    ? `<span class="tag shadow" style="margin-left:5px;">Applied ✓</span>`
+    ? `<span class="tag shadow" style="margin-left:5px;" title="Enchant already applied on this spec">Applied ✓</span>`
+    : s.ownedStatus === "other"
+    ? `<span class="tag shadow" style="margin-left:5px;" title="Equipped in your ${esc(s.ownedDetail || "other")} loadout — swap over if it's an upgrade here">On ${esc(s.ownedDetail || "Other Set")}</span>`
     : s.ownedStatus === "bags"
-    ? `<span class="tag accent" style="margin-left:5px;">In Bags ✓</span>`
+    ? `<span class="tag accent" style="margin-left:5px;" title="Found in Imported Bag Items on My Character — click Clear there if you sold/DE'd it">In Bags</span>`
     : "";
   const classicBadge = s.classicData
     ? `<span class="tag fire" style="margin-left:5px;" title="Flagged as Classic data — verify drop exists in WoW: Forever">⚠ Classic data</span>`
@@ -3942,6 +3990,7 @@ function toggleRouteStep(stepId, done) {
   const s = (route.steps || []).find(x => x.id === stepId);
   if (s) {
     s.done = done;
+    s.autoChecked = false;
     renderUpgradeRoute();
     scheduleSave();
   }
