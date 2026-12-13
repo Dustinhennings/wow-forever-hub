@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.7.0";
+const APP_VERSION = "1.7.1";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -1497,9 +1497,9 @@ ipcMain.handle("web:pull-mythicsim", async () => {
       const isEnchPage = /best enchants/i.test(fullText.slice(0, 1200));
       const enchantItems = [];
       if (items.length === 0 || isEnchPage) {
-        const ENCH_NAME_RE = /\b(Enchant\s+[A-Za-z -]+|Lesser Arcanum[A-Za-z ']+|Arcanum of[A-Za-z ']+|Brilliant Mana Oil|Lesser Mana Oil|Minor Mana Oil|Wizard Oil|Mana Oil|Rugged Armor Kit|Heavy Armor Kit|Core Armor Kit)\b/i;
+        const ENCH_NAME_RE = /\\b(Enchant\\s+[A-Za-z -]+|Lesser Arcanum[A-Za-z ']+|Arcanum of[A-Za-z ']+|Brilliant Mana Oil|Lesser Mana Oil|Minor Mana Oil|Wizard Oil|Mana Oil|Rugged Armor Kit|Heavy Armor Kit|Core Armor Kit)\\b/i;
         const SLOT_HDR_RE = /^(Head|Neck|Shoulder|Shoulders|Back|Cloak|Chest|Wrist|Bracer|Bracers|Hands|Gloves|Waist|Belt|Legs|Feet|Boots|Main Hand|Weapon|Two-Hand|Off-Hand|Off Hand|Shield)$/i;
-        const lines = fullText.split('\n').map(l => l.replace(/[ \t]+/g, ' ').trim()).filter(Boolean);
+        const lines = fullText.split('\\n').map(l => l.replace(/[ \\t]+/g, ' ').trim()).filter(Boolean);
         let curSlot = '';
         const seenEnch = new Set();
         for (let i = 0; i < lines.length; i++) {
