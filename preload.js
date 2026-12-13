@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("wowHub", {
   // Live Wowhead Forever item & enchant resolution (dataEnv=16 + item-cache.json)
   resolveItems: (entries) => ipcRenderer.invoke("items:resolve-batch", entries),
   enrichRouteItems: (items) => ipcRenderer.invoke("items:enrich-route", items),
+  enrichRecipes: (recipes) => ipcRenderer.invoke("items:enrich-recipes", recipes),
 
   // Live WoW: Forever SavedVariables Sync & Companion Addon Installer
   pickWowFolder: () => ipcRenderer.invoke("wow:pick-folder"),

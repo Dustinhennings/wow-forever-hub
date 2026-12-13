@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.6.5";
+const RENDERER_VERSION = "1.7.0";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -110,6 +110,7 @@ function buildForeverRulesAnchor() {
     `  • Rings (75 Reals, ilvl 65): ${pixLabel(272407, "Blessed Band of Light", "Holy BiS")} | ${pixLabel(272406, "Channeler's Ring", "Shadow")}`,
     `  • Cloaks (75 Reals, ilvl 65): ${pixLabel(272413, "Drape of Recovery", "Holy")} | ${pixLabel(272411, "Arcanoweave Cloak", "Shadow")}`,
     `  • Belts (100 Reals, ilvl 60): ${pixLabel(272394, "Penitent's Cinch", "Holy BiS")} | ${pixLabel(272393, "Magician's Cord", "Shadow")}`,
+    `  • Post-Gear Real Sink (Dec 11 Hotfix): Damaged Undermine Supply Crates now drop Dark Runes, Death Lotus, and boosted raiding herbs.`,
     `- Unified Ratings: 10 Hit = 1%, 14 Crit = 1%, 10 Haste = 1%. +Healing converts ~35% to Spell Damage. Shadow Hit cap = 70 Hit Rating on gear (+5/5 Shadow Focus).`,
     `- Verified WoW: Forever Phase 1 Caster/Healer Enchants: Neck (Healing Power +11 Heal/+4 SP | Spell Power +6 SP), Weapon (Insight | Recovery | Revelation | Healing Power +55 | Spell Power +30), Off-Hand (Wisdom), Chest (Greater Stats +4 All | Major Intellect +10 Int | Major Mana +100), Bracer (Healing Power +24 | Mana Regen +4 MP5), Gloves (Healing Power +35 Heal/+12 SP | Minor Haste +1% | Shadow Power +20), Boots (Minor Speed), Back (Greater Resistance +5 All | Subtlety | Greater Fire Resistance +15 FR), Head/Legs (Lesser Arcanum of Voracity / Rumination).`,
     `- World buffs & Darkmoon Faire buffs drop on raid entry. Drakefire Amulet only needs to be in bags for Onyxia.`
@@ -489,11 +490,11 @@ const RAIDS = {
         name: "5. Anara Chillwind",
         wing: "Snow Wing · Priestess",
         status: "open",
-        tag: "Dec 10: -20% HP/Spells · Starfall Fix",
+        tag: "Dec 11: -35% Starfall/Singularity",
         consumes: "Shadow Prot Pot (for Singularity)",
         trash: "Snow Giants (Dec 10 Nerf): Frostbolt Volley hits 10 targets (was 15), casts less often (+20% dmg); Frost Nova -50%.",
         raidTips: [
-          "Dec 10 Hotfix: Boss HP -20%, Lunar Cascade -20%, Singularity periodic -20%, melee dmg -25%. Starfall now has +0.5s impact delay, a ground visual indicator, and snapshots your location at cast finish (not after).",
+          "Dec 11 Hotfix: Singularity, Starfall & Lunar Venting damage -35% (and now resistible); Lunar Mark hits 5 targets (was 6). Dec 10: Boss HP -20%, Lunar Cascade -20%, Starfall +0.5s delay + ground visual + snapshots at cast finish.",
           "Boss inside ring, ranged outside rotating cleanly around the ring on every Starfall cast.",
           "Debuffs (Lunar / Umbral Mark): run to the outer edge BEFORE getting dispelled — dispelling drops a star hazard (P1) or pull-in black hole (P2, 3 dispels).",
           "Tank debuff: taunt swap; debuffed tank runs 20 yds away before dispel. Watch center teleport AoE knockback (P1 Lunar Cascade) and pull-in (P2 Singularity)."
@@ -827,9 +828,29 @@ function defaultState() {
     consumeChecked: {},
     macros: JSON.parse(JSON.stringify(DEFAULT_MACROS)),
     waypoints: JSON.parse(JSON.stringify(DEFAULT_WAYS)),
+    watchersRep: {
+      standing: "Neutral",
+      currentRep: 0,
+      shards: {},
+      filigree: false,
+      brooch: false
+    },
+    herbCalc: {
+      fnat_swift: 0,
+      f_wis: 1,
+      f_sup: 0,
+      g_cleric: 2,
+      g_mage: 2,
+      g_arcane: 0,
+      shad_pow: 0,
+      mmp: 15,
+      gfpp: 0,
+      gnpp: 2
+    },
     professions: {
       known: {},
-      wishlist: {}
+      wishlist: {},
+      recipeIds: {}
     },
     scratchpad: ""
   };
@@ -2403,6 +2424,88 @@ function jumpToRaidUpgrades() {
   renderUpgradeRoute();
 }
 
+
+const WATCHERS_SHARDS = [
+  { id: "bd_chillhowl", label: "Chillhowl Shard" },
+  { id: "bd_tangleclaw", label: "Tangleclaw Shard" },
+  { id: "bd_khalith", label: "Khalith Shard" },
+  { id: "bd_well", label: "Well of Sorrow Shard" },
+  { id: "bd_amethrax", label: "Amethrax Shard" }
+];
+
+function ensureWatchersState() {
+  if (!state.watchersRep) state.watchersRep = defaultState().watchersRep;
+  if (!state.watchersRep.shards) state.watchersRep.shards = {};
+  return state.watchersRep;
+}
+
+function setWatchersStanding(val) {
+  ensureWatchersState().standing = val;
+  renderRaidBosses();
+  scheduleSave();
+}
+
+function setWatchersRepNum(val) {
+  ensureWatchersState().currentRep = Math.max(0, parseInt(val, 10) || 0);
+  scheduleSave();
+}
+
+function toggleWatchersShard(id) {
+  const wr = ensureWatchersState();
+  wr.shards[id] = !wr.shards[id];
+  renderRaidBosses();
+  scheduleSave();
+}
+
+function toggleWatchersFlag(flag) {
+  const wr = ensureWatchersState();
+  wr[flag] = !wr[flag];
+  renderRaidBosses();
+  scheduleSave();
+}
+
+function buildWatchersTrackerHtml() {
+  const wr = ensureWatchersState();
+  const shardCount = WATCHERS_SHARDS.filter(s => wr.shards[s.id]).length;
+  const maxByStanding = { Neutral: 3000, Friendly: 6000, Honored: 12000, Revered: 21000, Exalted: 999 };
+  const cap = maxByStanding[wr.standing] || 6000;
+  const doorReady = wr.brooch || (shardCount >= 5 && wr.filigree);
+  return `
+    <div class="watchers-card">
+      <div class="watchers-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="color:#fff;font-size:13.5px;">🦉 The Watchers Rep &amp; Vord'anaar Prison Unlock</strong>
+          <span class="tag ${doorReady ? "green" : "shadow"}">${doorReady ? "Prison Door Ready ✓" : `${shardCount}/5 Shards · ${esc(wr.standing)}`}</span>
+        </div>
+        <div class="watchers-controls">
+          <select onchange="setWatchersStanding(this.value)" style="padding:4px 7px;border-radius:6px;border:1px solid var(--border);background:#0a0d15;color:var(--gold);font-size:11.5px;font-weight:700;">
+            ${["Neutral", "Friendly", "Honored", "Revered", "Exalted"].map(st => `<option value="${st}" ${wr.standing === st ? "selected" : ""}>${st}</option>`).join("")}
+          </select>
+          <input type="number" min="0" max="${cap}" value="${wr.currentRep || 0}" oninput="setWatchersRepNum(this.value)" title="Current numeric reputation" style="width:74px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:#0a0d15;color:#fff;font-size:11.5px;" />
+          <span style="font-size:11px;color:var(--muted);">/ ${cap.toLocaleString()}</span>
+          <button class="mini-btn gold" onclick="copySimple('/way #1452 52.89 40.38 Nelanna Keeneye', 'Copied Nelanna Keeneye (Watchers QM) /way!')">📍 Nelanna Keeneye /way</button>
+        </div>
+      </div>
+      <div class="watchers-shards-row">
+        ${WATCHERS_SHARDS.map(s => `
+          <button type="button" class="shard-chip ${wr.shards[s.id] ? "have" : ""}" onclick="toggleWatchersShard('${s.id}')">
+            ${wr.shards[s.id] ? "✓" : "○"} ${esc(s.label)}
+          </button>
+        `).join("")}
+        <button type="button" class="shard-chip gold-chip ${wr.filigree ? "have" : ""}" onclick="toggleWatchersFlag('filigree')" title="Sold by Nelanna Keeneye at Honored">
+          ${wr.filigree ? "✓" : "○"} Intricate Filigree (Honored)
+        </button>
+        <button type="button" class="shard-chip gold-chip ${wr.brooch ? "have" : ""}" onclick="toggleWatchersFlag('brooch')" title="Unlocks the 3 Vord'anaar Prison bosses">
+          ${wr.brooch ? "✓" : "○"} Brooch of the Wardens
+        </button>
+      </div>
+      <div style="font-size:11.2px;color:var(--muted);">
+        <strong style="color:#cbd5e1;">Rep Tips:</strong> Trash gives rep up to <strong>Friendly</strong>; bosses &amp; <strong>Unsullied Owl Statuette</strong> (+1,500 rep) push you to <strong>Honored</strong> (Prison Door) → <strong>Exalted</strong> (Watchers Ring BiS).
+      </div>
+    </div>
+  `;
+}
+
 function renderRaidBosses() {
   const key = state.activeRaidTab && RAIDS[state.activeRaidTab] ? state.activeRaidTab : "barrow";
   const raid = RAIDS[key];
@@ -2420,6 +2523,7 @@ function renderRaidBosses() {
         ${raid.links.map(l => `<button class="mini-btn accent" onclick="openSite('${esc(l.url)}')">${esc(l.label)} ↗</button>`).join("")}
       </div>
     </div>
+    ${key === "barrow" ? buildWatchersTrackerHtml() : ""}
   `;
 
   const list = raid.bosses.filter(b => {
@@ -3252,7 +3356,7 @@ function confirmSaveRouteImport() {
       rawNotes: slotObj.rawNotes || "",
       steps: JSON.parse(JSON.stringify(slotObj.steps))
     });
-    slotObj.history = slotObj.history.slice(0, 5);
+    slotObj.history = slotObj.history.slice(0, 3);
   }
 
   if (mode === "merge" && slotObj.steps.length > 0) {
@@ -3296,6 +3400,17 @@ function switchRouteSpec(sp) {
   ur.activeSpec = sp === "shadow" ? "shadow" : "holy";
   renderUpgradeRoute();
   scheduleSave();
+}
+
+
+function toggleRouteMoreMenu(ev) {
+  if (ev) ev.stopPropagation();
+  const menu = document.getElementById("routeMoreMenu");
+  if (menu) menu.classList.toggle("open");
+}
+function closeRouteMoreMenu() {
+  const menu = document.getElementById("routeMoreMenu");
+  if (menu) menu.classList.remove("open");
 }
 
 function setRouteFilter(f, btn) {
@@ -3426,6 +3541,39 @@ async function pullRouteFromMythicSimTab() {
   const targetSpec = res.spec === "shadow" ? "shadow" : "holy";
   const slotObj = ur[targetSpec];
 
+  // If MythicSim was on the Best Enchants tab, merge exact +HPS/+DPS enchant upgrades without wiping gear!
+  if (res.mode === "enchants") {
+    const nonEnch = (slotObj.steps || []).filter(s => s.category !== "Enchant");
+    const newEnch = (res.items || []).map((it, idx) => ({
+      id: "rs_ms_ench_" + Date.now() + "_" + idx,
+      priority: 80 + idx,
+      item: it.item,
+      itemId: null,
+      slot: it.slot || "",
+      source: it.source || "MythicSim Best Enchants",
+      category: "Enchant",
+      gain: it.gain || "",
+      gainNum: typeof it.gainNum === "number" ? it.gainNum : parseStepGainNum(it),
+      notes: it.notes || "Pulled from MythicSim Best Enchants",
+      classicData: false,
+      done: false,
+      ownedStatus: ""
+    }));
+    slotObj.steps = [...nonEnch, ...newEnch];
+    slotObj.updatedAt = Date.now();
+    if (res.equippedScore) slotObj.equippedScore = res.equippedScore;
+    ur.activeSpec = targetSpec;
+    syncUpgradeRouteWithOwnedGear(false);
+    routeFilter = "Enchant";
+    document.querySelectorAll("#routeCategoryFilters .pill-tab").forEach(b => {
+      b.classList.toggle("active", b.id === "routeEnchFilterBtn");
+    });
+    renderUpgradeRoute();
+    scheduleSave();
+    showToast(`✨ Pulled ${newEnch.length} Best Enchants upgrades from MythicSim (${targetSpec.toUpperCase()})!`);
+    return;
+  }
+
   // Archive current route to history before replacing
   if (slotObj.steps.length > 0 || slotObj.rawNotes) {
     slotObj.history = slotObj.history || [];
@@ -3438,7 +3586,7 @@ async function pullRouteFromMythicSimTab() {
       rawNotes: slotObj.rawNotes || "",
       steps: JSON.parse(JSON.stringify(slotObj.steps))
     });
-    slotObj.history = slotObj.history.slice(0, 5);
+    slotObj.history = slotObj.history.slice(0, 3);
   }
 
   // Preserve any existing open Enchant steps from prior AI audits — or auto-audit missing Phase 1 enchants from equipped gear!
@@ -3637,12 +3785,17 @@ function renderUpgradeRoute() {
   }
 
   const slotRankMap = computeSlotRanks(steps);
+  const routeQ = ((document.getElementById("routeSearchInput") && document.getElementById("routeSearchInput").value) || "").trim().toLowerCase();
   const filtered = steps.filter(s => {
     if (routeFilter === "open" && s.done) return false;
     if (routeFilter !== "all" && routeFilter !== "open" && s.category !== routeFilter) return false;
     if (routeMinGain > 0 && s.category !== "Enchant") {
       const g = parseStepGainNum(s);
       if (g > 0 && g < routeMinGain) return false;
+    }
+    if (routeQ) {
+      const hay = `${s.item} ${s.source} ${s.slot} ${s.notes} ${s.category}`.toLowerCase();
+      if (!hay.includes(routeQ)) return false;
     }
     return true;
   });
@@ -3752,7 +3905,7 @@ function renderUpgradeRoute() {
   }
 
   const notesCard = document.getElementById("routeRawNotesCard");
-  if (route.rawNotes) {
+  if (route.rawNotes && route.rawNotes.trim().length > 40) {
     notesCard.style.display = "block";
     document.getElementById("routeRawNotesPre").textContent = route.rawNotes;
   } else {
@@ -3871,7 +4024,7 @@ function clearActiveRoute() {
     rawNotes: route.rawNotes || "",
     steps: JSON.parse(JSON.stringify(route.steps))
   });
-  route.history = route.history.slice(0, 5);
+  route.history = route.history.slice(0, 3);
   route.steps = [];
   route.summary = "";
   route.equippedScore = "";
@@ -3934,10 +4087,10 @@ const ALCHEMY_RECIPES = [
   { id: "alc_fnat_acc", name: "Flask of Natural Accuracy", cat: "Flask", skill: 300, forever: true, srcType: "Dungeon / Raid", source: "Mount Hyjal / Hyjal Summit / Barrow Deeps Endgame", cost: "Drop / Raid", effect: "+60 Stamina & +5% Hit in Hyjal / Barrow Deeps", mats: "1 Death Lotus, 12 Marefoil, 9 Dreamfoil, 1 Imbued Vial" },
 
   // --- CLASSIC RAID FLASKS (300) ---
-  { id: "alc_f_wis", name: "Flask of Distilled Wisdom", cat: "Flask", skill: 300, forever: false, srcType: "Dungeon / Raid", source: "Stratholme Live — Balnazzar", cost: "Boss Drop", effect: "+2,000 Max Mana for 2h (Persists through death)", mats: "30 Dreamfoil, 10 Icecap, 1 Black Lotus, 1 Crystal Vial" },
-  { id: "alc_f_sup", name: "Flask of Supreme Power", cat: "Flask", skill: 300, forever: false, srcType: "Dungeon / Raid", source: "Scholomance — Ras Frostwhisper", cost: "Boss Drop", effect: "+150 Spell Damage for 2h (Shadow BiS)", mats: "30 Dreamfoil, 10 Mountain Silversage, 1 Black Lotus, 1 Crystal Vial" },
-  { id: "alc_f_titans", name: "Flask of the Titans", cat: "Flask", skill: 300, forever: false, srcType: "Dungeon / Raid", source: "UBRS — General Drakkisath", cost: "Boss Drop", effect: "+1,200 Max Health for 2h (Tank BiS)", mats: "30 Gromsblood, 10 Stonescale Oil, 1 Black Lotus, 1 Crystal Vial" },
-  { id: "alc_f_chrom", name: "Flask of Chromatic Resistance", cat: "Flask", skill: 300, forever: false, srcType: "Dungeon / Raid", source: "UBRS — Gyth", cost: "Boss Drop", effect: "+25 All Resistances for 2h", mats: "30 Icecap, 10 Mountain Silversage, 1 Black Lotus, 1 Crystal Vial" },
+  { id: "alc_f_wis", name: "Flask of Distilled Wisdom", cat: "Flask", skill: 300, forever: false, srcType: "Dungeon / Raid", source: "Stratholme Live — Balnazzar", cost: "Boss Drop", effect: "+2,000 Max Mana for 2h (Persists through death)", mats: "20 Dreamfoil, 6 Icecap, 1 Black Lotus, 1 Crystal Vial (Dec 11)" },
+  { id: "alc_f_sup", name: "Flask of Supreme Power", cat: "Flask", skill: 300, forever: false, srcType: "Dungeon / Raid", source: "Scholomance — Ras Frostwhisper", cost: "Boss Drop", effect: "+150 Spell Damage for 2h (Shadow BiS)", mats: "20 Dreamfoil, 6 Mountain Silversage, 1 Black Lotus, 1 Crystal Vial (Dec 11)" },
+  { id: "alc_f_titans", name: "Flask of the Titans", cat: "Flask", skill: 300, forever: false, srcType: "Dungeon / Raid", source: "UBRS — General Drakkisath", cost: "Boss Drop", effect: "+1,200 Max Health for 2h (Tank BiS)", mats: "20 Gromsblood, 6 Stonescale Oil, 1 Black Lotus, 1 Crystal Vial (Dec 11)" },
+  { id: "alc_f_chrom", name: "Flask of Chromatic Resistance", cat: "Flask", skill: 300, forever: false, srcType: "Dungeon / Raid", source: "UBRS — Gyth", cost: "Boss Drop", effect: "+25 All Resistances for 2h", mats: "20 Icecap, 6 Mountain Silversage, 1 Black Lotus, 1 Crystal Vial (Dec 11)" },
 
   // --- TRANSMUTES (47h Greater / 23h Elemental / 1h Lesser) ---
   { id: "alc_xm_legion", name: "Transmute: Legionite", cat: "Transmute", skill: 275, forever: true, srcType: "World Drop / AH", source: "High-level Endgame Drop / AH (Forever Exclusive)", cost: "Drop / AH", effect: "47h Greater CD — Highest-demand Forever crafting bar", mats: "Heavy Thorium Bar + Fel/Endgame Catalysts" },
@@ -3953,13 +4106,13 @@ const ALCHEMY_RECIPES = [
   // --- NINA SUREFIRE: ALL 28 MERCHANT'S FAVOR RECIPES (Alliance Redridge / Horde Barrens) ---
   { id: "alc_nf_griz", name: "Elixir of the Grizzly", cat: "Elixir", skill: 300, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "240 Favor (Honored)", favorCost: 240, way: NINA_WAY, effect: "+25 Strength & +2% Crit (Melee Raid BiS)" },
   { id: "alc_nf_mfrenzy", name: "Major Frenzy Potion", cat: "Potion", skill: 290, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "240 Favor (Honored)", favorCost: 240, way: NINA_WAY, effect: "+80 Attack Power for 30s (Combat Pot)" },
-  { id: "alc_nf_mspell", name: "Major Spellblasting Potion", cat: "Potion", skill: 285, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+47 Spell Power for 30s (Shadow Burst Pot)" },
+  { id: "alc_nf_mspell", name: "Major Spellblasting Potion", cat: "Potion", skill: 285, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+47 Spell Power for 30s (Shadow Burst Pot · Crystal Vial Dec 11)" },
   { id: "alc_nf_natpow", name: "Elixir of Nature Power", cat: "Elixir", skill: 285, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+40 Nature Spell Damage" },
   { id: "alc_nf_wicked", name: "Elixir of Wicked Regeneration", cat: "Elixir", skill: 285, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "Restores Health and Mana every 5 sec" },
-  { id: "alc_nf_mmend", name: "Major Mender's Potion", cat: "Potion", skill: 280, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+88 Healing for 30s (Holy Burst Pot)" },
-  { id: "alc_nf_owl", name: "Elixir of the Owl", cat: "Elixir", skill: 280, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+25 Intellect & +2% Crit (Int overwritten by AI)" },
+  { id: "alc_nf_mmend", name: "Major Mender's Potion", cat: "Potion", skill: 280, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+88 Healing for 30s (Holy Burst Pot · Crystal Vial Dec 11)" },
+  { id: "alc_nf_owl", name: "Elixir of the Owl", cat: "Elixir", skill: 280, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+25 Int & +2% Crit · 1h (Int overwritten by AI · Crystal Vial Dec 11)" },
   { id: "alc_nf_purge", name: "Potion of Elemental Purging", cat: "Potion", skill: 280, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "Utility elemental purge combat potion" },
-  { id: "alc_nf_sages", name: "Elixir of the Sages", cat: "Elixir", skill: 275, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+25 Spirit & +2% Crit (Spirit overwritten by DS)" },
+  { id: "alc_nf_sages", name: "Elixir of the Sages", cat: "Elixir", skill: 275, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+25 Spi & +2% Crit · 1h (Spi overwritten by DS · Crystal Vial Dec 11)" },
   { id: "alc_nf_whale", name: "Elixir of the Whale", cat: "Elixir", skill: 275, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+25 Spirit & +2% Crit / Tanky Caster Alt" },
   { id: "alc_nf_cunning", name: "Elixir of Cunning", cat: "Elixir", skill: 275, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+Agility & +Intellect hybrid elixir" },
   { id: "alc_nf_feroc", name: "Elixir of Ferocity", cat: "Elixir", skill: 275, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "Melee/Physical offensive elixir" },
@@ -3968,8 +4121,8 @@ const ALCHEMY_RECIPES = [
   { id: "alc_nf_phal", name: "Elixir of the Phalanx", cat: "Elixir", skill: 250, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "180 Favor (Honored)", favorCost: 180, way: NINA_WAY, effect: "+400 Health & +500 Armor (Tank BiS)" },
   { id: "alc_nf_dfire", name: "Dragonfire Potion", cat: "Potion", skill: 245, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "120 Favor (Friendly)", favorCost: 120, way: NINA_WAY, effect: "Deals Fire damage in a frontal cone" },
   { id: "alc_nf_gfort", name: "Elixir of Greater Fortitude", cat: "Elixir", skill: 200, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "120 Favor (Friendly)", favorCost: 120, way: NINA_WAY, effect: "High-tier Max Health elixir" },
-  { id: "alc_nf_gcleric", name: "Greater Cleric's Elixir", cat: "Elixir", skill: 195, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "120 Favor (Friendly)", favorCost: 120, way: NINA_WAY, effect: "+40 Healing Power (Holy Priest Raid BiS!)" },
-  { id: "alc_nf_gmage", name: "Greater Mageblood Elixir", cat: "Elixir", skill: 175, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "120 Favor (Friendly)", favorCost: 120, way: NINA_WAY, effect: "+20 MP5 (Core Holy Priest Raid BiS!)" },
+  { id: "alc_nf_gcleric", name: "Greater Cleric's Elixir", cat: "Elixir", skill: 195, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "120 Favor (Friendly)", favorCost: 120, way: NINA_WAY, effect: "+40 Healing Power · 1h (Holy Priest Raid BiS!)" },
+  { id: "alc_nf_gmage", name: "Greater Mageblood Elixir", cat: "Elixir", skill: 175, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "120 Favor (Friendly)", favorCost: 120, way: NINA_WAY, effect: "+20 MP5 · 1h (Core Holy Priest Raid BiS!)" },
   { id: "alc_nf_gspir", name: "Elixir of Greater Spirit", cat: "Elixir", skill: 165, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "120 Favor (Friendly)", favorCost: 120, way: NINA_WAY, effect: "Mid-tier Spirit elixir" },
   { id: "alc_nf_frenzy", name: "Frenzy Potion", cat: "Potion", skill: 140, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "45 Favor (No Rep)", favorCost: 45, way: NINA_WAY, effect: "Mid-tier Attack Power combat potion" },
   { id: "alc_nf_spell", name: "Spellblasting Potion", cat: "Potion", skill: 135, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "45 Favor (No Rep)", favorCost: 45, way: NINA_WAY, effect: "Mid-tier Spell Power combat potion" },
@@ -3981,7 +4134,7 @@ const ALCHEMY_RECIPES = [
   { id: "alc_nf_lspir", name: "Elixir of Lesser Spirit", cat: "Elixir", skill: 65, forever: true, srcType: "Merchant's Favor", source: "Nina Surefire — Three Corners, Redridge", cost: "45 Favor (No Rep)", favorCost: 45, way: NINA_WAY, effect: "Early Spirit leveling elixir" },
 
   // --- KEY ENDGAME VENDOR & RAID CONSUMABLE RECIPES ---
-  { id: "alc_mmp", name: "Major Mana Potion", cat: "Potion", skill: 295, forever: false, srcType: "Vendor", source: "Magnus Frostwake (WPL) / Scholomance (Gandling)", cost: "4g (Vendor) / Drop", way: "/way Western Plaguelands 68.1 75.0 Magnus Frostwake", effect: "Restores 1,350–2,250 Mana (Mandatory Raid Pot)", mats: "3 Dreamfoil, 2 Icecap, 1 Crystal Vial" },
+  { id: "alc_mmp", name: "Major Mana Potion", cat: "Potion", skill: 295, forever: false, srcType: "Vendor", source: "Magnus Frostwake (WPL) / Scholomance (Gandling)", cost: "4g (Vendor) / Drop", way: "/way Western Plaguelands 68.1 75.0 Magnus Frostwake", effect: "Restores 1,350–2,250 Mana (Mandatory Raid Pot)", mats: "2 Dreamfoil, 1 Icecap, 1 Crystal Vial (Dec 11)" },
   { id: "alc_gfpp", name: "Greater Fire Protection Potion", cat: "Potion", skill: 290, forever: false, srcType: "Dungeon / Raid", source: "LBRS — Firebrand Pyromancer", cost: "Dungeon Drop / AH", effect: "Absorbs 1,950–3,250 Fire (Onyxia Mandatory)", mats: "1 Elemental Fire, 1 Dreamfoil, 1 Crystal Vial" },
   { id: "alc_gnpp", name: "Greater Nature Protection Potion", cat: "Potion", skill: 290, forever: false, srcType: "World Drop / AH", source: "WPL — Rotting Behemoth / Decaying Horror", cost: "World Drop / AH", effect: "Absorbs 1,950–3,250 Nature (Hyjal / Khalith)", mats: "1 Elemental Earth, 1 Dreamfoil, 1 Crystal Vial" },
   { id: "alc_gspp", name: "Greater Shadow Protection Potion", cat: "Potion", skill: 290, forever: false, srcType: "World Drop / AH", source: "EPL — Dark Adept / Shadowmage", cost: "World Drop / AH", effect: "Absorbs 1,950–3,250 Shadow (Anara / Kathris)", mats: "1 Shadow Oil, 1 Dreamfoil, 1 Crystal Vial" },
@@ -4047,8 +4200,143 @@ function toggleRecipeWishlist(id) {
   scheduleSave();
 }
 
-function renderProfessionsTab() {
+
+const HERB_CALC_RECIPES = [
+  { id: "f_wis", name: "Flask of Distilled Wisdom", sub: "2h · +2,000 Mana", mats: { "Dreamfoil": 20, "Icecap": 6, "Black Lotus": 1, "Crystal Vial": 1 } },
+  { id: "fnat_swift", name: "Flask of Natural Swiftness", sub: "2h · Hyjal/BD Haste", mats: { "Death Lotus": 1, "Marefoil": 18, "Icecap": 6, "Imbued Vial": 1 } },
+  { id: "f_sup", name: "Flask of Supreme Power", sub: "2h · +150 SP", mats: { "Dreamfoil": 20, "Mountain Silversage": 6, "Black Lotus": 1, "Crystal Vial": 1 } },
+  { id: "g_cleric", name: "Greater Cleric's Elixir", sub: "1h · +40 Heal", mats: { "Dreamfoil": 2, "Sungrass": 1, "Crystal Vial": 1 } },
+  { id: "g_mage", name: "Greater Mageblood Elixir", sub: "1h · +20 MP5", mats: { "Dreamfoil": 1, "Plaguebloom": 2, "Crystal Vial": 1 } },
+  { id: "g_arcane", name: "Greater Arcane Elixir", sub: "1h · +35 SP", mats: { "Dreamfoil": 3, "Mountain Silversage": 1, "Crystal Vial": 1 } },
+  { id: "shad_pow", name: "Elixir of Shadow Power", sub: "1h · +40 Shadow", mats: { "Ghost Mushroom": 3, "Crystal Vial": 1 } },
+  { id: "mmp", name: "Major Mana Potion", sub: "Combat · Dec 11 Mats", mats: { "Dreamfoil": 2, "Icecap": 1, "Crystal Vial": 1 } },
+  { id: "gfpp", name: "Greater Fire Prot Pot", sub: "Onyxia Mandatory", mats: { "Elemental Fire": 1, "Dreamfoil": 1, "Crystal Vial": 1 } },
+  { id: "gnpp", name: "Greater Nature Prot Pot", sub: "Hyjal / Khalith", mats: { "Elemental Earth": 1, "Dreamfoil": 1, "Crystal Vial": 1 } }
+];
+
+function ensureHerbCalcState() {
+  if (!state.herbCalc) state.herbCalc = defaultState().herbCalc;
+  return state.herbCalc;
+}
+
+function adjustHerbQty(id, delta) {
+  const hc = ensureHerbCalcState();
+  hc[id] = Math.max(0, Math.min(99, (parseInt(hc[id], 10) || 0) + delta));
+  renderHerbCalculator();
+  scheduleSave();
+}
+
+function applyHerbPreset(preset) {
+  const base = { fnat_swift: 0, f_wis: 0, f_sup: 0, g_cleric: 0, g_mage: 0, g_arcane: 0, shad_pow: 0, mmp: 0, gfpp: 0, gnpp: 0 };
+  if (preset === "barrow") {
+    Object.assign(base, { fnat_swift: 1, g_cleric: 2, g_mage: 2, mmp: 12, gnpp: 2 });
+  } else if (preset === "hyjal") {
+    Object.assign(base, { f_wis: 1, fnat_swift: 1, g_cleric: 3, g_mage: 3, mmp: 20, gnpp: 5 });
+  } else if (preset === "onyxia") {
+    Object.assign(base, { f_wis: 1, g_cleric: 1, g_mage: 1, mmp: 10, gfpp: 3 });
+  } else if (preset === "shadow") {
+    Object.assign(base, { f_sup: 1, g_arcane: 2, shad_pow: 2, mmp: 10 });
+  }
+  state.herbCalc = base;
+  renderHerbCalculator();
+  scheduleSave();
+}
+
+function computeHerbTotals() {
+  const hc = ensureHerbCalcState();
+  const totals = {};
+  HERB_CALC_RECIPES.forEach(r => {
+    const qty = parseInt(hc[r.id], 10) || 0;
+    if (qty <= 0) return;
+    Object.entries(r.mats).forEach(([mat, per]) => {
+      totals[mat] = (totals[mat] || 0) + per * qty;
+    });
+  });
+  return totals;
+}
+
+function renderHerbCalculator() {
+  const inpMount = document.getElementById("herbCalcInputs");
+  const totMount = document.getElementById("herbCalcTotals");
+  if (!inpMount || !totMount) return;
+  const hc = ensureHerbCalcState();
+
+  inpMount.innerHTML = HERB_CALC_RECIPES.map(r => {
+    const qty = parseInt(hc[r.id], 10) || 0;
+    return `
+      <div class="herb-calc-row ${qty > 0 ? "active-qty" : ""}">
+        <div style="min-width:0;">
+          <div style="font-size:12px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.name)}</div>
+          <div style="font-size:10.5px;color:var(--muted);">${esc(r.sub)}</div>
+        </div>
+        <div class="herb-qty-ctrl">
+          <button type="button" class="herb-qty-btn" onclick="adjustHerbQty('${r.id}', -1)">−</button>
+          <span class="herb-qty-val">${qty}</span>
+          <button type="button" class="herb-qty-btn" onclick="adjustHerbQty('${r.id}', 1)">+</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  const totals = computeHerbTotals();
+  const entries = Object.entries(totals).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) {
+    totMount.innerHTML = `<span style="font-size:12px;color:var(--muted);">Pick a raid preset above or add quantities on the left to calculate herbs &amp; vials.</span>`;
+  } else {
+    totMount.innerHTML = entries.map(([mat, cnt]) => `<span class="herb-pill"><strong>${cnt}×</strong> ${esc(mat)}</span>`).join("");
+  }
+}
+
+function copyHerbShoppingList() {
+  const totals = computeHerbTotals();
+  const entries = Object.entries(totals).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) {
+    showToast("Add at least one craft first!");
+    return;
+  }
+  const text = "Raid Night Alchemy Shopping List:\n" + entries.map(([m, c]) => `- ${c}x ${m}`).join("\n");
+  window.wowHub.copyText(text);
+  showToast("📋 Copied Raid Herb Shopping List!");
+}
+
+function jumpToHerbCalc() {
+  switchMode("professions");
+  setTimeout(() => {
+    const el = document.getElementById("herbCalcCard");
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, 60);
+}
+
+async function linkProfRecipesTooltipsUI() {
   const ps = ensureProfState();
+  if (!ps.recipeIds) ps.recipeIds = {};
+  const missing = ALCHEMY_RECIPES.filter(r => !ps.recipeIds[r.id]).map(r => ({ id: r.id, name: r.name }));
+  if (!missing.length) {
+    showToast("All Alchemy recipes already have Forever tooltips linked!");
+    return;
+  }
+  const btn = document.getElementById("btnLinkProfTooltips");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Linking..."; }
+  showToast(`📘 Resolving Wowhead Forever tooltips for ${missing.length} Alchemy recipes...`);
+  try {
+    const res = await window.wowHub.enrichRecipes(missing);
+    if (res && res.ok && res.idMap) {
+      Object.assign(ps.recipeIds, res.idMap);
+      renderProfessionsTab();
+      scheduleSave();
+      showToast(`✅ Linked ${Object.keys(res.idMap).length} Forever recipe tooltips!`);
+    }
+  } catch (_) {
+    showToast("Could not reach Wowhead Forever right now.");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "📘 Link Tooltips"; }
+  }
+}
+
+function renderProfessionsTab() {
+  renderHerbCalculator();
+  const ps = ensureProfState();
+  const recIds = ps.recipeIds || {};
   const known = ps.known || {};
   const wish = ps.wishlist || {};
 
@@ -4122,7 +4410,7 @@ function renderProfessionsTab() {
           <button type="button" class="star-btn ${isWish ? "starred" : ""}" onclick="toggleRecipeWishlist('${r.id}')" title="Toggle Wishlist">★</button>
         </td>
         <td>
-          <strong style="color:#fff;">${esc(r.name)}</strong>
+          ${recIds[r.id] ? `<a class="wow-link" href="https://www.wowhead.com/forever/item=${recIds[r.id]}" data-wowhead="item=${recIds[r.id]}&domain=forever" onclick="event.preventDefault(); event.stopPropagation(); openSite('https://www.wowhead.com/forever/item=${recIds[r.id]}')">${esc(r.name)}</a>` : `<strong style="color:#fff;">${esc(r.name)}</strong>`}
           <span class="tag muted" style="margin-left:4px;">${esc(r.cat)}</span>
           ${r.forever ? `<span class="forever-pill">FOREVER</span>` : ""}
           <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${esc(r.effect)}${r.mats ? ` · <span style="color:#94a3b8;">Mats: ${esc(r.mats)}</span>` : ""}</div>
@@ -4140,6 +4428,7 @@ function renderProfessionsTab() {
       </tr>
     `;
   }).join("");
+  setTimeout(refreshWowhead, 60);
 }
 
 /* ============================================================================
@@ -4265,9 +4554,16 @@ async function init() {
         lesserReadyAt: sanitizeReadyAtMs(loaded.transmutes && loaded.transmutes.lesserReadyAt, 3)
       },
       weeklyQuests: { ...defaultState().weeklyQuests, ...(loaded.weeklyQuests || {}) },
+      watchersRep: {
+        ...defaultState().watchersRep,
+        ...(loaded.watchersRep || {}),
+        shards: { ...((loaded.watchersRep && loaded.watchersRep.shards) || {}) }
+      },
+      herbCalc: { ...defaultState().herbCalc, ...(loaded.herbCalc || {}) },
       professions: {
         known: { ...((loaded.professions && loaded.professions.known) || {}) },
-        wishlist: { ...((loaded.professions && loaded.professions.wishlist) || {}) }
+        wishlist: { ...((loaded.professions && loaded.professions.wishlist) || {}) },
+        recipeIds: { ...((loaded.professions && loaded.professions.recipeIds) || {}) }
       },
       upgradeRoutes: {
         ...defaultState().upgradeRoutes,
@@ -4329,6 +4625,7 @@ async function init() {
     else if (action === "focus-web") switchMode("web");
   });
 
+  document.addEventListener("click", () => closeRouteMoreMenu());
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       const anyOpen = document.querySelector(".modal-backdrop.open");

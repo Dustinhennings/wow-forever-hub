@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.6.5</span>
+        <span class="ver-pill" id="appVersionBadge">v1.7.0</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -226,13 +226,16 @@
                     </div>
                     <div class="xmute-timer" id="greaterXmuteTimer">READY NOW</div>
                     <div style="font-size:11.5px;color:var(--muted);" id="greaterXmuteSub">Legionite Bar (47h), Arcanite Bar (47h) &amp; Undeath→Water (23h) share this cooldown in WoW: Forever.</div>
-                    <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                      <button class="mini-btn purple" onclick="startGreaterXmute('Legionite Bar', 47)">Used Legionite (47h)</button>
-                      <button class="mini-btn gold" onclick="startGreaterXmute('Arcanite Bar', 47)">Used Arcanite (47h)</button>
-                      <button class="mini-btn accent" onclick="startGreaterXmute('Undeath → Water', 23)">Used Undeath→Water (23h)</button>
-                      <button class="mini-btn" onclick="openCustomXmuteModal()">⏱ Set Remaining...</button>
-                      <button class="mini-btn danger" onclick="clearXmute('greater')">Reset</button>
-                    </div>
+                    <details class="xmute-manual-details">
+                      <summary>▸ Manual Override Controls (if not using /reload auto-sync)</summary>
+                      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                        <button class="mini-btn purple" onclick="startGreaterXmute('Legionite Bar', 47)">Used Legionite (47h)</button>
+                        <button class="mini-btn gold" onclick="startGreaterXmute('Arcanite Bar', 47)">Used Arcanite (47h)</button>
+                        <button class="mini-btn accent" onclick="startGreaterXmute('Undeath → Water', 23)">Used Undeath→Water (23h)</button>
+                        <button class="mini-btn" onclick="openCustomXmuteModal()">⏱ Set Remaining...</button>
+                        <button class="mini-btn danger" onclick="clearXmute('greater')">Reset</button>
+                      </div>
+                    </details>
                   </div>
 
                   <div class="xmute-box" id="lesserXmuteBox">
@@ -273,13 +276,19 @@
                     <button class="pill-tab active holy" id="routeSpec-holy" onclick="switchRouteSpec('holy')">Holy Route</button>
                     <button class="pill-tab shadow" id="routeSpec-shadow" onclick="switchRouteSpec('shadow')">Shadow Route</button>
                   </div>
-                  <button class="bar-btn green" onclick="pullRouteFromMythicSimTab()" title="Read Droptimizer results directly from your open MythicSim tab (no Gemini needed!)">⚡ Pull from MythicSim</button>
-                  <button class="bar-btn purple" onclick="captureRouteFromGemini()" title="Pull Gemini's latest Droptimizer or Gear Review reply directly into this tab">📥 Pull from Gemini</button>
-                  <button class="bar-btn accent" onclick="openPasteRouteModal()" title="Paste an AI route or wowhub-route JSON manually">📋 Paste Route</button>
-                  <button class="bar-btn" onclick="openAddRouteStepModal()">+ Add Target</button>
-                  <button class="bar-btn" id="btnVerifyForeverRoute" onclick="verifyRouteForeverIdsUI()" title="Look up missing Forever item IDs, fix slots, enable mouseover tooltips & verify Classic Data tags">📘 Verify Forever IDs</button>
+                  <button class="bar-btn green" onclick="pullRouteFromMythicSimTab()" title="Pull Droptimizer OR Best Enchants results directly from your open MythicSim tab">⚡ Pull from MythicSim</button>
                   <button class="bar-btn" onclick="auditMissingEnchantsToRouteUI()" title="Scan your equipped gear for unenchanted slots and add verified WoW: Forever Phase 1 enchants">✨ Audit Enchants</button>
                   <button class="bar-btn gold" onclick="syncRouteWithGearUI()" title="Scan your equipped gear & bags and auto-check anything you now own">🔄 Sync w/ Gear</button>
+                  <div class="route-more-wrap">
+                    <button class="bar-btn" id="btnRouteMore" onclick="toggleRouteMoreMenu(event)">⚙️ More ▾</button>
+                    <div class="route-more-menu" id="routeMoreMenu">
+                      <button type="button" class="route-more-item" onclick="closeRouteMoreMenu(); verifyRouteForeverIdsUI()">📘 Verify Forever IDs</button>
+                      <button type="button" class="route-more-item" onclick="closeRouteMoreMenu(); captureRouteFromGemini()">📥 Pull from Gemini</button>
+                      <button type="button" class="route-more-item" onclick="closeRouteMoreMenu(); openPasteRouteModal()">📋 Paste AI Route</button>
+                      <button type="button" class="route-more-item" onclick="closeRouteMoreMenu(); openAddRouteStepModal()">➕ Add Manual Target</button>
+                      <button type="button" class="route-more-item danger" onclick="closeRouteMoreMenu(); clearActiveRoute()">🗑️ Clear Active Route</button>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="card-body">
@@ -293,9 +302,11 @@
                     <button class="pill-tab" onclick="setRouteFilter('Pix Xizzix', this)">Pix Xizzix</button>
                     <button class="pill-tab" onclick="setRouteFilter('Raid', this)">Raids</button>
                     <button class="pill-tab" onclick="setRouteFilter('Crafted / AH', this)">Crafted / AH</button>
+                    <button class="pill-tab" onclick="setRouteFilter('Reputation', this)">Reputation</button>
                     <button class="pill-tab" id="routeEnchFilterBtn" onclick="setRouteFilter('Enchant', this)">Enchants</button>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;">
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                    <input type="text" id="routeSearchInput" class="route-search" placeholder="🔍 Quick-search item or boss..." oninput="renderUpgradeRoute()" />
                     <select id="routeMinGainSelect" onchange="setRouteMinGain(this.value)" title="Hide tiny sidegrades below this HPS/DPS threshold" style="padding:4px 7px;border-radius:6px;border:1px solid var(--border);background:#0a0d15;color:var(--green);font-size:11.5px;font-weight:700;">
                       <option value="0">All Gains</option>
                       <option value="3">≥ +3</option>
@@ -308,7 +319,6 @@
                       <button class="pill-tab" id="routeView-byslot" onclick="setRouteViewMode('byslot')">By Slot (Top 5)</button>
                       <button class="pill-tab" id="routeView-grouped" onclick="setRouteViewMode('grouped')">By Boss / Source</button>
                     </div>
-                    <button class="mini-btn danger" onclick="clearActiveRoute()" title="Clear current spec route (saved to history first)">Clear</button>
                   </div>
                 </div>
               </div>
@@ -435,11 +445,14 @@
 
               <div class="card">
                 <div class="card-head">
-                  <h2>🧪 Raid Consumable Stacking Cheat Sheet (WoW: Forever)</h2>
-                  <div class="pill-tabs">
+                  <h2>🧪 Raid Consumable Stacking Cheat Sheet (WoW: Forever · Dec 11 1h Elixirs)</h2>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                    <button class="mini-btn green" onclick="jumpToHerbCalc()">🌿 Raid Herb Calculator</button>
+                    <div class="pill-tabs">
                     <button class="pill-tab active" onclick="setConsumeFilter('all', this)">All</button>
                     <button class="pill-tab holy" onclick="setConsumeFilter('holy', this)">Holy Main</button>
                     <button class="pill-tab shadow" onclick="setConsumeFilter('shadow', this)">Shadow Off</button>
+                    </div>
                   </div>
                 </div>
                 <div class="card-body">
@@ -482,10 +495,37 @@
               </div>
             </div>
 
+            <!-- RAID NIGHT HERB & CRAFT CALCULATOR (v1.7.0 · Post-Dec 11 Mats) -->
+            <div class="card" id="herbCalcCard">
+              <div class="card-head">
+                <h2>🌿 Raid Night Herb &amp; Craft Calculator <span class="tag green">Dec 11 Reduced Mats · 1h Elixirs</span></h2>
+                <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+                  <button class="mini-btn accent" onclick="applyHerbPreset('barrow')">2h Barrow Deeps</button>
+                  <button class="mini-btn green" onclick="applyHerbPreset('hyjal')">3h Hyjal Summit</button>
+                  <button class="mini-btn gold" onclick="applyHerbPreset('onyxia')">Onyxia Night</button>
+                  <button class="mini-btn purple" onclick="applyHerbPreset('shadow')">Shadow Off-Spec</button>
+                  <button class="mini-btn danger" onclick="applyHerbPreset('clear')">Reset</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="herb-calc-layout">
+                  <div class="herb-calc-grid" id="herbCalcInputs"></div>
+                  <div class="herb-totals-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <strong style="color:#fff;font-size:13px;">🛒 Total Mats Shopping List</strong>
+                      <button class="mini-btn gold" onclick="copyHerbShoppingList()">📋 Copy List</button>
+                    </div>
+                    <div class="herb-pill-list" id="herbCalcTotals"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="card">
               <div class="card-head">
                 <h2>⚗️ WoW: Forever Alchemy Recipe Tracker <span class="tag green" id="profFilterCountTag">0 shown</span></h2>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                  <button class="mini-btn purple" id="btnLinkProfTooltips" onclick="linkProfRecipesTooltipsUI()" title="Resolve live Wowhead Forever item IDs for mouseover tooltips">📘 Link Tooltips</button>
                   <button class="mini-btn gold" onclick="copySimple('/way Redridge Mountains 10.8 72.4 Nina Surefire', 'Copied Nina Surefire /way!')">📍 Nina Surefire /way</button>
                   <button class="mini-btn accent" onclick="openSite('https://www.wowhead.com/forever/items/recipes/alchemy')">📘 Wowhead Alchemy ↗</button>
                   <button class="mini-btn" onclick="openSite('https://timesaver.gg/tools/wow-forever/merchants-favor/alchemy')">💰 Favor Planner ↗</button>
@@ -741,7 +781,7 @@
 
         <!-- DAILY PANEL -->
         <div id="rmPanel-daily" style="display:none;">
-          <p style="margin:0 0 8px;font-size:12px;color:var(--muted);">Daily boss Tarnished Undermine Real lockouts reset every morning at <strong style="color:#fff;">7:00 AM PST (15:00 UTC)</strong>. Live holding cap is <strong style="color:var(--gold);">250 Reals</strong>.</p>
+          <p style="margin:0 0 8px;font-size:12px;color:var(--muted);">Daily boss Tarnished Undermine Real lockouts reset every morning at <strong style="color:#fff;">7:00 AM PST (15:00 UTC)</strong>. Live holding cap is <strong style="color:var(--gold);">250 Reals</strong>. <em>Dec 11 Tip:</em> Once your Pix Xizzix gear buys are done, <strong>Damaged Undermine Supply Crates</strong> now drop <strong>Dark Runes</strong>, <strong>Death Lotus</strong>, and boosted raid herbs!</p>
           <table>
             <thead>
               <tr>

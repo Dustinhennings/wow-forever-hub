@@ -14,7 +14,7 @@ const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
 
-const APP_VERSION = "1.6.5";
+const APP_VERSION = "1.7.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -976,6 +976,30 @@ ipcMain.handle("app:relaunch", () => {
 ipcMain.handle("state:load", () => readSaveFile());
 ipcMain.handle("state:save", (_e, data) => ({ ok: true, savedAt: writeSaveFile(data) }));
 ipcMain.handle("items:resolve-batch", (_e, entries) => resolveItemBatch(entries));
+ipcMain.handle("items:enrich-recipes", async (_e, recipes) => {
+  const cache = readItemCache();
+  if (!cache.nameToId) cache.nameToId = {};
+  const list = Array.isArray(recipes) ? recipes : [];
+  const idMap = {};
+  const CONCURRENCY = 5;
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < list.length) {
+      const rec = list[cursor++];
+      if (!rec || !rec.id || !rec.name) continue;
+      let foundId = await searchForeverItemIdByName(rec.name, cache);
+      if (!foundId && !/^recipe:/i.test(rec.name)) {
+        foundId = await searchForeverItemIdByName("Recipe: " + rec.name, cache);
+      }
+      if (foundId) idMap[rec.id] = foundId;
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, list.length) }, () => worker()));
+  writeItemCache(cache);
+  return { ok: true, idMap, count: Object.keys(idMap).length };
+});
 ipcMain.handle("items:enrich-route", async (_e, items) => {
   const enriched = await enrichRouteItemsForever(items || []);
   return { ok: true, items: enriched };
@@ -1469,9 +1493,61 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         });
       }
 
+      // Strategy B: Best Enchants detection (if page is showing Best Enchants or no Droptimizer gear rows found)
+      const isEnchPage = /best enchants/i.test(fullText.slice(0, 1200));
+      const enchantItems = [];
+      if (items.length === 0 || isEnchPage) {
+        const ENCH_NAME_RE = /\b(Enchant\s+[A-Za-z -]+|Lesser Arcanum[A-Za-z ']+|Arcanum of[A-Za-z ']+|Brilliant Mana Oil|Lesser Mana Oil|Minor Mana Oil|Wizard Oil|Mana Oil|Rugged Armor Kit|Heavy Armor Kit|Core Armor Kit)\b/i;
+        const SLOT_HDR_RE = /^(Head|Neck|Shoulder|Shoulders|Back|Cloak|Chest|Wrist|Bracer|Bracers|Hands|Gloves|Waist|Belt|Legs|Feet|Boots|Main Hand|Weapon|Two-Hand|Off-Hand|Off Hand|Shield)$/i;
+        const lines = fullText.split('\n').map(l => l.replace(/[ \t]+/g, ' ').trim()).filter(Boolean);
+        let curSlot = '';
+        const seenEnch = new Set();
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          if (SLOT_HDR_RE.test(ln)) { curSlot = ln; continue; }
+          const em = ln.match(ENCH_NAME_RE);
+          if (em) {
+            const gainHere = parsePositiveGain(ln) || (i + 1 < lines.length ? parsePositiveGain(lines[i + 1]) : null);
+            if (gainHere) {
+              const eName = em[1].trim();
+              const eKey = (eName.toLowerCase() + '|' + curSlot.toLowerCase());
+              if (!seenEnch.has(eKey)) {
+                seenEnch.add(eKey);
+                enchantItems.push({
+                  item: eName,
+                  itemId: null,
+                  slot: curSlot || '',
+                  source: 'MythicSim Best Enchants',
+                  category: 'Enchant',
+                  gain: gainHere.gain,
+                  gainNum: gainHere.gainNum,
+                  gainPct: gainHere.gainPct,
+                  classicData: false,
+                  notes: 'Pulled from MythicSim Best Enchants'
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (enchantItems.length > 0 && (items.length === 0 || isEnchPage)) {
+        enchantItems.sort((a, b) => (b.gainNum || 0) - (a.gainNum || 0));
+        return {
+          ok: true,
+          mode: 'enchants',
+          spec,
+          metric,
+          equippedScore,
+          count: enchantItems.length,
+          items: enchantItems.slice(0, 60)
+        };
+      }
+
       items.sort((a, b) => (b.gainNum || 0) - (a.gainNum || 0));
       return {
         ok: true,
+        mode: 'droptimizer',
         spec,
         metric,
         equippedScore,
@@ -1492,7 +1568,7 @@ ipcMain.handle("web:pull-mythicsim", async () => {
     }
 
     // Enrich missing slots, resolve missing Forever item IDs, and force-verify Classic Data items against WoW: Forever (dataEnv=16)
-    await enrichRouteItemsForever(data.items);
+    if (data.mode !== "enchants") await enrichRouteItemsForever(data.items);
 
     return { ...data, url, title };
   } catch (err) {

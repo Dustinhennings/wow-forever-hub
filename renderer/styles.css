@@ -1311,3 +1311,207 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--green); 
   border: 1px solid rgba(192, 132, 252, 0.45);
   vertical-align: middle;
 }
+
+
+/* v1.7.0 Cleanup, Quick-Search, Watchers Rep Tracker & Raid Herb Calculator */
+.route-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.route-more-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  min-width: 195px;
+  background: var(--surface-2);
+  border: 1px solid #3c4b73;
+  border-radius: 9px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
+  padding: 5px;
+  z-index: 400;
+  flex-direction: column;
+  gap: 3px;
+}
+.route-more-menu.open { display: flex; }
+.route-more-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.route-more-item:hover { background: var(--surface-hover); color: #fff; }
+.route-more-item.danger { color: #fca5a5; }
+.route-more-item.danger:hover { background: var(--danger-bg); }
+.route-search {
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #0a0d15;
+  color: var(--text);
+  font-size: 12px;
+  min-width: 175px;
+  outline: none;
+}
+.route-search:focus { border-color: var(--accent); }
+
+.xmute-manual-details {
+  margin-top: 2px;
+  border-top: 1px dashed rgba(42, 51, 77, 0.7);
+  padding-top: 6px;
+}
+.xmute-manual-details summary {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.xmute-manual-details summary:hover { color: var(--text); }
+.xmute-manual-details[open] summary { margin-bottom: 6px; color: var(--accent); }
+
+.watchers-card {
+  margin-bottom: 14px;
+  padding: 12px 15px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(24, 34, 56, 0.9), rgba(14, 19, 32, 0.96));
+  border: 1px solid rgba(192, 132, 252, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.watchers-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.watchers-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.watchers-shards-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.shard-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #0b0e16;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+.shard-chip:hover { border-color: var(--accent); color: #fff; }
+.shard-chip.have {
+  background: var(--green-bg);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+}
+.shard-chip.gold-chip.have {
+  background: var(--gold-bg);
+  border-color: rgba(245, 196, 81, 0.55);
+  color: var(--gold);
+}
+
+.herb-calc-layout {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+.herb-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+  gap: 7px;
+}
+.herb-calc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #0b0e16;
+  border: 1px solid var(--border);
+}
+.herb-calc-row.active-qty {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 40, 34, 0.28);
+}
+.herb-qty-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.herb-qty-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+.herb-qty-btn:hover { background: var(--surface-hover); border-color: var(--accent); }
+.herb-qty-val {
+  min-width: 24px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 12.5px;
+  color: #fff;
+}
+.herb-totals-box {
+  background: #0b0e16;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 9px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.herb-pill-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.herb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: #e2e8f0;
+}
+.herb-pill strong { color: var(--gold); }
+@media (max-width: 960px) {
+  .herb-calc-layout { grid-template-columns: 1fr; }
+}
