@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.7.3";
+const RENDERER_VERSION = "1.8.0";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -783,6 +783,23 @@ function defaultState() {
   return {
     activeMode: "web",
     activeSiteId: "site_wh",
+    activeCharKey: "",
+    characters: {},
+    altMeta: {
+      realm: "",
+      className: "Priest",
+      level: 60,
+      xp: 0,
+      xpMax: 0,
+      restedXp: 0,
+      isResting: true,
+      zone: "",
+      lastSeen: 0,
+      goalLevel: 60,
+      wellRestedRank: 0,
+      cooldowns: { saltShakerReadyAt: 0, moonclothReadyAt: 0 },
+      prepChecklist: { wellRested: false, talented: false, sleepingBag: false, campTent: false, xpFood: false, bagsGold: false }
+    },
     activeRaidTab: "barrow",
     lastUrl: "https://www.wowhead.com/forever",
     adblockEnabled: true,
@@ -888,6 +905,7 @@ function scheduleSave() {
   clearTimeout(saveDebounce);
   saveDebounce = setTimeout(async () => {
     try {
+      if (typeof snapshotActiveCharToRoster === "function") snapshotActiveCharToRoster();
       const res = await window.wowHub.saveState(state);
       if (res && res.savedAt) {
         document.getElementById("saveIndicator").textContent = `Saved ${res.savedAt}`;
@@ -1345,47 +1363,543 @@ function saveCustomXmute(e) {
   showToast(`⏱ Set ${type} cooldown to ${hrs}h ${mins}m remaining!`);
 }
 
-function applyWowHubSyncPayload(data, isAuto = false) {
-  if (!data || typeof data !== "object") return false;
-  if (!state.transmutes) state.transmutes = { greaterReadyAt: 0, greaterType: "", lesserReadyAt: 0 };
 
-  if (data.charName && !state.character.name) state.character.name = data.charName;
+/* ============================================================================
+   MULTI-CHARACTER ROSTER & ALT LEVELING ENGINE (v1.8.0)
+   ============================================================================ */
+const PER_CHAR_KEYS = [
+  "character", "transmutes", "upgradeRoutes", "bossKills", "bossNotes",
+  "watchersRep", "professions", "frItems", "altMeta"
+];
+
+const ALT_PREP_ITEMS = [
+  { id: "wellRested", title: "Legacy: Well Rested (5/5)", desc: "+20% rested XP gain rate and raises cap from 150% to 180%." },
+  { id: "talented", title: "Legacy: Talented (5/5)", desc: "Unlocks key spec talents 5 levels earlier (capstone talent at Lv 35!)." },
+  { id: "sleepingBag", title: "Cozy Sleeping Bag (+3% XP)", desc: "Quick quest chain for stackable +3% XP buff + rested trickle." },
+  { id: "campTent", title: "Camp Tent (LW 20)", desc: "Top up rested XP at campfires anywhere in the world." },
+  { id: "xpFood", title: "Crafted +5% Mob XP Food", desc: "Stock stackable WoW: Forever leveling food before dungeon/quest grinds." },
+  { id: "bagsGold", title: "Starter Bags, Wand/Weapon & Gold", desc: "Mail 14-16 slot bags, leveling wand/weapon upgrades & starter profession kits from main." }
+];
+
+function createFreshCharRecord(name = "New Alt", className = "Priest", level = 1, goalLevel = 60, profs = "") {
+  const def = defaultState();
+  const isPriest = /priest/i.test(className || "");
+  return {
+    character: {
+      ...def.character,
+      name,
+      raceClass: `${className || "Adventurer"} (Level ${level || 1})`,
+      profs: profs || "",
+      talents: isPriest ? "Holy Main Spec / Shadow Off-Spec" : "Primary Spec / Off-Spec"
+    },
+    transmutes: { greaterReadyAt: 0, greaterType: "", lesserReadyAt: 0 },
+    upgradeRoutes: def.upgradeRoutes,
+    bossKills: {},
+    bossNotes: {},
+    watchersRep: def.watchersRep,
+    professions: { known: {}, wishlist: {}, recipeIds: {} },
+    frItems: JSON.parse(JSON.stringify(DEFAULT_FR_ITEMS)),
+    altMeta: {
+      ...def.altMeta,
+      className: className || "Priest",
+      level: Number(level) || 1,
+      goalLevel: Number(goalLevel) || 60
+    }
+  };
+}
+
+function normalizeCharKey(rawKey, fallbackName) {
+  const clean = String(rawKey || fallbackName || "Stunna").trim();
+  return clean || "Stunna";
+}
+
+function findMatchingRosterKey(incomingKey, incomingName) {
+  const chars = (state && state.characters) || {};
+  if (incomingKey && chars[incomingKey]) return incomingKey;
+  const lowName = String(incomingName || "").trim().toLowerCase();
+  if (!lowName) return incomingKey || state.activeCharKey || "Stunna";
+  for (const k of Object.keys(chars)) {
+    const rec = chars[k];
+    const recName = ((rec && rec.character && rec.character.name) || "").trim().toLowerCase();
+    const kShort = k.includes("-") ? k.split("-").slice(1).join("-").toLowerCase() : k.toLowerCase();
+    if (recName === lowName || kShort === lowName || k.toLowerCase() === lowName) {
+      return k;
+    }
+  }
+  return incomingKey || incomingName || "Stunna";
+}
+
+function ensureMultiCharMigration() {
+  if (!state.characters || typeof state.characters !== "object") state.characters = {};
+  if (!state.altMeta || typeof state.altMeta !== "object") state.altMeta = defaultState().altMeta;
+
+  const keys = Object.keys(state.characters);
+  if (keys.length === 0) {
+    const baseName = (state.character && state.character.name && state.character.name.trim()) || "Stunna";
+    const key = normalizeCharKey(state.activeCharKey, baseName);
+    state.activeCharKey = key;
+    if (!state.character.name) state.character.name = baseName;
+    snapshotActiveCharToRoster();
+  } else {
+    if (!state.activeCharKey || !state.characters[state.activeCharKey]) {
+      state.activeCharKey = keys[0];
+    }
+    loadActiveCharFromRoster();
+  }
+}
+
+function snapshotActiveCharToRoster() {
+  if (!state.characters) state.characters = {};
+  if (!state.activeCharKey) {
+    state.activeCharKey = normalizeCharKey((state.character && state.character.name) || "Stunna");
+  }
+  const snap = {};
+  PER_CHAR_KEYS.forEach(k => {
+    snap[k] = state[k] !== undefined ? JSON.parse(JSON.stringify(state[k])) : defaultState()[k];
+  });
+  state.characters[state.activeCharKey] = snap;
+}
+
+function loadActiveCharFromRoster() {
+  if (!state.characters || !state.activeCharKey || !state.characters[state.activeCharKey]) return;
+  const src = state.characters[state.activeCharKey];
+  const def = defaultState();
+  PER_CHAR_KEYS.forEach(k => {
+    if (src[k] !== undefined) {
+      state[k] = JSON.parse(JSON.stringify(src[k]));
+    } else {
+      state[k] = JSON.parse(JSON.stringify(def[k]));
+    }
+  });
+  if (!state.altMeta) state.altMeta = JSON.parse(JSON.stringify(def.altMeta));
+  if (!state.altMeta.cooldowns) state.altMeta.cooldowns = { saltShakerReadyAt: 0, moonclothReadyAt: 0 };
+  if (!state.altMeta.prepChecklist) state.altMeta.prepChecklist = { ...def.altMeta.prepChecklist };
+}
+
+function updateDynamicSpecLabels() {
+  const cls = ((state.altMeta && state.altMeta.className) || (state.character && state.character.raceClass) || "Priest");
+  const isPriest = /priest/i.test(cls);
+  const lh = document.getElementById("loadout-holy");
+  const ls = document.getElementById("loadout-shadow");
+  const rh = document.getElementById("routeSpec-holy");
+  const rs = document.getElementById("routeSpec-shadow");
+  if (lh) lh.textContent = isPriest ? "Holy (Main Spec)" : "Primary Spec";
+  if (ls) ls.textContent = isPriest ? "Shadow (Off-Spec)" : "Off-Spec";
+  if (rh) rh.textContent = isPriest ? "Holy Route" : "Primary Route";
+  if (rs) rs.textContent = isPriest ? "Shadow Route" : "Off-Spec Route";
+}
+
+function renderCharSwitcher() {
+  const sel = document.getElementById("sidebarCharSelect");
+  const lvlTag = document.getElementById("charSwitcherLvlTag");
+  const badge = document.getElementById("badge-roster");
+  if (!sel) return;
+  snapshotActiveCharToRoster();
+  const keys = Object.keys(state.characters || {});
+  if (badge) badge.textContent = String(keys.length);
+
+  sel.innerHTML = keys.map(k => {
+    const rec = state.characters[k] || {};
+    const nm = (rec.character && rec.character.name) || k;
+    const am = rec.altMeta || {};
+    const lvl = am.level || 60;
+    const cls = am.className || "Priest";
+    return `<option value="${esc(k)}" ${k === state.activeCharKey ? "selected" : ""}>${esc(nm)} · ${lvl} ${esc(cls)}</option>`;
+  }).join("");
+
+  const curMeta = state.altMeta || {};
+  if (lvlTag) lvlTag.textContent = `Lv ${curMeta.level || 60}`;
+  updateDynamicSpecLabels();
+}
+
+function switchCharacter(charKey) {
+  if (!charKey || !state.characters || !state.characters[charKey]) return;
+  if (charKey === state.activeCharKey) return;
+  snapshotActiveCharToRoster();
+  state.activeCharKey = charKey;
+  loadActiveCharFromRoster();
+  renderCharSwitcher();
+  renderCharacter();
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
+  renderRaidBosses();
+  renderRaidPrepSubtab();
+  renderProfessionsTab();
+  renderRosterTab();
+  updateResetTimers();
+  scheduleSave();
+  const nm = (state.character && state.character.name) || charKey;
+  showToast(`🧙 Switched active character to ${nm}!`);
+}
+
+function openAddAltModal() {
+  document.getElementById("altNameInput").value = "";
+  document.getElementById("altClassInput").value = "Mage";
+  document.getElementById("altLevelInput").value = 1;
+  document.getElementById("altGoalInput").value = "60";
+  document.getElementById("altProfsInput").value = "";
+  openModal("addAltModal");
+}
+
+function saveNewAlt(e) {
+  e.preventDefault();
+  const name = document.getElementById("altNameInput").value.trim();
+  if (!name) return;
+  const cls = document.getElementById("altClassInput").value;
+  const lvl = Math.max(1, Math.min(60, parseInt(document.getElementById("altLevelInput").value, 10) || 1));
+  const goal = parseInt(document.getElementById("altGoalInput").value, 10) || 60;
+  const profs = document.getElementById("altProfsInput").value.trim();
+
+  snapshotActiveCharToRoster();
+  const key = normalizeCharKey(name);
+  if (state.characters[key]) {
+    showToast(`"${name}" is already in your roster — switching to them!`);
+    closeAllModals();
+    switchCharacter(key);
+    return;
+  }
+  state.characters[key] = createFreshCharRecord(name, cls, lvl, goal, profs);
+  closeAllModals();
+  switchCharacter(key);
+  showToast(`✨ Added ${name} (Lv ${lvl} ${cls}) to your Roster!`);
+}
+
+function deleteRosterChar(charKey) {
+  const keys = Object.keys(state.characters || {});
+  if (keys.length <= 1) {
+    showToast("You need at least one character in your roster.");
+    return;
+  }
+  const rec = state.characters[charKey];
+  const nm = (rec && rec.character && rec.character.name) || charKey;
+  delete state.characters[charKey];
+  if (state.activeCharKey === charKey) {
+    state.activeCharKey = Object.keys(state.characters)[0];
+    loadActiveCharFromRoster();
+  }
+  renderCharSwitcher();
+  renderCharacter();
+  renderUpgradeRoute();
+  renderRaidBosses();
+  renderProfessionsTab();
+  renderRosterTab();
+  updateResetTimers();
+  scheduleSave();
+  showToast(`Removed ${nm} from Roster.`);
+}
+
+function computeProjectedRested(altMeta) {
+  const am = altMeta || {};
+  const level = Number(am.level) || 60;
+  if (level >= 60) return { xpPct: 100, restedPct: 0, capPct: 150, nearCap: false };
+
+  const xpMax = Number(am.xpMax) || 0;
+  const xp = Number(am.xp) || 0;
+  const xpPct = xpMax > 0 ? Math.min(100, Math.round((xp / xpMax) * 100)) : 0;
+
+  const wrRank = Math.max(0, Math.min(5, parseInt(am.wellRestedRank, 10) || 0));
+  const capPct = 150 + wrRank * 6; // 150% base -> 180% at 5/5 Well Rested
+  const baseRestedPct = xpMax > 0 ? (Number(am.restedXp || 0) / xpMax) * 100 : 0;
+
+  let addedPct = 0;
+  if (am.lastSeen && am.lastSeen > 0) {
+    const elapsedHrs = Math.max(0, (Date.now() - am.lastSeen * 1000) / 3600000);
+    // 5% per 8h in inn/city, 1.25% per 8h outside; Well Rested boosts rate by +4% per rank (+20% at 5/5)
+    const ratePerHr = (am.isResting ? (5 / 8) : (1.25 / 8)) * (1 + wrRank * 0.04);
+    addedPct = elapsedHrs * ratePerHr;
+  }
+
+  const projected = Math.min(capPct, Math.round(baseRestedPct + addedPct));
+  return {
+    xpPct,
+    restedPct: projected,
+    capPct,
+    nearCap: projected >= (capPct - 15)
+  };
+}
+
+function getCharCooldownSummary(rec) {
+  const now = Date.now();
+  const list = [];
+  const xm = (rec && rec.transmutes) || {};
+  const profStr = ((rec && rec.character && rec.character.profs) || "").toLowerCase();
+  const hasAlch = /alchem/i.test(profStr) || xm.greaterReadyAt > 0 || Object.keys((rec && rec.professions && rec.professions.known) || {}).length > 0;
+  if (hasAlch) {
+    const diff = (xm.greaterReadyAt || 0) - now;
+    list.push({ label: "Xmute", ready: diff <= 0, remMs: Math.max(0, diff), detail: xm.greaterType || "Greater" });
+  }
+  const cds = (rec && rec.altMeta && rec.altMeta.cooldowns) || {};
+  if (/leather/i.test(profStr) || cds.saltShakerReadyAt > 0) {
+    const diff = (cds.saltShakerReadyAt || 0) - now;
+    list.push({ label: "Salt", ready: diff <= 0, remMs: Math.max(0, diff), detail: "Salt Shaker" });
+  }
+  if (/tailor/i.test(profStr) || cds.moonclothReadyAt > 0) {
+    const diff = (cds.moonclothReadyAt || 0) - now;
+    list.push({ label: "Mooncloth", ready: diff <= 0, remMs: Math.max(0, diff), detail: "Mooncloth" });
+  }
+  return list;
+}
+
+function updateAccountCooldownChip() {
+  const chipBtn = document.getElementById("xmuteChipBtn");
+  const chipTxt = document.getElementById("xmuteChipText");
+  if (!chipBtn || !chipTxt) return;
+
+  snapshotActiveCharToRoster();
+  let readyCount = 0;
+  let soonestMs = Infinity;
+  const readyLabels = [];
+
+  Object.entries(state.characters || {}).forEach(([k, rec]) => {
+    const nm = (rec && rec.character && rec.character.name) || k;
+    getCharCooldownSummary(rec).forEach(cd => {
+      if (cd.ready) {
+        readyCount++;
+        readyLabels.push(`${nm}: ${cd.label}`);
+      } else if (cd.remMs > 0 && cd.remMs < soonestMs) {
+        soonestMs = cd.remMs;
+      }
+    });
+  });
+
+  if (readyCount > 0) {
+    chipBtn.classList.add("live");
+    chipBtn.classList.remove("gold");
+    chipTxt.textContent = readyCount === 1 ? "Ready" : `${readyCount} Ready`;
+    chipBtn.title = `Ready Now: ${readyLabels.join(" · ")} (click to open)`;
+  } else if (soonestMs < Infinity) {
+    chipBtn.classList.remove("live");
+    chipBtn.classList.add("gold");
+    chipTxt.textContent = formatDiff(soonestMs);
+    chipBtn.title = "Next profession cooldown ready across your roster";
+  } else {
+    chipBtn.classList.remove("live", "gold");
+    chipTxt.textContent = "None";
+  }
+}
+
+function setActiveAltWellRested(rank) {
+  if (!state.altMeta) state.altMeta = defaultState().altMeta;
+  state.altMeta.wellRestedRank = Math.max(0, Math.min(5, parseInt(rank, 10) || 0));
+  if (state.altMeta.wellRestedRank >= 5 && state.altMeta.prepChecklist) {
+    state.altMeta.prepChecklist.wellRested = true;
+  }
+  snapshotActiveCharToRoster();
+  renderRosterTab();
+  scheduleSave();
+}
+
+function setActiveAltGoalLevel(goal) {
+  if (!state.altMeta) state.altMeta = defaultState().altMeta;
+  state.altMeta.goalLevel = parseInt(goal, 10) || 60;
+  snapshotActiveCharToRoster();
+  renderRosterTab();
+  scheduleSave();
+}
+
+function toggleAltPrepCheck(id, val) {
+  if (!state.altMeta) state.altMeta = defaultState().altMeta;
+  if (!state.altMeta.prepChecklist) state.altMeta.prepChecklist = {};
+  state.altMeta.prepChecklist[id] = val;
+  if (id === "wellRested" && val && (state.altMeta.wellRestedRank || 0) < 5) {
+    state.altMeta.wellRestedRank = 5;
+  }
+  snapshotActiveCharToRoster();
+  renderRosterTab();
+  scheduleSave();
+}
+
+function renderRosterTab() {
+  snapshotActiveCharToRoster();
+  const chars = state.characters || {};
+  const entries = Object.entries(chars);
+
+  let totalGold = 0;
+  let totalReals = 0;
+  let totalReadyCds = 0;
+  let restedAlerts = 0;
+
+  const rowsHtml = entries.map(([k, rec]) => {
+    const c = rec.character || {};
+    const am = rec.altMeta || {};
+    const nm = c.name || k;
+    const lvl = Number(am.level) || 60;
+    const goal = Number(am.goalLevel) || 60;
+    const cls = am.className || "Priest";
+    const gold = Number(c.gold) || 0;
+    const reals = Number(c.reals) || 0;
+    totalGold += gold;
+    totalReals += reals;
+
+    const rest = computeProjectedRested(am);
+    if (lvl < 60 && rest.nearCap) restedAlerts++;
+
+    const cds = getCharCooldownSummary(rec);
+    cds.forEach(cd => { if (cd.ready) totalReadyCds++; });
+
+    const isActive = k === state.activeCharKey;
+    const seenStr = am.lastSeen
+      ? new Date(am.lastSeen * 1000).toLocaleDateString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+      : "Manual";
+
+    let xpColHtml = `<span class="tag green">Max Level (60)</span>`;
+    if (lvl < 60) {
+      const restBarW = Math.min(100, Math.round((rest.restedPct / rest.capPct) * 100));
+      xpColHtml = `
+        <div class="xp-bar-wrap">
+          <div style="display:flex;justify-content:space-between;font-size:11px;">
+            <span style="color:#cbd5e1;">XP: <strong>${rest.xpPct}%</strong></span>
+            <span style="color:${rest.nearCap ? "var(--gold)" : "var(--accent)"};font-weight:700;">
+              ${rest.restedPct}% / ${rest.capPct}% Rested ${rest.nearCap ? "⚠" : ""}
+            </span>
+          </div>
+          <div class="xp-bar-track" title="Purple = Current Level XP · Blue = Projected Rested Bar">
+            <div class="xp-bar-rested" style="width:${restBarW}%;"></div>
+            <div class="xp-bar-fill" style="width:${rest.xpPct}%;"></div>
+          </div>
+          <div style="font-size:10.5px;color:var(--muted);">
+            ${am.isResting ? "🏨 Resting (Inn/City)" : "🌲 Outside (Slow rest)"} · Synced ${esc(seenStr)}
+          </div>
+        </div>
+      `;
+    }
+
+    const cdsHtml = cds.length
+      ? `<div class="cd-chip-list">${cds.map(cd =>
+          `<span class="tag ${cd.ready ? "green" : "holy"}" title="${esc(cd.detail)}">${esc(cd.label)}: ${cd.ready ? "Ready" : formatDiff(cd.remMs)}</span>`
+        ).join("")}</div>`
+      : `<span style="color:var(--muted);font-size:11.5px;">—</span>`;
+
+    return `
+      <tr class="${isActive ? "roster-active-row" : ""}">
+        <td>
+          <strong style="color:#fff;">${esc(nm)}</strong>
+          ${isActive ? `<span class="tag accent" style="margin-left:5px;">Active</span>` : ""}
+          <div style="font-size:11px;color:var(--muted);">${esc(cls)}${am.realm ? ` · ${esc(am.realm)}` : ""}${am.zone ? ` · 📍 ${esc(am.zone)}` : ""}</div>
+        </td>
+        <td style="white-space:nowrap;">
+          <strong style="color:var(--gold);font-size:14px;">Lv ${lvl}</strong>
+          <div style="font-size:10.5px;color:var(--muted);">Goal: Lv ${goal}</div>
+        </td>
+        <td>${xpColHtml}</td>
+        <td style="white-space:nowrap;">
+          <strong style="color:var(--gold);">${gold.toLocaleString()}g</strong>
+          <div style="font-size:11px;color:var(--accent);">${reals} Reals</div>
+        </td>
+        <td>${cdsHtml}</td>
+        <td style="text-align:right;white-space:nowrap;">
+          ${isActive ? `<span class="tag green">Viewing</span>` : `<button class="mini-btn accent" onclick="switchCharacter('${esc(k)}')">Switch</button>`}
+          ${entries.length > 1 ? ` <button class="mini-btn danger" onclick="deleteRosterChar('${esc(k)}')" title="Remove character from roster">×</button>` : ""}
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  const tbody = document.getElementById("rosterTableBody");
+  if (tbody) tbody.innerHTML = rowsHtml;
+
+  const gEl = document.getElementById("rosterTotalGold");
+  if (gEl) gEl.textContent = `${totalGold.toLocaleString()}g`;
+  const cEl = document.getElementById("rosterCharCountSub");
+  if (cEl) cEl.textContent = `${entries.length} character${entries.length === 1 ? "" : "s"} tracked`;
+  const rEl = document.getElementById("rosterTotalReals");
+  if (rEl) rEl.textContent = String(totalReals);
+  const cdEl = document.getElementById("rosterReadyCds");
+  if (cdEl) cdEl.textContent = String(totalReadyCds);
+  const raEl = document.getElementById("rosterRestedAlert");
+  if (raEl) raEl.textContent = String(restedAlerts);
+
+  // Render active character's Alt Leveling Prep Checklist
+  const curName = (state.character && state.character.name) || state.activeCharKey || "Character";
+  const pLbl = document.getElementById("prepCharNameLabel");
+  if (pLbl) pLbl.textContent = curName;
+  const wrSel = document.getElementById("altWellRestedSelect");
+  if (wrSel) wrSel.value = String((state.altMeta && state.altMeta.wellRestedRank) || 0);
+  const glSel = document.getElementById("altGoalLevelSelect");
+  if (glSel) glSel.value = String((state.altMeta && state.altMeta.goalLevel) || 60);
+
+  const prepState = (state.altMeta && state.altMeta.prepChecklist) || {};
+  const prepMount = document.getElementById("altPrepChecklistMount");
+  if (prepMount) {
+    prepMount.innerHTML = ALT_PREP_ITEMS.map(it => {
+      const checked = !!prepState[it.id];
+      return `
+        <label class="prep-item ${checked ? "checked" : ""}">
+          <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleAltPrepCheck('${it.id}', this.checked)" />
+          <div>
+            <strong>${esc(it.title)}</strong>
+            <span>${esc(it.desc)}</span>
+          </div>
+        </label>
+      `;
+    }).join("");
+  }
+
+  renderCharSwitcher();
+  updateAccountCooldownChip();
+}
+
+function mergeSingleSyncCharIntoRecord(rec, data) {
+  if (!rec || !data) return { recipeHits: 0, raidHits: 0 };
+  if (!rec.character) rec.character = defaultState().character;
+  if (!rec.transmutes) rec.transmutes = { greaterReadyAt: 0, greaterType: "", lesserReadyAt: 0 };
+  if (!rec.altMeta) rec.altMeta = defaultState().altMeta;
+  if (!rec.altMeta.cooldowns) rec.altMeta.cooldowns = { saltShakerReadyAt: 0, moonclothReadyAt: 0 };
+
+  if (data.charName) rec.character.name = data.charName;
+  if (data.realm) rec.altMeta.realm = data.realm;
+  if (data.className) {
+    rec.altMeta.className = data.className;
+    if (data.level) {
+      rec.character.raceClass = `${data.race ? data.race + " " : ""}${data.className} (Level ${data.level})`;
+    }
+  }
+  if (typeof data.level === "number" && data.level > 0) rec.altMeta.level = data.level;
+  if (typeof data.xp === "number" && data.xp >= 0) rec.altMeta.xp = data.xp;
+  if (typeof data.xpMax === "number" && data.xpMax >= 0) rec.altMeta.xpMax = data.xpMax;
+  if (typeof data.restedXp === "number" && data.restedXp >= 0) rec.altMeta.restedXp = data.restedXp;
+  if (typeof data.isResting === "boolean") rec.altMeta.isResting = data.isResting;
+  if (typeof data.zone === "string" && data.zone) rec.altMeta.zone = data.zone;
+  if (typeof data.timestamp === "number" && data.timestamp > 0) rec.altMeta.lastSeen = data.timestamp;
+
   if (typeof data.gold === "number" && data.gold >= 0) {
-    if (data.gold > 0 || data.goldVerified === true || !state.character.gold) {
-      state.character.gold = data.gold;
+    if (data.gold > 0 || data.goldVerified === true || !rec.character.gold) {
+      rec.character.gold = data.gold;
     }
   }
   if (typeof data.reals === "number" && data.reals >= 0) {
-    if (data.reals > 0 || data.realsVerified === true || !state.character.reals) {
-      state.character.reals = Math.min(250, data.reals);
+    if (data.reals > 0 || data.realsVerified === true || !rec.character.reals) {
+      rec.character.reals = Math.min(250, data.reals);
     }
   }
 
   const gReadyMs = sanitizeReadyAtMs(data.greaterReadyAt ? Number(data.greaterReadyAt) * 1000 : 0, 50);
   const lReadyMs = sanitizeReadyAtMs(data.lesserReadyAt ? Number(data.lesserReadyAt) * 1000 : 0, 3);
+  const sReadyMs = sanitizeReadyAtMs(data.saltShakerReadyAt ? Number(data.saltShakerReadyAt) * 1000 : 0, 76);
+  const mReadyMs = sanitizeReadyAtMs(data.moonclothReadyAt ? Number(data.moonclothReadyAt) * 1000 : 0, 100);
 
-  state.transmutes.greaterReadyAt = gReadyMs > Date.now() ? gReadyMs : 0;
-  state.transmutes.greaterType = gReadyMs > Date.now() ? (data.greaterType || "Greater Transmute") : "";
-  state.transmutes.lesserReadyAt = lReadyMs > Date.now() ? lReadyMs : 0;
-  xmuteAlerted.greater = false;
-  xmuteAlerted.lesser = false;
+  rec.transmutes.greaterReadyAt = gReadyMs > Date.now() ? gReadyMs : 0;
+  rec.transmutes.greaterType = gReadyMs > Date.now() ? (data.greaterType || "Greater Transmute") : "";
+  rec.transmutes.lesserReadyAt = lReadyMs > Date.now() ? lReadyMs : 0;
+  rec.altMeta.cooldowns.saltShakerReadyAt = sReadyMs > Date.now() ? sReadyMs : 0;
+  rec.altMeta.cooldowns.moonclothReadyAt = mReadyMs > Date.now() ? mReadyMs : 0;
 
   let recipeHits = 0;
   if (Array.isArray(data.knownRecipes) && data.knownRecipes.length) {
-    if (!state.professions) state.professions = { known: {}, wishlist: {} };
-    if (!state.professions.known) state.professions.known = {};
+    if (!rec.professions) rec.professions = { known: {}, wishlist: {}, recipeIds: {} };
+    if (!rec.professions.known) rec.professions.known = {};
     const incomingSet = new Set(data.knownRecipes.map(r => normalizeRecipeKey(r)));
-    ALCHEMY_RECIPES.forEach(rec => {
-      if (incomingSet.has(normalizeRecipeKey(rec.name))) {
-        if (!state.professions.known[rec.id]) recipeHits++;
-        state.professions.known[rec.id] = true;
+    ALCHEMY_RECIPES.forEach(ar => {
+      if (incomingSet.has(normalizeRecipeKey(ar.name))) {
+        if (!rec.professions.known[ar.id]) recipeHits++;
+        rec.professions.known[ar.id] = true;
       }
     });
   }
 
   let raidHits = 0;
   if (Array.isArray(data.raidLockouts) && data.raidLockouts.length) {
-    if (!state.bossKills) state.bossKills = {};
+    if (!rec.bossKills) rec.bossKills = {};
     data.raidLockouts.forEach(lk => {
       const rName = String(lk.name || "").toLowerCase();
       const killedList = (lk.bosses || []).map(b => String(b).toLowerCase());
@@ -1397,8 +1911,8 @@ function applyWowHubSyncPayload(data, isAuto = false) {
 
       if (targetRaid === RAIDS.onyxia && (lk.killed > 0 || killedList.length > 0)) {
         ["ony_p1", "ony_p2", "ony_p3"].forEach(id => {
-          if (!state.bossKills[id]) raidHits++;
-          state.bossKills[id] = true;
+          if (!rec.bossKills[id]) raidHits++;
+          rec.bossKills[id] = true;
         });
         return;
       }
@@ -1407,23 +1921,64 @@ function applyWowHubSyncPayload(data, isAuto = false) {
         const cleanB = b.name.replace(/^\d+\.\s*/, "").toLowerCase();
         const hit = killedList.some(kb => kb.includes(cleanB) || cleanB.includes(kb));
         if (hit) {
-          if (!state.bossKills[b.id]) raidHits++;
-          state.bossKills[b.id] = true;
+          if (!rec.bossKills[b.id]) raidHits++;
+          rec.bossKills[b.id] = true;
         }
       });
     });
   }
 
+  return { recipeHits, raidHits };
+}
+
+function applyWowHubSyncPayload(data, isAuto = false) {
+  if (!data || typeof data !== "object") return false;
+  snapshotActiveCharToRoster();
+
+  const charEntries = (data.multiChar && data.characters && typeof data.characters === "object")
+    ? Object.entries(data.characters)
+    : [[data.charKey || data.charName || state.activeCharKey || "Stunna", data]];
+
+  let syncedChars = 0;
+  let totalRecipeHits = 0;
+  let totalRaidHits = 0;
+
+  charEntries.forEach(([rawKey, charData]) => {
+    if (!charData || typeof charData !== "object") return;
+    const matchedKey = findMatchingRosterKey(rawKey, charData.charName);
+    if (!state.characters[matchedKey]) {
+      state.characters[matchedKey] = createFreshCharRecord(
+        charData.charName || matchedKey,
+        charData.className || "Priest",
+        charData.level || 1,
+        (charData.level && charData.level >= 60) ? 60 : 60
+      );
+    }
+    const { recipeHits, raidHits } = mergeSingleSyncCharIntoRecord(state.characters[matchedKey], charData);
+    totalRecipeHits += recipeHits;
+    totalRaidHits += raidHits;
+    syncedChars++;
+  });
+
+  // Reload active character onto state mirror
+  loadActiveCharFromRoster();
+  xmuteAlerted.greater = false;
+  xmuteAlerted.lesser = false;
+
+  renderCharSwitcher();
   renderCharacter();
   renderProfessionsTab();
   renderRaidBosses();
+  renderRosterTab();
   updateTransmuteUI();
   updateWowSyncBanner(data.timestamp);
   scheduleSave();
+
   const extraParts = [];
-  if (recipeHits > 0) extraParts.push(`${recipeHits} recipe(s)`);
-  if (raidHits > 0) extraParts.push(`${raidHits} raid kill(s)`);
-  const extraMsg = extraParts.length ? ` (+${extraParts.join(", ")})` : "";
+  if (syncedChars > 1) extraParts.push(`${syncedChars} characters`);
+  if (totalRecipeHits > 0) extraParts.push(`${totalRecipeHits} recipe(s)`);
+  if (totalRaidHits > 0) extraParts.push(`${totalRaidHits} raid kill(s)`);
+  const extraMsg = extraParts.length ? ` (${extraParts.join(", ")})` : "";
   showToast((isAuto ? "🔄 Auto-synced from WoW!" : "✅ Synced from WoW!") + extraMsg);
   return true;
 }
@@ -1491,6 +2046,11 @@ function clearXmute(which) {
 }
 
 function jumpToTransmutes() {
+  const keys = Object.keys((state && state.characters) || {});
+  if (keys.length > 1) {
+    switchMode("roster");
+    return;
+  }
   switchMode("character");
   setTimeout(() => {
     const el = document.getElementById("transmuteCard");
@@ -1517,16 +2077,13 @@ function updateTransmuteUI() {
     if (gBox) gBox.classList.add("ready");
     if (gTimer) gTimer.textContent = "READY NOW";
     if (gSub) gSub.textContent = "Legionite (47h), Arcanite (47h) & Undeath→Water (23h) share this cooldown in WoW: Forever.";
-    if (chipBtn) { chipBtn.classList.add("live"); chipBtn.classList.remove("gold"); }
-    if (chipTxt) chipTxt.textContent = "Ready";
   } else {
     const readyStr = new Date(xm.greaterReadyAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
     if (gBox) gBox.classList.remove("ready");
     if (gTimer) gTimer.textContent = formatDiff(gDiff);
     if (gSub) gSub.textContent = `${xm.greaterType || "Greater"} on CD — ready ${readyStr}`;
-    if (chipBtn) { chipBtn.classList.remove("live"); chipBtn.classList.add("gold"); }
-    if (chipTxt) chipTxt.textContent = formatDiff(gDiff);
   }
+  if (typeof updateAccountCooldownChip === "function") updateAccountCooldownChip();
 
   const lDiff = (xm.lesserReadyAt || 0) - now;
   const lBox = document.getElementById("lesserXmuteBox");
@@ -1744,7 +2301,7 @@ function switchMode(mode) {
   const tabBar = document.getElementById("browserTabBar");
   if (tabBar) tabBar.style.display = isWeb ? "flex" : "none";
   document.getElementById("webViewport").style.display = isWeb ? "flex" : "none";
-  ["character", "route", "raid", "professions", "watchlist", "macros"].forEach(id => {
+  ["character", "roster", "route", "raid", "professions", "watchlist", "macros"].forEach(id => {
     document.getElementById(`panel-${id}`).classList.toggle("active", mode === id);
     document.getElementById(`nav-${id}`).classList.toggle("active", mode === id);
   });
@@ -1754,6 +2311,7 @@ function switchMode(mode) {
   window.wowHub.setWebVisible(isWeb);
   setTimeout(pushLayoutBounds, 20);
   if (mode === "character") setTimeout(refreshWowhead, 60);
+  if (mode === "roster") renderRosterTab();
   if (mode === "route") renderUpgradeRoute();
   if (mode === "professions") renderProfessionsTab();
   scheduleSave();
@@ -4686,9 +5244,12 @@ async function init() {
   await window.wowHub.setAdblockEnabled(state.adblockEnabled !== false);
   updateAdblockBtn();
   updatePinGeminiButton();
+  ensureMultiCharMigration();
+  renderCharSwitcher();
   renderPinnedSites();
   renderBrowserTabs();
   renderCharacter();
+  renderRosterTab();
   syncUpgradeRouteWithOwnedGear(false);
   renderUpgradeRoute();
   renderWatchlist();

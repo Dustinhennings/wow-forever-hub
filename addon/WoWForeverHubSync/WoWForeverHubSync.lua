@@ -1,12 +1,15 @@
--- WoWForeverHubSync v1.1.0 (Interface: 16001 — WoW: Forever)
--- Safely exports Alchemy Transmute CDs, Known Alchemy Recipes, Gold,
--- Tarnished Undermine Reals, and Weekly Raid Lockouts to SavedVariables & /hub.
+-- WoWForeverHubSync v2.0.0 (Interface: 16001 — WoW: Forever)
+-- Multi-character sync: Level, XP, Rested XP, Resting status, Zone, Class,
+-- Alchemy Transmutes, LW Salt Shaker, Tailoring Mooncloth, Known Alchemy Recipes,
+-- Gold, Tarnished Undermine Reals, and Weekly Raid Lockouts -> SavedVariables & /hub.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "1.1.0"
+local ADDON_VERSION = "2.0.0"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
+local SALT_SHAKER_ITEM_ID = 15846
+local MOONCLOTH_SPELL_ID = 18560
 
 -- Known Alchemy Transmute spell IDs in WoW: Forever
 local GREATER_TRANSMUTES = {
@@ -36,6 +39,17 @@ local cachedRaidLockouts = {}
 local lastGreaterReadyAt = 0
 local lastGreaterType = ""
 local lastLesserReadyAt = 0
+local lastSaltShakerReadyAt = 0
+local lastMoonclothReadyAt = 0
+
+local cachedLevel = 1
+local cachedXp = 0
+local cachedXpMax = 0
+local cachedRestedXp = 0
+local cachedIsResting = false
+local cachedZone = ""
+local cachedClass = ""
+local cachedRace = ""
 
 local function escapeJsonStr(s)
   s = tostring(s or "")
@@ -70,6 +84,17 @@ local function encodeRaidLockouts(list)
   return "[" .. table.concat(parts, ",") .. "]"
 end
 
+local function getCharKey()
+  local okN, name = pcall(UnitName, "player")
+  local okR, realm = pcall(GetRealmName)
+  name = (okN and name and tostring(name)) or "Unknown"
+  realm = (okR and realm and tostring(realm)) or ""
+  if realm ~= "" then
+    return realm .. "-" .. name, name, realm
+  end
+  return name, name, ""
+end
+
 local function safeSpellCooldown(spellId)
   if InCombatLockdown and InCombatLockdown() then return nil, nil end
   if C_Spell and C_Spell.GetSpellCooldown then
@@ -87,11 +112,29 @@ local function safeSpellCooldown(spellId)
   return nil, nil
 end
 
+local function safeItemCooldown(itemId)
+  if InCombatLockdown and InCombatLockdown() then return nil, nil end
+  if C_Container and C_Container.GetItemCooldown then
+    local ok, startTime, duration = pcall(C_Container.GetItemCooldown, itemId)
+    if ok and type(startTime) == "number" and type(duration) == "number" then
+      return startTime, duration
+    end
+  end
+  if GetItemCooldown then
+    local ok, startTime, duration = pcall(GetItemCooldown, itemId)
+    if ok and type(startTime) == "number" and type(duration) == "number" then
+      return startTime, duration
+    end
+  end
+  return nil, nil
+end
+
 local function computeReadyAtEpoch(startTime, duration, maxHrs)
   if not startTime or not duration or startTime <= 0 or duration <= 60 then
     return 0
   end
-  local nowGame = GetTime()
+  local okT, nowGame = pcall(GetTime)
+  if not okT or type(nowGame) ~= "number" then return 0 end
   local remaining = (startTime + duration) - nowGame
   -- Guard 32-bit unsigned millisecond wraparound
   if remaining > (maxHrs * 3600) and remaining > (UINT32_SEC - 72 * 3600) then
@@ -103,9 +146,47 @@ local function computeReadyAtEpoch(startTime, duration, maxHrs)
   return math.floor(time() + remaining)
 end
 
-local function scanTransmuteCooldowns()
+local function scanCharacterTelemetry()
   if InCombatLockdown and InCombatLockdown() then return end
 
+  local okL, lvl = pcall(UnitLevel, "player")
+  if okL and type(lvl) == "number" and lvl > 0 then cachedLevel = lvl end
+
+  local okX, xp = pcall(UnitXP, "player")
+  if okX and type(xp) == "number" and xp >= 0 then cachedXp = xp end
+
+  local okM, xpMax = pcall(UnitXPMax, "player")
+  if okM and type(xpMax) == "number" and xpMax >= 0 then cachedXpMax = xpMax end
+
+  local okE, exh = pcall(GetXPExhaustion)
+  if okE and type(exh) == "number" and exh >= 0 then
+    cachedRestedXp = exh
+  elseif okE and exh == nil then
+    cachedRestedXp = 0
+  end
+
+  local okRest, resting = pcall(IsResting)
+  if okRest then cachedIsResting = resting and true or false end
+
+  local okZ, z = pcall(GetRealZoneText)
+  if okZ and type(z) == "string" and z ~= "" then
+    cachedZone = z
+  else
+    local okZ2, z2 = pcall(GetZoneText)
+    if okZ2 and type(z2) == "string" and z2 ~= "" then cachedZone = z2 end
+  end
+
+  local okC, cls = pcall(UnitClass, "player")
+  if okC and type(cls) == "string" and cls ~= "" then cachedClass = cls end
+
+  local okRc, rc = pcall(UnitRace, "player")
+  if okRc and type(rc) == "string" and rc ~= "" then cachedRace = rc end
+end
+
+local function scanProfessionCooldowns()
+  if InCombatLockdown and InCombatLockdown() then return end
+
+  -- 1. Alchemy Greater Transmutes
   local foundGreater = 0
   local foundGreaterName = ""
   for _, sp in ipairs(GREATER_TRANSMUTES) do
@@ -124,6 +205,7 @@ local function scanTransmuteCooldowns()
     lastGreaterType = ""
   end
 
+  -- 2. Alchemy Lesser Transmutes
   local foundLesser = 0
   for _, sp in ipairs(LESSER_TRANSMUTES) do
     local st, dur = safeSpellCooldown(sp.id)
@@ -136,6 +218,24 @@ local function scanTransmuteCooldowns()
     lastLesserReadyAt = foundLesser
   elseif lastLesserReadyAt > 0 and lastLesserReadyAt <= time() then
     lastLesserReadyAt = 0
+  end
+
+  -- 3. Leatherworking Salt Shaker (71h CD)
+  local sst, sdur = safeItemCooldown(SALT_SHAKER_ITEM_ID)
+  local sReady = computeReadyAtEpoch(sst, sdur, 74)
+  if sReady > time() then
+    lastSaltShakerReadyAt = sReady
+  elseif lastSaltShakerReadyAt > 0 and lastSaltShakerReadyAt <= time() then
+    lastSaltShakerReadyAt = 0
+  end
+
+  -- 4. Tailoring Mooncloth (95h CD)
+  local mst, mdur = safeSpellCooldown(MOONCLOTH_SPELL_ID)
+  local mReady = computeReadyAtEpoch(mst, mdur, 98)
+  if mReady > time() then
+    lastMoonclothReadyAt = mReady
+  elseif lastMoonclothReadyAt > 0 and lastMoonclothReadyAt <= time() then
+    lastMoonclothReadyAt = 0
   end
 end
 
@@ -218,8 +318,10 @@ local function scanKnownAlchemyRecipes()
   if #list > 0 then
     table.sort(list)
     cachedRecipes = list
+    local charKey = getCharKey()
     WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
-    WoWForeverHubSyncDB.knownRecipes = list
+    WoWForeverHubSyncDB.recipesByChar = WoWForeverHubSyncDB.recipesByChar or {}
+    WoWForeverHubSyncDB.recipesByChar[charKey] = list
   end
 end
 
@@ -255,15 +357,26 @@ local function scanRaidLockouts()
   cachedRaidLockouts = lockouts
 end
 
-local function buildPayloadJson()
-  local charName = UnitName("player") or ""
+local function buildSingleCharJson()
+  local charKey, charName, realm = getCharKey()
+  local savedRecs = (WoWForeverHubSyncDB and WoWForeverHubSyncDB.recipesByChar and WoWForeverHubSyncDB.recipesByChar[charKey]) or nil
   local recipesToExport = (#cachedRecipes > 0) and cachedRecipes
-    or ((WoWForeverHubSyncDB and type(WoWForeverHubSyncDB.knownRecipes) == "table") and WoWForeverHubSyncDB.knownRecipes or {})
+    or (type(savedRecs) == "table" and savedRecs or {})
 
   return string.format(
-    '{"source":"wowhub-sync","version":"%s","charName":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
+    '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
     ADDON_VERSION,
+    escapeJsonStr(charKey),
     escapeJsonStr(charName),
+    escapeJsonStr(realm),
+    escapeJsonStr(cachedClass),
+    escapeJsonStr(cachedRace),
+    tonumber(cachedLevel) or 1,
+    tonumber(cachedXp) or 0,
+    tonumber(cachedXpMax) or 0,
+    tonumber(cachedRestedXp) or 0,
+    cachedIsResting and "true" or "false",
+    escapeJsonStr(cachedZone),
     tonumber(cachedGold) or 0,
     goldVerified and "true" or "false",
     tonumber(cachedReals) or 0,
@@ -271,19 +384,43 @@ local function buildPayloadJson()
     tonumber(lastGreaterReadyAt) or 0,
     escapeJsonStr(lastGreaterType),
     tonumber(lastLesserReadyAt) or 0,
+    tonumber(lastSaltShakerReadyAt) or 0,
+    tonumber(lastMoonclothReadyAt) or 0,
     encodeStrArray(recipesToExport),
     encodeRaidLockouts(cachedRaidLockouts),
     time()
   )
 end
 
+local function buildMultiCharEnvelopeJson()
+  local charKey = getCharKey()
+  WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
+  WoWForeverHubSyncDB.charJsons = WoWForeverHubSyncDB.charJsons or {}
+  WoWForeverHubSyncDB.charJsons[charKey] = buildSingleCharJson()
+
+  local entries = {}
+  for k, v in pairs(WoWForeverHubSyncDB.charJsons) do
+    if type(k) == "string" and type(v) == "string" and v ~= "" then
+      table.insert(entries, '"' .. escapeJsonStr(k) .. '":' .. v)
+    end
+  end
+  return string.format(
+    '{"source":"wowhub-sync","version":"%s","multiChar":true,"activeKey":"%s","characters":{%s},"timestamp":%d}',
+    ADDON_VERSION,
+    escapeJsonStr(charKey),
+    table.concat(entries, ","),
+    time()
+  )
+end
+
 local function saveSnapshot()
+  scanCharacterTelemetry()
   scanCurrencies()
-  scanTransmuteCooldowns()
+  scanProfessionCooldowns()
   scanKnownAlchemyRecipes()
   scanRaidLockouts()
   WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
-  WoWForeverHubSyncDB.json = buildPayloadJson()
+  WoWForeverHubSyncDB.json = buildMultiCharEnvelopeJson()
   WoWForeverHubSyncDB.updatedAt = time()
 end
 
@@ -333,6 +470,11 @@ local EVENTS = {
   "PLAYER_MONEY",
   "CURRENCY_DISPLAY_UPDATE",
   "BAG_UPDATE_DELAYED",
+  "PLAYER_XP_UPDATE",
+  "PLAYER_LEVEL_UP",
+  "UPDATE_EXHAUSTION",
+  "PLAYER_UPDATE_RESTING",
+  "ZONE_CHANGED_NEW_AREA",
   "TRADE_SKILL_SHOW",
   "TRADE_SKILL_LIST_UPDATE",
   "TRADE_SKILL_DATA_SOURCE_CHANGED",
@@ -346,7 +488,11 @@ end
 frame:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
     WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
-    if type(WoWForeverHubSyncDB.knownRecipes) == "table" then
+    WoWForeverHubSyncDB.recipesByChar = WoWForeverHubSyncDB.recipesByChar or {}
+    local charKey = getCharKey()
+    if type(WoWForeverHubSyncDB.recipesByChar[charKey]) == "table" then
+      cachedRecipes = WoWForeverHubSyncDB.recipesByChar[charKey]
+    elseif type(WoWForeverHubSyncDB.knownRecipes) == "table" then
       cachedRecipes = WoWForeverHubSyncDB.knownRecipes
     end
   elseif event == "PLAYER_ENTERING_WORLD" then
@@ -354,16 +500,17 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     saveSnapshot()
   elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" then
     scanKnownAlchemyRecipes()
-    scanTransmuteCooldowns()
+    scanProfessionCooldowns()
     saveSnapshot()
   elseif event == "UPDATE_INSTANCE_INFO" then
     scanRaidLockouts()
     saveSnapshot()
   elseif event == "PLAYER_LOGOUT" then
-    -- Preserve last verified gold/reals during teardown; only refresh cooldowns & write DB
-    scanTransmuteCooldowns()
+    -- Preserve last verified gold/reals during teardown; refresh telemetry/CDs & write DB
+    scanCharacterTelemetry()
+    scanProfessionCooldowns()
     WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
-    WoWForeverHubSyncDB.json = buildPayloadJson()
+    WoWForeverHubSyncDB.json = buildMultiCharEnvelopeJson()
     WoWForeverHubSyncDB.updatedAt = time()
   else
     saveSnapshot()
@@ -374,7 +521,8 @@ SLASH_WOWFOREVERHUB1 = "/hub"
 SlashCmdList["WOWFOREVERHUB"] = function()
   if RequestRaidInfo then pcall(RequestRaidInfo) end
   saveSnapshot()
-  local json = buildPayloadJson()
+  local json = buildMultiCharEnvelopeJson()
   showHubCopyPopup(json)
-  print("|cff38bdf8[WoWForeverHubSync v" .. ADDON_VERSION .. "]|r Snapshot ready (" .. tostring(#cachedRecipes) .. " Alchemy recipes, " .. tostring(#cachedRaidLockouts) .. " raid lockout(s)). Press Ctrl+C and paste into My Character -> Paste /msim or /hub!")
+  local restedPct = (cachedXpMax > 0) and math.floor((cachedRestedXp / cachedXpMax) * 100) or 0
+  print("|cff38bdf8[WoWForeverHubSync v" .. ADDON_VERSION .. "]|r Synced Lv" .. tostring(cachedLevel) .. " (" .. tostring(restedPct) .. "% rested, " .. tostring(#cachedRecipes) .. " recipes, " .. tostring(#cachedRaidLockouts) .. " raid lockouts). Press Ctrl+C -> Paste /msim or /hub!")
 end

@@ -19,11 +19,11 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.7.3</span>
+        <span class="ver-pill" id="appVersionBadge">v1.8.0</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
-        <button class="status-chip-btn" id="xmuteChipBtn" onclick="jumpToTransmutes()" title="Alchemy Transmute Cooldown Tracker (click to open)">⚗️ Xmute: <strong id="xmuteChipText">Ready</strong></button>
+        <button class="status-chip-btn" id="xmuteChipBtn" onclick="jumpToTransmutes()" title="Account-wide Profession Cooldowns (Transmutes, Salt Shaker, Mooncloth) — click to view">⚗️ CDs: <strong id="xmuteChipText">Ready</strong></button>
         <button class="status-link" onclick="openSite('https://timesaver.gg/tools/wow-forever/server-status')">● Status</button>
       </div>
       <div class="status-right">
@@ -62,12 +62,27 @@
     <div class="workspace">
       <!-- LEFT SIDEBAR -->
       <aside class="sidebar">
+        <div class="char-switcher-box">
+          <div class="char-switcher-top">
+            <span>Active Character</span>
+            <span id="charSwitcherLvlTag" style="color:var(--gold);">Lv 60</span>
+          </div>
+          <div class="char-switcher-row">
+            <select id="sidebarCharSelect" class="char-select" onchange="switchCharacter(this.value)" title="Switch active character across Character, Route, Raid & Professions"></select>
+            <button type="button" class="char-add-btn" onclick="openAddAltModal()" title="Add a new character / alt">+</button>
+          </div>
+        </div>
+
         <div>
           <div class="side-group-title"><span>My Hub</span></div>
           <div class="side-list">
             <button class="side-item" id="nav-character" onclick="switchMode('character')">
               <span class="side-item-left"><span>🧙</span><span class="side-item-label">My Character</span></span>
               <span class="side-badge" id="badge-char">0/17</span>
+            </button>
+            <button class="side-item" id="nav-roster" onclick="switchMode('roster')">
+              <span class="side-item-left"><span>👥</span><span class="side-item-label">Roster &amp; Alts</span></span>
+              <span class="side-badge" id="badge-roster">1</span>
             </button>
             <button class="side-item" id="nav-route" onclick="switchMode('route')">
               <span class="side-item-left"><span>🗺️</span><span class="side-item-label">Upgrade Route</span></span>
@@ -261,6 +276,92 @@
                 <button class="mini-btn danger" onclick="clearBagItems()">Clear</button>
               </div>
               <div class="card-body" id="bagItemsList" style="display:flex;flex-wrap:wrap;gap:7px;"></div>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- LOCAL PANEL 1A: ROSTER & ALT LEVELING HUB (v1.8.0) -->
+        <section class="local-panel" id="panel-roster">
+          <div class="panel-inner">
+            <div class="kpi-row">
+              <div class="kpi">
+                <div class="kpi-label">Total Account Gold</div>
+                <div class="kpi-val" id="rosterTotalGold" style="color:var(--gold);">0g</div>
+                <div class="kpi-sub" id="rosterCharCountSub">1 character tracked</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Total Undermine Reals</div>
+                <div class="kpi-val" id="rosterTotalReals" style="color:var(--accent);">0</div>
+                <div class="kpi-sub">Combined across all synced characters</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Profession CDs Ready</div>
+                <div class="kpi-val" id="rosterReadyCds" style="color:var(--green);">0</div>
+                <div class="kpi-sub">Greater Transmutes · Salt Shaker · Mooncloth</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Rested XP Watch</div>
+                <div class="kpi-val" id="rosterRestedAlert" style="color:var(--shadow);">0</div>
+                <div class="kpi-sub">Leveling alts near/at rested XP cap</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>👥 Account Roster &amp; Offline Rested XP Estimator <span class="tag accent">WoWForeverHubSync v2.0</span></h2>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                  <button class="bar-btn green" onclick="openAddAltModal()">+ Add Alt</button>
+                  <button class="bar-btn gold" onclick="installWowSyncAddonUI()" title="Install/Update WoWForeverHubSync v2.0.0 for multi-character XP, Rested XP, Salt Shaker & Mooncloth sync">🧩 Update Addon v2.0</button>
+                  <button class="bar-btn accent" onclick="syncFromWowNowUI()" title="Pull all synced characters from WoW SavedVariables">🔄 Sync Roster</button>
+                </div>
+              </div>
+              <div class="card-body" style="padding:10px 14px;font-size:11.8px;color:var(--muted);border-bottom:1px solid var(--border);background:#0c101a;">
+                <strong style="color:#cbd5e1;">Live Rested XP Math:</strong> Logging out in an inn/city banks <strong>5% of a level per 8h</strong> up to <strong>150%</strong> (or <strong>180%</strong> with <strong>5/5 Well Rested</strong> Legacy points). Update the addon once, then log into any alt &amp; <code>/reload</code> or log out to auto-add them here!
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Character &amp; Zone</th>
+                    <th>Level &amp; Goal</th>
+                    <th>XP &amp; Projected Rested XP</th>
+                    <th>Gold / Reals</th>
+                    <th>Profession Cooldowns</th>
+                    <th style="text-align:right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="rosterTableBody"></tbody>
+              </table>
+            </div>
+
+            <!-- PER-ALT LEVELING PREP CHECKLIST -->
+            <div class="card">
+              <div class="card-head">
+                <h2>🎒 Alt Leveling Prep Checklist — <span id="prepCharNameLabel" style="color:var(--gold);">Stunna</span></h2>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                  <label style="font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px;">
+                    Well Rested Legacy Rank:
+                    <select id="altWellRestedSelect" onchange="setActiveAltWellRested(this.value)" style="padding:4px 7px;border-radius:6px;border:1px solid var(--border);background:#0a0d15;color:var(--accent);font-size:11.5px;font-weight:700;">
+                      <option value="0">0/5 (150% Cap)</option>
+                      <option value="1">1/5 (156% Cap)</option>
+                      <option value="2">2/5 (162% Cap)</option>
+                      <option value="3">3/5 (168% Cap)</option>
+                      <option value="4">4/5 (174% Cap)</option>
+                      <option value="5">5/5 (180% Cap · +20% Rate)</option>
+                    </select>
+                  </label>
+                  <label style="font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px;">
+                    Target Milestone:
+                    <select id="altGoalLevelSelect" onchange="setActiveAltGoalLevel(this.value)" style="padding:4px 7px;border-radius:6px;border:1px solid var(--border);background:#0a0d15;color:var(--gold);font-size:11.5px;font-weight:700;">
+                      <option value="35">Lv 35 (Artisan CD Alt)</option>
+                      <option value="60">Lv 60 (Endgame Alt)</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="prep-grid" id="altPrepChecklistMount"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -1267,6 +1368,63 @@
         <button type="button" class="bar-btn" onclick="closeAllModals()">Close</button>
         <button type="button" class="bar-btn green" onclick="copyCurrentRaidExport()">📋 Copy All</button>
       </div>
+    </div>
+  </div>
+
+
+  <!-- MODAL: ADD NEW CHARACTER / ALT (v1.8.0) -->
+  <div class="modal-backdrop" id="addAltModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>👥 Add Character / Alt to Roster</h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <form onsubmit="saveNewAlt(event)">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="field">
+              <label>Character Name *</label>
+              <input type="text" id="altNameInput" required placeholder="e.g. Stunnaalt" />
+            </div>
+            <div class="field">
+              <label>Class</label>
+              <select id="altClassInput">
+                <option value="Priest">Priest</option>
+                <option value="Mage">Mage</option>
+                <option value="Warlock">Warlock</option>
+                <option value="Druid">Druid</option>
+                <option value="Paladin">Paladin</option>
+                <option value="Warrior">Warrior</option>
+                <option value="Rogue">Rogue</option>
+                <option value="Hunter">Hunter</option>
+                <option value="Shaman">Shaman</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Current Level</label>
+              <input type="number" id="altLevelInput" min="1" max="60" value="1" required />
+            </div>
+            <div class="field">
+              <label>Leveling Milestone Goal</label>
+              <select id="altGoalInput">
+                <option value="35">Level 35 (Artisan Profession CD Alt)</option>
+                <option value="60" selected>Level 60 (Endgame Character)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label>Planned Professions (Optional)</label>
+            <input type="text" id="altProfsInput" placeholder="e.g. Tailoring (Mooncloth) / Alchemy (Transmute)" />
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);">Tip: Once you install <strong>WoWForeverHubSync v2.0</strong>, logging into any alt and typing <code>/reload</code> also adds and updates them automatically!</div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+          <button type="submit" class="bar-btn green">Add &amp; Switch</button>
+        </div>
+      </form>
     </div>
   </div>
 
