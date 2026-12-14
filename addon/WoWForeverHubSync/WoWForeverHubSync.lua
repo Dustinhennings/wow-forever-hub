@@ -1,15 +1,21 @@
--- WoWForeverHubSync v2.0.0 (Interface: 16001 — WoW: Forever)
--- Multi-character sync: Level, XP, Rested XP, Resting status, Zone, Class,
--- Alchemy Transmutes, LW Salt Shaker, Tailoring Mooncloth, Known Alchemy Recipes,
--- Gold, Tarnished Undermine Reals, and Weekly Raid Lockouts -> SavedVariables & /hub.
+-- WoWForeverHubSync v2.1.0 (Interface: 16001 — WoW: Forever)
+-- Zero-manual multi-character & Equipment Manager auto-sync:
+--   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
+--   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
+--   • Level, XP, Rested XP, Resting status, Zone, Class, Race (combat-safe)
+--   • Alchemy Transmutes, LW Salt Shaker, Tailoring Mooncloth, Known Alchemy Recipes
+--   • Gold, Tarnished Undermine Reals, and Weekly Raid Lockouts
+-- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.0.0"
+local ADDON_VERSION = "2.1.0"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
 local SALT_SHAKER_ITEM_ID = 15846
 local MOONCLOTH_SPELL_ID = 18560
+
+local GEAR_SLOT_IDS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18 }
 
 -- Known Alchemy Transmute spell IDs in WoW: Forever
 local GREATER_TRANSMUTES = {
@@ -51,6 +57,10 @@ local cachedZone = ""
 local cachedClass = ""
 local cachedRace = ""
 
+local cachedEquipped = {}
+local cachedBags = {}
+local cachedEquipSets = {}
+
 local function escapeJsonStr(s)
   s = tostring(s or "")
   s = s:gsub("\\", "\\\\")
@@ -64,6 +74,39 @@ local function encodeStrArray(arr)
   local parts = {}
   for i = 1, #arr do
     parts[i] = '"' .. escapeJsonStr(arr[i]) .. '"'
+  end
+  return "[" .. table.concat(parts, ",") .. "]"
+end
+
+local function encodeGearList(list)
+  local parts = {}
+  for i = 1, #list do
+    local g = list[i]
+    if g and g.id and g.id > 0 then
+      local enchStr = (g.enchant and g.enchant ~= "") and ('"' .. escapeJsonStr(g.enchant) .. '"') or '""'
+      if g.slot then
+        parts[#parts + 1] = string.format('{"slot":%d,"id":%d,"enchant":%s}', tonumber(g.slot) or 0, tonumber(g.id) or 0, enchStr)
+      else
+        parts[#parts + 1] = string.format('{"id":%d,"enchant":%s}', tonumber(g.id) or 0, enchStr)
+      end
+    end
+  end
+  return "[" .. table.concat(parts, ",") .. "]"
+end
+
+local function encodeEquipSets(sets)
+  local parts = {}
+  for i = 1, #sets do
+    local s = sets[i]
+    if s and s.setId ~= nil then
+      parts[#parts + 1] = string.format(
+        '{"setId":%d,"name":"%s","isEquipped":%s,"items":%s}',
+        tonumber(s.setId) or 0,
+        escapeJsonStr(s.name or ("Set " .. tostring(s.setId))),
+        s.isEquipped and "true" or "false",
+        encodeGearList(s.items or {})
+      )
+    end
   end
   return "[" .. table.concat(parts, ",") .. "]"
 end
@@ -93,6 +136,15 @@ local function getCharKey()
     return realm .. "-" .. name, name, realm
   end
   return name, name, ""
+end
+
+local function parseItemLinkInfo(link)
+  if type(link) ~= "string" or link == "" then return nil, "" end
+  local itemIdStr, enchStr = link:match("item:(%d+):(%d*)")
+  local itemId = tonumber(itemIdStr)
+  if not itemId or itemId <= 0 then return nil, "" end
+  local enchId = (enchStr and enchStr ~= "" and enchStr ~= "0") and enchStr or ""
+  return itemId, enchId
 end
 
 local function safeSpellCooldown(spellId)
@@ -146,9 +198,8 @@ local function computeReadyAtEpoch(startTime, duration, maxHrs)
   return math.floor(time() + remaining)
 end
 
+-- Level & XP telemetry is safe to read even during combat (prevents alt level lag!)
 local function scanCharacterTelemetry()
-  if InCombatLockdown and InCombatLockdown() then return end
-
   local okL, lvl = pcall(UnitLevel, "player")
   if okL and type(lvl) == "number" and lvl > 0 then cachedLevel = lvl end
 
@@ -181,6 +232,131 @@ local function scanCharacterTelemetry()
 
   local okRc, rc = pcall(UnitRace, "player")
   if okRc and type(rc) == "string" and rc ~= "" then cachedRace = rc end
+end
+
+local function scanEquippedAndBags()
+  if InCombatLockdown and InCombatLockdown() then return end
+
+  -- 1. Equipped 17 slots
+  local eq = {}
+  for _, slotId in ipairs(GEAR_SLOT_IDS) do
+    local okL, link = pcall(GetInventoryItemLink, "player", slotId)
+    local itemId, enchId = nil, ""
+    if okL and type(link) == "string" and link ~= "" then
+      itemId, enchId = parseItemLinkInfo(link)
+    end
+    if not itemId and GetInventoryItemID then
+      local okId, idNum = pcall(GetInventoryItemID, "player", slotId)
+      if okId and type(idNum) == "number" and idNum > 0 then
+        itemId = idNum
+      end
+    end
+    if itemId and itemId > 0 then
+      eq[#eq + 1] = { slot = slotId, id = itemId, enchant = enchId }
+    end
+  end
+  cachedEquipped = eq
+
+  -- 2. Bag equipment items (bags 0..4)
+  local bags = {}
+  local seenBag = {}
+  local getNumSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local getItemLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+  local getItemInfoInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+
+  if getNumSlots and getItemLink then
+    for bag = 0, 4 do
+      local okN, numSlots = pcall(getNumSlots, bag)
+      if okN and type(numSlots) == "number" and numSlots > 0 then
+        for slot = 1, numSlots do
+          local okLink, link = pcall(getItemLink, bag, slot)
+          if okLink and type(link) == "string" and link ~= "" then
+            local itemId, enchId = parseItemLinkInfo(link)
+            if itemId and itemId > 0 then
+              local isEquip = false
+              if getItemInfoInstant then
+                local okI, _, _, _, equipLoc = pcall(getItemInfoInstant, itemId)
+                if okI and type(equipLoc) == "string" and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG" and equipLoc ~= "INVTYPE_NON_EQUIP" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE" then
+                  isEquip = true
+                end
+              end
+              if isEquip then
+                local k = tostring(itemId) .. ":" .. tostring(enchId)
+                if not seenBag[k] then
+                  seenBag[k] = true
+                  bags[#bags + 1] = { id = itemId, enchant = enchId }
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  cachedBags = bags
+end
+
+local function scanEquipmentSets()
+  if InCombatLockdown and InCombatLockdown() then return end
+  if not C_EquipmentSet or not C_EquipmentSet.GetEquipmentSetIDs then return end
+
+  local okIds, setIds = pcall(C_EquipmentSet.GetEquipmentSetIDs)
+  if not okIds or type(setIds) ~= "table" then return end
+
+  local getItemLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+  local sets = {}
+
+  for _, setId in ipairs(setIds) do
+    local okInfo, name, _, _, isEquipped = pcall(C_EquipmentSet.GetEquipmentSetInfo, setId)
+    if okInfo and name then
+      local okItems, itemIds = pcall(C_EquipmentSet.GetItemIDs, setId)
+      local okLocs, locs = pcall(C_EquipmentSet.GetItemLocations, setId)
+      local setItems = {}
+
+      for _, slotId in ipairs(GEAR_SLOT_IDS) do
+        local itemId = (okItems and type(itemIds) == "table") and itemIds[slotId] or nil
+        local enchId = ""
+
+        -- Pull full item link (including enchant!) from Equipment Manager location when item is equipped or in bags
+        if okLocs and type(locs) == "table" and locs[slotId] and locs[slotId] ~= 0 and locs[slotId] ~= -1 then
+          local loc = locs[slotId]
+          if EquipmentManager_GetLocationData then
+            local okLD, ld = pcall(EquipmentManager_GetLocationData, loc)
+            if okLD and type(ld) == "table" then
+              local link = nil
+              if ld.isPlayer and ld.slot then
+                local okL, l = pcall(GetInventoryItemLink, "player", ld.slot)
+                if okL then link = l end
+              elseif ld.isBags and ld.bag ~= nil and ld.slot and getItemLink then
+                local okL, l = pcall(getItemLink, ld.bag, ld.slot)
+                if okL then link = l end
+              end
+              if type(link) == "string" and link ~= "" then
+                local parsedId, parsedEnch = parseItemLinkInfo(link)
+                if parsedId and parsedId > 0 then
+                  itemId = parsedId
+                  enchId = parsedEnch or ""
+                end
+              end
+            end
+          end
+        end
+
+        if type(itemId) == "number" and itemId > 0 then
+          setItems[#setItems + 1] = { slot = slotId, id = itemId, enchant = enchId }
+        end
+      end
+
+      sets[#sets + 1] = {
+        setId = tonumber(setId) or 0,
+        name = tostring(name),
+        isEquipped = isEquipped and true or false,
+        items = setItems
+      }
+    end
+  end
+
+  cachedEquipSets = sets
 end
 
 local function scanProfessionCooldowns()
@@ -364,7 +540,7 @@ local function buildSingleCharJson()
     or (type(savedRecs) == "table" and savedRecs or {})
 
   return string.format(
-    '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
+    '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"equipped":%s,"bags":%s,"equipmentSets":%s,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
     ADDON_VERSION,
     escapeJsonStr(charKey),
     escapeJsonStr(charName),
@@ -386,6 +562,9 @@ local function buildSingleCharJson()
     tonumber(lastLesserReadyAt) or 0,
     tonumber(lastSaltShakerReadyAt) or 0,
     tonumber(lastMoonclothReadyAt) or 0,
+    encodeGearList(cachedEquipped),
+    encodeGearList(cachedBags),
+    encodeEquipSets(cachedEquipSets),
     encodeStrArray(recipesToExport),
     encodeRaidLockouts(cachedRaidLockouts),
     time()
@@ -416,6 +595,8 @@ end
 local function saveSnapshot()
   scanCharacterTelemetry()
   scanCurrencies()
+  scanEquippedAndBags()
+  scanEquipmentSets()
   scanProfessionCooldowns()
   scanKnownAlchemyRecipes()
   scanRaidLockouts()
@@ -424,7 +605,7 @@ local function saveSnapshot()
   WoWForeverHubSyncDB.updatedAt = time()
 end
 
--- Copyable /hub Popup Frame
+-- Copyable /hub Popup Frame (optional manual fallback)
 local copyFrame = nil
 local function showHubCopyPopup(jsonText)
   if not copyFrame then
@@ -467,9 +648,13 @@ local frame = CreateFrame("Frame")
 local EVENTS = {
   "ADDON_LOADED",
   "PLAYER_ENTERING_WORLD",
+  "PLAYER_REGEN_ENABLED",
   "PLAYER_MONEY",
   "CURRENCY_DISPLAY_UPDATE",
   "BAG_UPDATE_DELAYED",
+  "PLAYER_EQUIPMENT_CHANGED",
+  "EQUIPMENT_SETS_CHANGED",
+  "EQUIPMENT_SWAP_FINISHED",
   "PLAYER_XP_UPDATE",
   "PLAYER_LEVEL_UP",
   "UPDATE_EXHAUSTION",
@@ -506,8 +691,10 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     scanRaidLockouts()
     saveSnapshot()
   elseif event == "PLAYER_LOGOUT" then
-    -- Preserve last verified gold/reals during teardown; refresh telemetry/CDs & write DB
+    -- Refresh telemetry, gear, equipment sets & cooldowns; preserve last verified gold/reals
     scanCharacterTelemetry()
+    scanEquippedAndBags()
+    scanEquipmentSets()
     scanProfessionCooldowns()
     WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
     WoWForeverHubSyncDB.json = buildMultiCharEnvelopeJson()
@@ -524,5 +711,5 @@ SlashCmdList["WOWFOREVERHUB"] = function()
   local json = buildMultiCharEnvelopeJson()
   showHubCopyPopup(json)
   local restedPct = (cachedXpMax > 0) and math.floor((cachedRestedXp / cachedXpMax) * 100) or 0
-  print("|cff38bdf8[WoWForeverHubSync v" .. ADDON_VERSION .. "]|r Synced Lv" .. tostring(cachedLevel) .. " (" .. tostring(restedPct) .. "% rested, " .. tostring(#cachedRecipes) .. " recipes, " .. tostring(#cachedRaidLockouts) .. " raid lockouts). Press Ctrl+C -> Paste /msim or /hub!")
+  print("|cff38bdf8[WoWForeverHubSync v" .. ADDON_VERSION .. "]|r Synced Lv" .. tostring(cachedLevel) .. " (" .. tostring(#cachedEquipped) .. " gear, " .. tostring(#cachedEquipSets) .. " sets, " .. tostring(restedPct) .. "% rested). Auto-saves on /reload & logout!")
 end

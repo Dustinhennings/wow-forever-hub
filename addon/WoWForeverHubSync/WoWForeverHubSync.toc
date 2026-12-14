@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: WoW Forever Hub Sync
-## Notes: Multi-character sync for WoW Forever Companion Hub (XP, Rested XP, Transmutes, Salt Shaker, Mooncloth, Recipes, Gold, Reals & Raid Lockouts)
+## Notes: Zero-manual multi-character & Equipment Manager auto-sync for WoW Forever Companion Hub (Gear, Enchants, Bags, XP/Rested, Cooldowns, Recipes, Gold, Reals & Raid Lockouts)
 ## Author: WoWForeverHub
-## Version: 2.0.0
+## Version: 2.1.0
 ## SavedVariables: WoWForeverHubSyncDB
 
 WoWForeverHubSync.lua

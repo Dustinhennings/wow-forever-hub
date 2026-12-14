@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.8.0";
+const RENDERER_VERSION = "1.9.0";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -819,6 +819,7 @@ function defaultState() {
       activeLoadout: "holy",
       lastMsimRaw: "",
       bagItems: [],
+      setMeta: {},
       loadouts: { holy: {}, shadow: {}, fr: {} }
     },
     transmutes: {
@@ -965,7 +966,7 @@ function extractEnchantId(str) {
 async function resolveAllCharacterItems(silent = false) {
   const entries = [];
   const loadouts = (state.character && state.character.loadouts) || {};
-  ["holy", "shadow", "fr"].forEach(lk => {
+  Object.keys(loadouts).forEach(lk => {
     const map = loadouts[lk] || {};
     Object.values(map).forEach(item => {
       if (item && item.id) {
@@ -991,7 +992,7 @@ async function resolveAllCharacterItems(silent = false) {
     const res = await window.wowHub.resolveItems(entries);
     if (res && res.ok && res.results) {
       let resolvedCount = 0;
-      ["holy", "shadow", "fr"].forEach(lk => {
+      Object.keys(loadouts).forEach(lk => {
         const map = loadouts[lk] || {};
         Object.keys(map).forEach(slotId => {
           const item = map[slotId];
@@ -1095,7 +1096,7 @@ async function sendContextToGemini(promptText, label) {
 function getDeduplicatedBagItems() {
   const equippedIds = new Set();
   const loadouts = (state.character && state.character.loadouts) || {};
-  ["holy", "shadow", "fr"].forEach(lk => {
+  Object.keys(loadouts).forEach(lk => {
     Object.values(loadouts[lk] || {}).forEach(it => {
       if (it && it.id) equippedIds.add(Number(it.id));
     });
@@ -1276,13 +1277,16 @@ function askGeminiRaidAudit() {
 }
 
 function launchMythicSimWithCopy() {
-  if (state.character.lastMsimRaw) {
-    window.wowHub.copyText(state.character.lastMsimRaw);
+  const autoJson = buildAutoMsimJsonFromActiveLoadout();
+  const payload = autoJson || state.character.lastMsimRaw || "";
+  if (payload) {
+    window.wowHub.copyText(payload);
     openSite("https://mythicsim.com/wow-forever/sim", "site_ms");
-    showToast("📋 /msim copied! Paste (Ctrl+V) into MythicSim → run Best Gear or Droptimizer!");
+    const lbl = getLoadoutDisplayName(state.character.activeLoadout);
+    showToast(`📋 Auto-copied ${lbl} gear for MythicSim! Hit Ctrl+V → Droptimizer!`);
   } else {
     openSite("https://mythicsim.com/wow-forever/sim", "site_ms");
-    showToast("Opened MythicSim! Paste your /msim into My Character first for 1-click auto-copy.");
+    showToast("Opened MythicSim! Log in & /reload with WoWForeverHubSync v2.1 for zero-manual auto-copy.");
   }
 }
 
@@ -1928,7 +1932,86 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
     });
   }
 
-  return { recipeHits, raidHits };
+
+  // Sync Equipment Manager sets (keyed by persistent setId — safe to rename in-game!)
+  if (!rec.character.loadouts) rec.character.loadouts = { holy: {}, shadow: {}, fr: {} };
+  if (!rec.character.setMeta) rec.character.setMeta = {};
+
+  function buildGearMapFromSyncItems(itemsArr, prevMap) {
+    const out = {};
+    (itemsArr || []).forEach(it => {
+      if (!it || !it.id) return;
+      const slotId = mapSlotName(it.slot);
+      if (!slotId) return;
+      const old = prevMap && prevMap[slotId];
+      const sameItem = old && Number(old.id) === Number(it.id);
+      const enchId = it.enchant ? String(it.enchant) : (sameItem && old.enchantId ? String(old.enchantId) : "");
+      out[slotId] = {
+        id: Number(it.id),
+        name: sameItem ? (old.name || "") : "",
+        ilvl: sameItem ? (old.ilvl || null) : null,
+        stats: sameItem ? (old.stats || []) : [],
+        enchantId: enchId,
+        enchant: (sameItem && old.enchant && (!enchId || String(old.enchantId || "") === enchId))
+          ? old.enchant
+          : (enchId ? `Enchant #${enchId}` : ""),
+        notes: "Auto-synced from WoW"
+      };
+    });
+    return out;
+  }
+
+  let gearUpdated = false;
+  if (Array.isArray(data.equipmentSets) && data.equipmentSets.length > 0) {
+    const seenSetKeys = new Set();
+    data.equipmentSets.forEach(es => {
+      if (!es || es.setId == null) return;
+      const sk = `eqset_${es.setId}`;
+      seenSetKeys.add(sk);
+      const prevMeta = rec.character.setMeta[sk] || {};
+      const role = prevMeta.role || inferRouteRoleFromSetName(es.name);
+      rec.character.setMeta[sk] = {
+        setId: Number(es.setId),
+        name: es.name || prevMeta.name || `Set ${es.setId}`,
+        isEquipped: !!es.isEquipped,
+        role
+      };
+      rec.character.loadouts[sk] = buildGearMapFromSyncItems(es.items, rec.character.loadouts[sk]);
+      if (es.isEquipped && (!rec.character.activeLoadout || !rec.character.activeLoadout.startsWith("eqset_"))) {
+        rec.character.activeLoadout = sk;
+      }
+      gearUpdated = true;
+    });
+    // Remove deleted Equipment Manager sets
+    Object.keys(rec.character.setMeta).forEach(k => {
+      if (k.startsWith("eqset_") && !seenSetKeys.has(k)) {
+        delete rec.character.setMeta[k];
+        delete rec.character.loadouts[k];
+      }
+    });
+  } else if (Array.isArray(data.equipped) && data.equipped.length > 0) {
+    // Fallback for leveling alts with no Equipment Manager sets: sync into Primary ("holy") loadout
+    rec.character.loadouts.holy = buildGearMapFromSyncItems(data.equipped, rec.character.loadouts.holy);
+    gearUpdated = true;
+  }
+
+  if (Array.isArray(data.bags)) {
+    const prevBagById = new Map();
+    (rec.character.bagItems || []).forEach(b => { if (b && b.id) prevBagById.set(Number(b.id), b); });
+    rec.character.bagItems = data.bags
+      .filter(b => b && b.id)
+      .map(b => {
+        const prev = prevBagById.get(Number(b.id));
+        return {
+          id: Number(b.id),
+          name: (prev && prev.name) || "",
+          ilvl: (prev && prev.ilvl) || null,
+          stats: (prev && prev.stats) || []
+        };
+      });
+  }
+
+  return { recipeHits, raidHits, gearUpdated };
 }
 
 function applyWowHubSyncPayload(data, isAuto = false) {
@@ -1967,12 +2050,22 @@ function applyWowHubSyncPayload(data, isAuto = false) {
 
   renderCharSwitcher();
   renderCharacter();
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
   renderProfessionsTab();
   renderRaidBosses();
   renderRosterTab();
   updateTransmuteUI();
   updateWowSyncBanner(data.timestamp);
   scheduleSave();
+
+  // Auto-resolve any newly synced item names/stats/enchants in background
+  const hasUnresolved = Object.values((state.character && state.character.loadouts) || {}).some(m =>
+    Object.values(m || {}).some(it => it && it.id && (!it.name || /^Item #\d+$/i.test(it.name) || (it.enchant && /^Enchant #\d+$/i.test(it.enchant))))
+  );
+  if (hasUnresolved) {
+    resolveAllCharacterItems(true);
+  }
 
   const extraParts = [];
   if (syncedChars > 1) extraParts.push(`${syncedChars} characters`);
@@ -2625,9 +2718,7 @@ function updateCharMeta() {
 
 function switchLoadout(key) {
   state.character.activeLoadout = key;
-  ["holy", "shadow", "fr"].forEach(k => {
-    document.getElementById(`loadout-${k}`).classList.toggle("active", k === key);
-  });
+  renderLoadoutTabs();
   renderCharacter();
   scheduleSave();
 }
@@ -2636,6 +2727,130 @@ function getActiveLoadoutMap() {
   const k = state.character.activeLoadout || "holy";
   if (!state.character.loadouts[k]) state.character.loadouts[k] = {};
   return state.character.loadouts[k];
+}
+
+
+/* ============================================================================
+   EQUIPMENT MANAGER DYNAMIC LOADOUTS & AUTO-/MSIM BUILDER (v1.9.0)
+   ============================================================================ */
+function inferRouteRoleFromSetName(name) {
+  const s = String(name || "").toLowerCase();
+  if (/\b(shadow|dps|offspec|off-spec|off|feral|cat|ret|arms|fury|enhance|ele|boomkin|balance)\b/i.test(s)) return "shadow";
+  if (/\b(fr|nr|sr|ar|resist|fire|nature|frost|pvp|speed|farm|utility|onyxia)\b/i.test(s)) return "utility";
+  if (/\b(holy|heal|healer|disc|main|primary|raid|tank|prot|resto)\b/i.test(s)) return "holy";
+  return "utility";
+}
+
+function getAllLoadoutKeysForCharacter(c) {
+  const ch = c || (state && state.character) || {};
+  const setMeta = ch.setMeta || {};
+  const eqKeys = Object.keys(setMeta).filter(k => k.startsWith("eqset_")).sort((a, b) => {
+    const sa = Number(setMeta[a] && setMeta[a].setId) || 0;
+    const sb = Number(setMeta[b] && setMeta[b].setId) || 0;
+    return sa - sb;
+  });
+  if (eqKeys.length > 0) return eqKeys;
+  const loadouts = ch.loadouts || {};
+  const fallback = ["holy", "shadow", "fr"];
+  Object.keys(loadouts).forEach(k => { if (!fallback.includes(k)) fallback.push(k); });
+  return fallback;
+}
+
+function getLoadoutKeyForRouteRole(role, c) {
+  const ch = c || (state && state.character) || {};
+  const setMeta = ch.setMeta || {};
+  const eqKeys = Object.keys(setMeta).filter(k => k.startsWith("eqset_"));
+  if (eqKeys.length > 0) {
+    const match = eqKeys.find(k => (setMeta[k] && setMeta[k].role) === role);
+    if (match) return match;
+    if (role === "holy") {
+      const equippedKey = eqKeys.find(k => setMeta[k] && setMeta[k].isEquipped);
+      return equippedKey || eqKeys[0];
+    }
+    return null;
+  }
+  return role === "shadow" ? "shadow" : "holy";
+}
+
+function getLoadoutDisplayName(loadoutKey, c) {
+  const ch = c || (state && state.character) || {};
+  const meta = ch.setMeta && ch.setMeta[loadoutKey];
+  if (meta && meta.name) return meta.name;
+  const cls = ((state.altMeta && state.altMeta.className) || ch.raceClass || "Priest");
+  const isPriest = /priest/i.test(cls);
+  if (loadoutKey === "holy") return isPriest ? "Holy (Main Spec)" : "Primary Spec";
+  if (loadoutKey === "shadow") return isPriest ? "Shadow (Off-Spec)" : "Off-Spec";
+  if (loadoutKey === "fr") return "Onyxia FR Set";
+  return loadoutKey;
+}
+
+function setActiveLoadoutRouteRole(role) {
+  const c = state.character || {};
+  if (!c.setMeta) c.setMeta = {};
+  const k = c.activeLoadout;
+  if (!k || !c.setMeta[k]) return;
+  c.setMeta[k].role = role;
+  renderLoadoutTabs();
+  syncUpgradeRouteWithOwnedGear(false);
+  renderUpgradeRoute();
+  scheduleSave();
+  showToast(`🔗 Linked "${c.setMeta[k].name}" to ${role === "holy" ? "Primary / Holy Route" : role === "shadow" ? "Off-Spec / Shadow Route" : "Utility / Resist"}!`);
+}
+
+function renderLoadoutTabs() {
+  const mount = document.getElementById("charLoadoutTabs");
+  const roleSel = document.getElementById("loadoutRoleSelect");
+  if (!mount) return;
+  const c = state.character || {};
+  const keys = getAllLoadoutKeysForCharacter(c);
+  if (!keys.includes(c.activeLoadout)) {
+    c.activeLoadout = keys[0] || "holy";
+  }
+  const setMeta = c.setMeta || {};
+  const hasEqSets = keys.some(k => k.startsWith("eqset_"));
+
+  mount.innerHTML = keys.map(k => {
+    const isActive = k === c.activeLoadout;
+    const meta = setMeta[k] || {};
+    const role = meta.role || (k === "shadow" ? "shadow" : k === "fr" ? "utility" : "holy");
+    const cls = role === "shadow" ? "shadow" : role === "utility" ? "fire" : "holy";
+    const eqDot = meta.isEquipped ? `<span class="equipped-dot" title="Currently equipped in-game"></span>` : "";
+    const label = getLoadoutDisplayName(k, c);
+    return `<button class="pill-tab ${isActive ? "active " : ""}${cls}" id="loadout-${esc(k)}" onclick="switchLoadout('${esc(k)}')">${eqDot}${esc(label)}</button>`;
+  }).join("");
+
+  if (roleSel) {
+    if (hasEqSets && setMeta[c.activeLoadout]) {
+      roleSel.style.display = "inline-block";
+      roleSel.value = setMeta[c.activeLoadout].role || "utility";
+    } else {
+      roleSel.style.display = "none";
+    }
+  }
+}
+
+function buildAutoMsimJsonFromActiveLoadout() {
+  const c = state.character || {};
+  const am = state.altMeta || {};
+  const map = getActiveLoadoutMap();
+  const items = WOWSIMS_ORDER.map(slotId => {
+    const eq = map[slotId];
+    if (!eq || !eq.id) return null;
+    const obj = { id: Number(eq.id) };
+    const enchId = eq.enchantId || extractEnchantId(eq.enchant);
+    if (enchId) obj.enchant = Number(enchId) || enchId;
+    return obj;
+  });
+  const hasAny = items.some(Boolean);
+  if (!hasAny) return "";
+  const bags = (c.bagItems || []).filter(b => b && b.id).map(b => ({ id: Number(b.id) }));
+  return JSON.stringify({
+    name: c.name || "Character",
+    class: am.className || "Priest",
+    level: Number(am.level) || 60,
+    gear: { items },
+    bags: { items: bags }
+  });
 }
 
 function renderCharacter() {
@@ -2647,9 +2862,7 @@ function renderCharacter() {
   document.getElementById("charReals").value = c.reals || 0;
   document.getElementById("charGold").value = c.gold || 0;
 
-  ["holy", "shadow", "fr"].forEach(k => {
-    document.getElementById(`loadout-${k}`).classList.toggle("active", k === (c.activeLoadout || "holy"));
-  });
+  renderLoadoutTabs();
 
   const gear = getActiveLoadoutMap();
   let filledCount = 0;
@@ -3624,13 +3837,16 @@ function getOwnedGearLookupForSpec(targetSpec) {
     }
   }
 
-  // 1. Items equipped in THIS spec's own loadout
-  Object.values(loadouts[sp] || {}).forEach(it => addKeysToSet(it, equippedSet));
+  const primaryLoadoutKey = getLoadoutKeyForRouteRole(sp, c);
+  // 1. Items equipped in THIS spec's own loadout (supports dynamic Equipment Manager setId keys)
+  if (primaryLoadoutKey && loadouts[primaryLoadoutKey]) {
+    Object.values(loadouts[primaryLoadoutKey] || {}).forEach(it => addKeysToSet(it, equippedSet));
+  }
 
   // 2. Items equipped in OTHER loadouts (never falsely marked "Equipped" on this spec!)
-  const otherLabels = { holy: "Holy Set", shadow: "Shadow Set", fr: "Onyxia FR" };
-  ["holy", "shadow", "fr"].forEach(lk => {
-    if (lk === sp) return;
+  Object.keys(loadouts).forEach(lk => {
+    if (lk === primaryLoadoutKey) return;
+    const lbl = getLoadoutDisplayName(lk, c);
     Object.values(loadouts[lk] || {}).forEach(it => {
       if (!it) return;
       const keys = [];
@@ -3641,7 +3857,7 @@ function getOwnedGearLookupForSpec(targetSpec) {
       }
       keys.forEach(k => {
         if (k && !equippedSet.has(k) && !otherSpecMap.has(k)) {
-          otherSpecMap.set(k, otherLabels[lk] || lk);
+          otherSpecMap.set(k, lbl);
         }
       });
     });
@@ -3694,7 +3910,8 @@ function syncUpgradeRouteWithOwnedGear(showFeedback = false) {
   const newlyFound = [];
 
   ["holy", "shadow"].forEach(sp => {
-    const specMap = loadouts[sp] || {};
+    const lk = getLoadoutKeyForRouteRole(sp);
+    const specMap = (lk && loadouts[lk]) || loadouts[sp] || {};
     const { equippedSet, otherSpecMap, bagSet } = getOwnedGearLookupForSpec(sp);
 
     (ur[sp].steps || []).forEach(step => {
@@ -4085,7 +4302,8 @@ function buildAutoEnchantStepsForSpec(spec) {
   const sp = spec === "shadow" ? "shadow" : "holy";
   const recs = FOREVER_P1_ENCHANTS[sp];
   const loadouts = (state.character && state.character.loadouts) || {};
-  const gearMap = (loadouts[sp] && Object.keys(loadouts[sp]).length) ? loadouts[sp] : (loadouts.holy || {});
+  const lk = getLoadoutKeyForRouteRole(sp);
+  const gearMap = (lk && loadouts[lk] && Object.keys(loadouts[lk]).length) ? loadouts[lk] : ((loadouts[sp] && Object.keys(loadouts[sp]).length) ? loadouts[sp] : (loadouts.holy || {}));
   const out = [];
   let idx = 0;
 

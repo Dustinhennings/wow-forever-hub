@@ -1636,3 +1636,33 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--green); 
 .roster-active-row {
   background: rgba(56, 189, 248, 0.08);
 }
+
+
+/* v1.9.0 Dynamic Equipment Manager Loadout Tabs & Role Selector */
+.loadout-bar-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.set-role-select {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #0a0d15;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  outline: none;
+  cursor: pointer;
+}
+.set-role-select:focus { border-color: var(--accent); }
+.equipped-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  margin-right: 4px;
+  vertical-align: middle;
+}

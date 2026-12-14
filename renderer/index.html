@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.8.0</span>
+        <span class="ver-pill" id="appVersionBadge">v1.9.0</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -171,10 +171,17 @@
             <div class="card">
               <div class="card-head">
                 <h2>🧙 Character Profile &amp; Currencies</h2>
-                <div class="pill-tabs">
-                  <button class="pill-tab active holy" id="loadout-holy" onclick="switchLoadout('holy')">Holy (Main Spec)</button>
-                  <button class="pill-tab shadow" id="loadout-shadow" onclick="switchLoadout('shadow')">Shadow (Off-Spec)</button>
-                  <button class="pill-tab fire" id="loadout-fr" onclick="switchLoadout('fr')">Onyxia FR Set</button>
+                <div class="loadout-bar-wrap">
+                  <div class="pill-tabs" id="charLoadoutTabs">
+                    <button class="pill-tab active holy" id="loadout-holy" onclick="switchLoadout('holy')">Holy (Main Spec)</button>
+                    <button class="pill-tab shadow" id="loadout-shadow" onclick="switchLoadout('shadow')">Shadow (Off-Spec)</button>
+                    <button class="pill-tab fire" id="loadout-fr" onclick="switchLoadout('fr')">Onyxia FR Set</button>
+                  </div>
+                  <select id="loadoutRoleSelect" class="set-role-select" style="display:none;" onchange="setActiveLoadoutRouteRole(this.value)" title="Choose which Upgrade Route this Equipment Manager set links to (pinned to setId — safe to rename in-game!)">
+                    <option value="holy">Link → Primary / Holy Route</option>
+                    <option value="shadow">Link → Off-Spec / Shadow Route</option>
+                    <option value="utility">Utility / Resist (No Route)</option>
+                  </select>
                 </div>
               </div>
               <div class="card-body">
@@ -309,10 +316,10 @@
 
             <div class="card">
               <div class="card-head">
-                <h2>👥 Account Roster &amp; Offline Rested XP Estimator <span class="tag accent">WoWForeverHubSync v2.0</span></h2>
+                <h2>👥 Account Roster &amp; Offline Rested XP Estimator <span class="tag accent">WoWForeverHubSync v2.1</span></h2>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                   <button class="bar-btn green" onclick="openAddAltModal()">+ Add Alt</button>
-                  <button class="bar-btn gold" onclick="installWowSyncAddonUI()" title="Install/Update WoWForeverHubSync v2.0.0 for multi-character XP, Rested XP, Salt Shaker & Mooncloth sync">🧩 Update Addon v2.0</button>
+                  <button class="bar-btn gold" onclick="installWowSyncAddonUI()" title="Install/Update WoWForeverHubSync v2.1.0 for multi-character XP, Rested XP, Salt Shaker & Mooncloth sync">🧩 Update Addon v2.1</button>
                   <button class="bar-btn accent" onclick="syncFromWowNowUI()" title="Pull all synced characters from WoW SavedVariables">🔄 Sync Roster</button>
                 </div>
               </div>
@@ -1418,7 +1425,7 @@
             <label>Planned Professions (Optional)</label>
             <input type="text" id="altProfsInput" placeholder="e.g. Tailoring (Mooncloth) / Alchemy (Transmute)" />
           </div>
-          <div style="font-size:11.5px;color:var(--muted);">Tip: Once you install <strong>WoWForeverHubSync v2.0</strong>, logging into any alt and typing <code>/reload</code> also adds and updates them automatically!</div>
+          <div style="font-size:11.5px;color:var(--muted);">Tip: Once you install <strong>WoWForeverHubSync v2.1</strong>, logging into any alt and typing <code>/reload</code> also adds and updates them automatically!</div>
         </div>
         <div class="modal-foot">
           <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
