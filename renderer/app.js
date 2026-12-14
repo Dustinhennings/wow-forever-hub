@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.9.5";
+const RENDERER_VERSION = "1.9.6";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -1289,8 +1289,11 @@ function launchMythicSimWithCopy() {
   if (payload) {
     window.wowHub.copyText(payload);
     openSite("https://mythicsim.com/wow-forever/sim", "site_ms");
-    const lbl = getLoadoutDisplayName(state.character.activeLoadout);
-    showToast(`📋 Auto-copied ${lbl} gear for MythicSim! Hit Ctrl+V → Droptimizer!`);
+    const gearSel = document.getElementById("simGearSetSelect");
+    const talSel = document.getElementById("simTalentSpecSelect");
+    const gLbl = getLoadoutDisplayName((gearSel && gearSel.value) || state.character.activeLoadout);
+    const tLbl = (talSel && talSel.options && talSel.selectedIndex >= 0) ? talSel.options[talSel.selectedIndex].textContent : "";
+    showToast(`📋 Auto-copied ${gLbl} (${tLbl}) for MythicSim! Hit Ctrl+V → Droptimizer!`);
   } else {
     openSite("https://mythicsim.com/wow-forever/sim", "site_ms");
     showToast("Opened MythicSim! Log in & /reload with WoWForeverHubSync v2.1 for zero-manual auto-copy.");
@@ -1862,6 +1865,10 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
   if (data.race) rec.altMeta.race = data.race;
   if (typeof data.talents === "string" && data.talents.includes("-")) {
     rec.character.talents = `Talents: ${data.talents}`;
+  }
+  if (Array.isArray(data.talentSpecs) && data.talentSpecs.length > 0) {
+    rec.character.talentSpecs = data.talentSpecs;
+    rec.character.activeTalentGroup = Number(data.activeTalentGroup) || 1;
   }
   if (data.className) {
     rec.altMeta.className = data.className;
@@ -2749,6 +2756,7 @@ function updateCharMeta() {
 function switchLoadout(key) {
   state.character.activeLoadout = key;
   renderLoadoutTabs();
+  renderSimExportSelectors();
   renderCharacter();
   scheduleSave();
 }
@@ -2859,39 +2867,115 @@ function renderLoadoutTabs() {
   }
 }
 
-function extractTalentStringForSim(c) {
-  const rawField = String((c && c.talents) || "").replace(/^Talents:\s*/i, "").trim();
-  if (/^\d+-\d+(?:-\d+)?$/.test(rawField)) return rawField;
-  if (c && c.lastMsimRaw) {
+function getSavedTalentSpecsForChar(c) {
+  const ch = c || (state && state.character) || {};
+  if (Array.isArray(ch.talentSpecs) && ch.talentSpecs.length > 0) {
+    return ch.talentSpecs.filter(sp => sp && sp.talents && sp.talents.includes("-"));
+  }
+  const rawField = String(ch.talents || "").replace(/^Talents:\s*/i, "").trim();
+  if (/^\d+-\d+(?:-\d+)?$/.test(rawField)) {
+    return [{ group: 1, label: "Active Spec", talents: rawField }];
+  }
+  if (ch.lastMsimRaw) {
     try {
-      const prev = JSON.parse(c.lastMsimRaw);
+      const prev = JSON.parse(ch.lastMsimRaw);
       if (prev && typeof prev.talents === "string" && prev.talents.includes("-")) {
-        return prev.talents.trim();
+        return [{ group: 1, label: "Last /msim", talents: prev.talents.trim() }];
       }
     } catch (_) {}
   }
-  return "";
+  return [];
+}
+
+function renderSimExportSelectors() {
+  const gearSel = document.getElementById("simGearSetSelect");
+  const talSel = document.getElementById("simTalentSpecSelect");
+  if (!gearSel || !talSel) return;
+  const c = state.character || {};
+  const keys = getAllLoadoutKeysForCharacter(c);
+  const prevGear = gearSel.value;
+  gearSel.innerHTML = keys.map(k =>
+    `<option value="${esc(k)}">Gear: ${esc(getLoadoutDisplayName(k, c))}</option>`
+  ).join("");
+  if (prevGear && keys.includes(prevGear)) gearSel.value = prevGear;
+  else gearSel.value = c.activeLoadout || keys[0] || "holy";
+
+  const specs = getSavedTalentSpecsForChar(c);
+  const prevTal = talSel.value;
+  if (specs.length > 0) {
+    talSel.innerHTML = specs.map((sp, idx) =>
+      `<option value="${idx}">Spec ${sp.group || (idx + 1)}: ${esc(sp.label || "Build")}</option>`
+    ).join("");
+    if (prevTal !== "" && specs[Number(prevTal)]) {
+      talSel.value = prevTal;
+    } else {
+      autoPairSimTalentForGearSet(gearSel.value);
+    }
+  } else {
+    talSel.innerHTML = `<option value="">Talents: Sync via /reload</option>`;
+  }
+}
+
+function autoPairSimTalentForGearSet(loadoutKey) {
+  const talSel = document.getElementById("simTalentSpecSelect");
+  if (!talSel) return;
+  const c = state.character || {};
+  const specs = getSavedTalentSpecsForChar(c);
+  if (!specs.length) return;
+  const gearName = getLoadoutDisplayName(loadoutKey, c).toLowerCase();
+  const role = (c.setMeta && c.setMeta[loadoutKey] && c.setMeta[loadoutKey].role) || inferRouteRoleFromSetName(gearName);
+
+  let matchIdx = specs.findIndex(sp => {
+    const lbl = String(sp.label || "").toLowerCase();
+    if (role === "shadow") return /shadow|dps|feral|arms|fury|ret|enhance|ele|balance/i.test(lbl);
+    if (role === "holy") return /holy|disc|heal|resto|prot/i.test(lbl);
+    return gearName && lbl && gearName.includes(lbl);
+  });
+  if (matchIdx === -1) matchIdx = 0;
+  talSel.value = String(matchIdx);
+}
+
+function onSimGearSetChange(loadoutKey) {
+  autoPairSimTalentForGearSet(loadoutKey);
+}
+
+function parseProfessionsForSim(profsStr) {
+  const known = ["Alchemy", "Blacksmithing", "Enchanting", "Engineering", "Herbalism", "Leatherworking", "Mining", "Skinning", "Tailoring"];
+  const s = String(profsStr || "").toLowerCase();
+  return known.filter(p => s.includes(p.toLowerCase()));
 }
 
 function buildAutoMsimJsonFromActiveLoadout() {
   const c = state.character || {};
   const am = state.altMeta || {};
-  const map = getActiveLoadoutMap();
+  const gearSel = document.getElementById("simGearSetSelect");
+  const talSel = document.getElementById("simTalentSpecSelect");
+  const targetLoadoutKey = (gearSel && gearSel.value) || c.activeLoadout || "holy";
+  const map = (c.loadouts && c.loadouts[targetLoadoutKey]) || getActiveLoadoutMap();
+
   const items = WOWSIMS_ORDER.map(slotId => {
     const eq = map[slotId];
     if (!eq || !eq.id) return null;
     const obj = { id: Number(eq.id) };
-    const enchId = eq.enchantId || extractEnchantId(eq.enchant);
-    if (enchId) obj.enchant = Number(enchId) || enchId;
+    const enchRaw = eq.enchantId || extractEnchantId(eq.enchant);
+    const enchNum = parseInt(enchRaw, 10);
+    if (enchNum && !isNaN(enchNum) && enchNum > 0) obj.enchant = enchNum;
     return obj;
   });
   const hasAny = items.some(Boolean);
   if (!hasAny) return "";
-  const talents = extractTalentStringForSim(c);
+
+  const specs = getSavedTalentSpecsForChar(c);
+  const specIdx = (talSel && talSel.value !== "") ? Number(talSel.value) : 0;
+  const chosenSpec = specs[specIdx] || specs[0] || null;
+  const talents = chosenSpec ? chosenSpec.talents : "";
   if (!talents) return "";
+
   const raceMatch = String(c.raceClass || "").match(/^(Gnome|Human|Dwarf|Night Elf|Orc|Undead|Tauren|Troll|High Elf|Goblin)/i);
   const race = am.race || (raceMatch ? raceMatch[1] : "");
   const bags = (c.bagItems || []).filter(b => b && b.id).map(b => ({ id: Number(b.id) }));
+  const profs = parseProfessionsForSim(c.profs);
+
   const payload = {
     name: c.name || "Character",
     class: am.className || "Priest",
@@ -2901,6 +2985,7 @@ function buildAutoMsimJsonFromActiveLoadout() {
     bags: { items: bags }
   };
   if (race) payload.race = race;
+  if (profs.length) payload.professions = profs;
   return JSON.stringify(payload);
 }
 

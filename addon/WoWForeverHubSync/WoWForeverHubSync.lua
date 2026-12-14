@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.5 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.1.6 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.5"
+local ADDON_VERSION = "2.1.6"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -57,6 +57,8 @@ local cachedZone = ""
 local cachedClass = ""
 local cachedRace = ""
 local cachedTalents = ""
+local cachedActiveTalentGroup = 1
+local cachedTalentSpecs = {}
 
 local cachedEquipped = {}
 local cachedBags = {}
@@ -106,6 +108,22 @@ local function encodeEquipSets(sets)
         escapeJsonStr(s.name or ("Set " .. tostring(s.setId))),
         s.isEquipped and "true" or "false",
         encodeGearList(s.items or {})
+      )
+    end
+  end
+  return "[" .. table.concat(parts, ",") .. "]"
+end
+
+local function encodeTalentSpecs(specs)
+  local parts = {}
+  for i = 1, #specs do
+    local sp = specs[i]
+    if sp and sp.talents and sp.talents ~= "" then
+      parts[#parts + 1] = string.format(
+        '{"group":%d,"label":"%s","talents":"%s"}',
+        tonumber(sp.group) or i,
+        escapeJsonStr(sp.label or ("Spec " .. tostring(sp.group or i))),
+        escapeJsonStr(sp.talents)
       )
     end
   end
@@ -236,27 +254,102 @@ local function scanCharacterTelemetry()
 end
 
 
-local function scanTalents()
-  if not GetNumTalentTabs or not GetNumTalents or not GetTalentInfo then return end
+local function readTalentGroupString(groupIndex)
+  if not GetNumTalentTabs or not GetNumTalents or not GetTalentInfo then return "", "" end
   local okTabs, numTabs = pcall(GetNumTalentTabs)
-  if not okTabs or type(numTabs) ~= "number" or numTabs <= 0 then return end
+  if not okTabs or type(numTabs) ~= "number" or numTabs <= 0 then return "", "" end
+
   local trees = {}
-  local hasPoints = false
+  local bestTabName = ""
+  local bestTabPts = -1
+  local totalPts = 0
+
   for t = 1, numTabs do
+    local tabName = "Tree " .. tostring(t)
+    if GetTalentTabInfo then
+      local okTN, tn = pcall(GetTalentTabInfo, t, false, false, groupIndex)
+      if not okTN or type(tn) ~= "string" or tn == "" then
+        okTN, tn = pcall(GetTalentTabInfo, t)
+      end
+      if okTN and type(tn) == "string" and tn ~= "" then tabName = tn end
+    end
+
     local okNum, numTal = pcall(GetNumTalents, t)
-    local buf = {}
+    local nodes = {}
+    local tabPts = 0
     if okNum and type(numTal) == "number" and numTal > 0 then
       for i = 1, numTal do
-        local okI, _, _, _, _, rank = pcall(GetTalentInfo, t, i)
+        local okI, _, _, tier, col, rank = pcall(GetTalentInfo, t, i, false, false, groupIndex)
+        if not okI then
+          okI, _, _, tier, col, rank = pcall(GetTalentInfo, t, i)
+        end
         local r = (okI and type(rank) == "number") and rank or 0
-        if r > 0 then hasPoints = true end
-        buf[#buf + 1] = tostring(r)
+        local tr = (okI and type(tier) == "number") and tier or i
+        local cl = (okI and type(col) == "number") and col or 0
+        tabPts = tabPts + r
+        totalPts = totalPts + r
+        nodes[#nodes + 1] = { tier = tr, col = cl, idx = i, rank = r }
       end
     end
+
+    -- Sort strictly by (tier, column) so the string matches MythicSim / WoWSims order!
+    table.sort(nodes, function(a, b)
+      if a.tier ~= b.tier then return a.tier < b.tier end
+      if a.col ~= b.col then return a.col < b.col end
+      return a.idx < b.idx
+    end)
+
+    local buf = {}
+    for _, nd in ipairs(nodes) do
+      buf[#buf + 1] = tostring(nd.rank)
+    end
     trees[#trees + 1] = table.concat(buf, "")
+
+    if tabPts > bestTabPts then
+      bestTabPts = tabPts
+      bestTabName = tabName
+    end
   end
-  if #trees > 0 and (hasPoints or cachedTalents == "") then
-    cachedTalents = table.concat(trees, "-")
+
+  if #trees == 0 or totalPts == 0 then return "", "" end
+  return table.concat(trees, "-"), bestTabName
+end
+
+local function scanTalents()
+  local activeGroup = 1
+  if GetActiveTalentGroup then
+    local okA, ag = pcall(GetActiveTalentGroup)
+    if okA and type(ag) == "number" and ag >= 1 then activeGroup = ag end
+  end
+  cachedActiveTalentGroup = activeGroup
+
+  local numGroups = 1
+  if GetNumTalentGroups then
+    local okG, ng = pcall(GetNumTalentGroups)
+    if okG and type(ng) == "number" and ng >= 1 then numGroups = ng end
+  end
+
+  local charKey = getCharKey()
+  WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
+  WoWForeverHubSyncDB.talentsByChar = WoWForeverHubSyncDB.talentsByChar or {}
+  WoWForeverHubSyncDB.talentsByChar[charKey] = WoWForeverHubSyncDB.talentsByChar[charKey] or {}
+  local savedMap = WoWForeverHubSyncDB.talentsByChar[charKey]
+
+  local specs = {}
+  for g = 1, math.max(numGroups, activeGroup) do
+    local tStr, tLabel = readTalentGroupString(g)
+    if tStr ~= "" then
+      savedMap[g] = { group = g, label = tLabel, talents = tStr }
+    end
+    if savedMap[g] and savedMap[g].talents and savedMap[g].talents ~= "" then
+      specs[#specs + 1] = savedMap[g]
+      if g == activeGroup then
+        cachedTalents = savedMap[g].talents
+      end
+    end
+  end
+  if #specs > 0 then
+    cachedTalentSpecs = specs
   end
 end
 
@@ -618,7 +711,7 @@ local function buildSingleCharJson()
     or (type(savedRecs) == "table" and savedRecs or {})
 
   return string.format(
-    '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","talents":"%s","level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"equipped":%s,"bags":%s,"equipmentSets":%s,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
+    '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","talents":"%s","activeTalentGroup":%d,"talentSpecs":%s,"level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"equipped":%s,"bags":%s,"equipmentSets":%s,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
     ADDON_VERSION,
     escapeJsonStr(charKey),
     escapeJsonStr(charName),
@@ -626,6 +719,8 @@ local function buildSingleCharJson()
     escapeJsonStr(cachedClass),
     escapeJsonStr(cachedRace),
     escapeJsonStr(cachedTalents),
+    tonumber(cachedActiveTalentGroup) or 1,
+    encodeTalentSpecs(cachedTalentSpecs),
     tonumber(cachedLevel) or 1,
     tonumber(cachedXp) or 0,
     tonumber(cachedXpMax) or 0,
