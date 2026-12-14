@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.9.9";
+const RENDERER_VERSION = "1.10.3";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -1000,6 +1000,10 @@ async function resolveAllCharacterItems(silent = false, forceRefresh = false) {
           const enchId = item.enchantId || extractEnchantId(item.enchant);
           const rec = res.results[`${item.id}:${enchId || ""}`] || res.results[String(item.id)];
           if (rec && rec.name) {
+            if (!isResolvedSlotCompatible(slotId, rec.slot, rec.name)) {
+              delete map[slotId];
+              return;
+            }
             item.name = rec.name;
             item.ilvl = rec.ilvl || item.ilvl || null;
             item.stats = rec.stats || item.stats || [];
@@ -1049,7 +1053,7 @@ async function resolveAllCharacterItems(silent = false, forceRefresh = false) {
   } catch (err) {
     if (!silent) showToast("Could not reach Wowhead tooltip API — check internet connection.");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "🔄 Resolve Stats"; }
+    if (btn) { btn.disabled = false; btn.textContent = "🔄 Refresh Stats"; }
   }
 }
 
@@ -1967,6 +1971,7 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
     const st = ((entry.stats && entry.stats.length ? entry.stats : (resolvedCache && resolvedCache.stats)) || []).join(" ").toLowerCase();
     const sl = String((resolvedCache && resolvedCache.slot) || "").toLowerCase();
     if (/\bwand\b|ranged/i.test(sl)) return true;
+    if (Number(entry.id) === 22408) return true;
     if (/\b(wand|rod of|baton)\b/i.test(nm)) return true;
     if (/damage per second/i.test(st) && !/weapon/i.test(nm)) return true;
     return false;
@@ -2882,7 +2887,7 @@ function renderLoadoutTabs() {
     const meta = setMeta[k] || {};
     const role = meta.role || (k === "shadow" ? "shadow" : k === "fr" ? "utility" : "holy");
     const cls = role === "shadow" ? "shadow" : role === "utility" ? "fire" : "holy";
-    const eqDot = meta.isEquipped ? `<span class="equipped-dot" title="Currently equipped in-game"></span>` : "";
+    const eqDot = "";
     const label = getLoadoutDisplayName(k, c);
     return `<button class="pill-tab ${isActive ? "active " : ""}${cls}" id="loadout-${esc(k)}" onclick="switchLoadout('${esc(k)}')">${eqDot}${esc(label)}</button>`;
   }).join("");
@@ -2897,24 +2902,97 @@ function renderLoadoutTabs() {
   }
 }
 
+function inferPriestSpecFromTalentString(talStr, fallbackLabel = "") {
+  const parts = String(talStr || "").trim().split("-");
+  if (parts.length >= 3) {
+    const sumDigits = s => String(s || "").split("").reduce((acc, ch) => acc + (parseInt(ch, 10) || 0), 0);
+    const holyPts = sumDigits(parts[1]);
+    const shadowPts = sumDigits(parts[2]);
+    if (shadowPts > holyPts) return "Shadow";
+    if (holyPts > shadowPts) return "Holy";
+  }
+  const low = String(fallbackLabel || "").toLowerCase();
+  if (/shadow/i.test(low)) return "Shadow";
+  if (/holy|disc|heal/i.test(low)) return "Holy";
+  return fallbackLabel || "Spec";
+}
+
+function openTalentSpecsModal() {
+  const c = state.character || {};
+  const specs = getSavedTalentSpecsForChar(c);
+  let holyVal = "";
+  let shadowVal = "";
+  specs.forEach(sp => {
+    const kind = inferPriestSpecFromTalentString(sp.talents, sp.label);
+    if (kind === "Shadow" && !shadowVal) shadowVal = sp.talents;
+    else if (kind === "Holy" && !holyVal) holyVal = sp.talents;
+  });
+  if (!holyVal && !shadowVal && specs[0]) {
+    const k0 = inferPriestSpecFromTalentString(specs[0].talents, specs[0].label);
+    if (k0 === "Shadow") shadowVal = specs[0].talents;
+    else holyVal = specs[0].talents;
+  }
+  document.getElementById("tsHolyInput").value = holyVal;
+  document.getElementById("tsShadowInput").value = shadowVal;
+  openModal("talentSpecsModal");
+}
+
+function saveTalentSpecsForm(e) {
+  e.preventDefault();
+  const hRaw = document.getElementById("tsHolyInput").value.trim().replace(/^Talents:\s*/i, "");
+  const sRaw = document.getElementById("tsShadowInput").value.trim().replace(/^Talents:\s*/i, "");
+  const c = state.character || {};
+  const nextSpecs = [];
+  if (hRaw) nextSpecs.push({ group: 1, label: "Holy", talents: hRaw });
+  if (sRaw) nextSpecs.push({ group: 2, label: "Shadow", talents: sRaw });
+  c.talentSpecs = nextSpecs;
+  if (hRaw) c.talents = `Talents: ${hRaw}`;
+  else if (sRaw) c.talents = `Talents: ${sRaw}`;
+  closeAllModals();
+  renderCharacter();
+  renderSimExportSelectors(true);
+  scheduleSave();
+  showToast("✅ Saved Dual-Spec talent strings!");
+}
+
 function getSavedTalentSpecsForChar(c) {
   const ch = c || (state && state.character) || {};
+  const out = [];
+  const seenTalents = new Set();
+
   if (Array.isArray(ch.talentSpecs) && ch.talentSpecs.length > 0) {
-    return ch.talentSpecs.filter(sp => sp && sp.talents && sp.talents.includes("-"));
+    ch.talentSpecs.forEach(sp => {
+      if (sp && sp.talents && sp.talents.includes("-")) {
+        const t = sp.talents.trim();
+        if (!seenTalents.has(t)) {
+          seenTalents.add(t);
+          out.push({ group: sp.group || (out.length + 1), label: sp.label || `Spec ${out.length + 1}`, talents: t });
+        }
+      }
+    });
   }
+
   const rawField = String(ch.talents || "").replace(/^Talents:\s*/i, "").trim();
-  if (/^\d+-\d+(?:-\d+)?$/.test(rawField)) {
-    return [{ group: 1, label: "Active Spec", talents: rawField }];
+  const dashMatch = rawField.match(/\d[\dA-Za-z]*-\d[\dA-Za-z]*(?:-\d[\dA-Za-z]*)?/);
+  if (dashMatch && !seenTalents.has(dashMatch[0])) {
+    seenTalents.add(dashMatch[0]);
+    out.push({ group: out.length + 1, label: "Synced Build", talents: dashMatch[0] });
   }
+
   if (ch.lastMsimRaw) {
     try {
       const prev = JSON.parse(ch.lastMsimRaw);
       if (prev && typeof prev.talents === "string" && prev.talents.includes("-")) {
-        return [{ group: 1, label: "Last /msim", talents: prev.talents.trim() }];
+        const t = prev.talents.trim();
+        if (!seenTalents.has(t)) {
+          seenTalents.add(t);
+          out.push({ group: out.length + 1, label: "Last /msim", talents: t });
+        }
       }
     } catch (_) {}
   }
-  return [];
+
+  return out;
 }
 
 function renderSimExportSelectors(syncToActive = false) {
@@ -2936,16 +3014,17 @@ function renderSimExportSelectors(syncToActive = false) {
   const specs = getSavedTalentSpecsForChar(c);
   const prevTal = talSel.value;
   if (specs.length > 0) {
-    talSel.innerHTML = specs.map((sp, idx) =>
-      `<option value="${idx}">Spec ${sp.group || (idx + 1)}: ${esc(sp.label || "Build")}</option>`
-    ).join("");
-    if (!syncToActive && prevTal !== "" && specs[Number(prevTal)]) {
+    talSel.innerHTML = specs.map((sp, idx) => {
+      const lbl = inferPriestSpecFromTalentString(sp.talents, sp.label);
+      return `<option value="${idx}">${esc(lbl)} Talents</option>`;
+    }).join("");
+    if (prevTal !== "" && specs[Number(prevTal)]) {
       talSel.value = prevTal;
     } else {
-      autoPairSimTalentForGearSet(gearSel.value);
+      talSel.value = "0";
     }
   } else {
-    talSel.innerHTML = `<option value="">Talents: Sync via /reload</option>`;
+    talSel.innerHTML = `<option value="">Talents: /reload to save</option>`;
   }
 }
 
@@ -2969,7 +3048,7 @@ function autoPairSimTalentForGearSet(loadoutKey) {
 }
 
 function onSimGearSetChange(loadoutKey) {
-  autoPairSimTalentForGearSet(loadoutKey);
+  // Keep user's selected talent spec untouched so any gear set + any saved talent tree can be paired freely
 }
 
 function parseProfessionsForSim(profsStr) {
@@ -3009,6 +3088,7 @@ function buildAutoMsimJsonFromActiveLoadout() {
   const bags = (c.bagItems || []).filter(b => b && b.id).map(b => ({ id: Number(b.id) }));
   const profs = parseProfessionsForSim(c.profs);
 
+  const chosenKind = inferPriestSpecFromTalentString(talents, chosenSpec && chosenSpec.label);
   const payload = {
     name: c.name || "Character",
     class: am.className || "Priest",
@@ -3017,9 +3097,35 @@ function buildAutoMsimJsonFromActiveLoadout() {
     gear: { items },
     bags: { items: bags }
   };
+  if (chosenKind === "Holy" || chosenKind === "Shadow") {
+    payload.spec = chosenKind.toLowerCase();
+  }
   if (race) payload.race = race;
   if (profs.length) payload.professions = profs;
   return JSON.stringify(payload);
+}
+
+function isResolvedSlotCompatible(targetSlotId, resolvedSlotStr, itemNameStr) {
+  const s = String(resolvedSlotStr || "").trim().toLowerCase().replace(/\s+\[12\]$/, "");
+  const nm = String(itemNameStr || "").toLowerCase();
+  if (!s && !nm) return true;
+  if (s === "head" || /\b(hat|helm|helmet|crown|cowl|hood|circlet|diadem)\b/.test(nm)) return targetSlotId === "head";
+  if (s === "neck" || /\b(necklace|pendant|amulet|choker|collar)\b/.test(nm)) return targetSlotId === "neck";
+  if (s === "shoulder" || s === "shoulders" || /\b(shoulders|spaulders|mantle|epaulets|pauldrons|amice)\b/.test(nm)) return targetSlotId === "shoulder";
+  if (s === "back" || s === "cloak" || /\b(cloak|cape|drape|shawl)\b/.test(nm)) return targetSlotId === "back";
+  if (s === "chest" || /\b(robe|robes|vestments|vest|tunic|raiment|chestguard|breastplate|hauberk)\b/.test(nm)) return targetSlotId === "chest";
+  if (s === "wrist" || /\b(bracers|bracer|wrists|wristguards|cuffs|bindings)\b/.test(nm)) return targetSlotId === "wrist";
+  if (s === "hands" || /\b(gloves|gauntlets|handwraps|handguards|mitts|grips)\b/.test(nm)) return targetSlotId === "hands";
+  if (s === "waist" || /\b(belt|cord|sash|cinch|girdle)\b/.test(nm)) return targetSlotId === "waist";
+  if (s === "legs" || /\b(pants|leggings|trousers|legplates|legwraps|kilt|skirt|breeches)\b/.test(nm)) return targetSlotId === "legs";
+  if (s === "feet" || /\b(boots|sandals|slippers|treads|striders|greaves|sabatons)\b/.test(nm)) return targetSlotId === "feet";
+  if (s === "finger" || s === "ring" || /\b(ring|band|signet|seal|loop|circle of)\b/.test(nm)) return targetSlotId === "ring1" || targetSlotId === "ring2";
+  if (s === "trinket") return targetSlotId === "trinket1" || targetSlotId === "trinket2";
+  if (s === "two-hand" || s === "main hand" || /\b(staff|stave|spire|gallowsbough|benediction|anathema)\b/.test(nm)) return targetSlotId === "mainhand";
+  if (s === "one-hand") return targetSlotId === "mainhand" || targetSlotId === "offhand";
+  if (s === "held in off-hand" || s === "off hand" || s === "off-hand" || s === "shield") return targetSlotId === "offhand";
+  if (s === "ranged" || s === "wand" || /\b(wand|rod of|baton)\b/.test(nm)) return targetSlotId === "ranged";
+  return true;
 }
 
 function isTwoHandMainHand(gearMap) {

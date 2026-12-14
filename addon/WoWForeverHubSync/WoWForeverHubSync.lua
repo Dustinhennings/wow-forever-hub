@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.8 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.2.2 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.8"
+local ADDON_VERSION = "2.2.2"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -393,43 +393,67 @@ local function readTraitsTalentString16001()
   return table.concat(buf, ""), label
 end
 
-local function scanTalents()
-  local activeGroup = detectActiveSpecGroup16001()
-  cachedActiveTalentGroup = activeGroup
+local function sumDigitsInStr(s)
+  local total = 0
+  for ch in tostring(s or ""):gmatch("%d") do
+    total = total + (tonumber(ch) or 0)
+  end
+  return total
+end
 
-  local numGroups = detectNumSpecGroups16001()
+local function classifyTalentString(tStr)
+  local parts = {}
+  for part in tostring(tStr or ""):gmatch("[^-]+") do
+    parts[#parts + 1] = part
+  end
+  local holyPts = (parts[2] and sumDigitsInStr(parts[2])) or 0
+  local shadowPts = (parts[3] and sumDigitsInStr(parts[3])) or 0
+  if shadowPts > holyPts then
+    return "shadow", "Shadow"
+  end
+  return "holy", "Holy"
+end
+
+local function scanTalents()
   local charKey = getCharKey()
   WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
   WoWForeverHubSyncDB.talentsByChar = WoWForeverHubSyncDB.talentsByChar or {}
   WoWForeverHubSyncDB.talentsByChar[charKey] = WoWForeverHubSyncDB.talentsByChar[charKey] or {}
   local savedMap = WoWForeverHubSyncDB.talentsByChar[charKey]
 
-  for g = 1, math.max(numGroups, activeGroup) do
-    local tStr, tLabel = readClassicTalentGroupString(g)
-    if tStr ~= "" then
-      savedMap[g] = { group = g, label = tLabel, talents = tStr }
-    end
+  local tStr = readClassicTalentGroupString(1)
+  if tStr == "" then
+    tStr = readTraitsTalentString16001()
   end
 
-  local activeStr, activeLabel = readTraitsTalentString16001()
-  if activeStr ~= "" then
-    savedMap[activeGroup] = { group = activeGroup, label = activeLabel, talents = activeStr }
-    cachedTalents = activeStr
+  if tStr ~= "" then
+    cachedTalents = tStr
+    local specKey, specLabel = classifyTalentString(tStr)
+    savedMap[specKey] = {
+      group = (specKey == "shadow") and 2 or 1,
+      key = specKey,
+      label = specLabel,
+      talents = tStr
+    }
   end
 
   local specs = {}
-  for g = 1, math.max(numGroups, activeGroup) do
-    if savedMap[g] and savedMap[g].talents and savedMap[g].talents ~= "" then
-      specs[#specs + 1] = savedMap[g]
-      if g == activeGroup then
-        cachedTalents = savedMap[g].talents
-      end
+  if savedMap.holy and savedMap.holy.talents and savedMap.holy.talents ~= "" then
+    specs[#specs + 1] = savedMap.holy
+  end
+  if savedMap.shadow and savedMap.shadow.talents and savedMap.shadow.talents ~= "" then
+    specs[#specs + 1] = savedMap.shadow
+  end
+  for k, v in pairs(savedMap) do
+    if k ~= "holy" and k ~= "shadow" and type(v) == "table" and v.talents and v.talents ~= "" then
+      specs[#specs + 1] = v
     end
   end
   if #specs > 0 then
     cachedTalentSpecs = specs
   elseif cachedTalents ~= "" then
-    cachedTalentSpecs = { { group = activeGroup, label = "Spec " .. tostring(activeGroup), talents = cachedTalents } }
+    local specKey, specLabel = classifyTalentString(cachedTalents)
+    cachedTalentSpecs = { { group = (specKey == "shadow") and 2 or 1, key = specKey, label = specLabel, talents = cachedTalents } }
   end
 end
 
@@ -516,8 +540,10 @@ local function scanEquipmentSets()
         local itemId = (okItems and type(itemIds) == "table") and itemIds[slotId] or nil
         local enchId = ""
 
-        -- Pull full item link (including enchant!) from Equipment Manager location (supports both Retail 11.2+ & Classic 16001)
-        if okLocs and type(locs) == "table" and locs[slotId] and locs[slotId] ~= 0 and locs[slotId] ~= -1 then
+        -- NEVER overwrite itemId from location unpacking (16001 bag/slot packing differs for unequipped bag items!).
+        -- C_EquipmentSet.GetItemIDs(setId)[slotId] is ALWAYS the authoritative itemId for slotId.
+        -- Only read the location link to grab the enchant ID when the unpacked item ID matches itemId!
+        if type(itemId) == "number" and itemId > 0 and okLocs and type(locs) == "table" and locs[slotId] and locs[slotId] ~= 0 and locs[slotId] ~= -1 then
           local loc = locs[slotId]
           local link = nil
           if EquipmentManager_GetLocationData then
@@ -551,9 +577,8 @@ local function scanEquipmentSets()
           end
           if type(link) == "string" and link ~= "" then
             local parsedId, parsedEnch = parseItemLinkInfo(link)
-            if parsedId and parsedId > 0 then
-              itemId = parsedId
-              enchId = parsedEnch or ""
+            if parsedId and parsedId == itemId and parsedEnch and parsedEnch ~= "" then
+              enchId = parsedEnch
             end
           end
         end
