@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.9.3";
+const RENDERER_VERSION = "1.9.4";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -2879,6 +2879,16 @@ function buildAutoMsimJsonFromActiveLoadout() {
   });
 }
 
+function isTwoHandMainHand(gearMap) {
+  const mh = gearMap && gearMap.mainhand;
+  if (!mh) return false;
+  const nm = String(mh.name || "").toLowerCase();
+  if (/\b(staff|stave|spire|gallowsbough|benediction|anathema|polearm|greatsword|greataxe|maul|halberd|spear|warstaff|quarterstaff)\b/i.test(nm)) {
+    return true;
+  }
+  return false;
+}
+
 function renderCharacter() {
   const c = state.character;
   document.getElementById("charName").value = c.name || "";
@@ -2898,7 +2908,10 @@ function renderCharacter() {
     const hasItem = entry && (entry.id || entry.name);
     if (hasItem) filledCount++;
 
-    let itemHtml = `<span class="pd-empty">Empty — click to set</span>`;
+    const offhandBlockedBy2H = slotDef.id === "offhand" && !hasItem && isTwoHandMainHand(gear);
+    let itemHtml = offhandBlockedBy2H
+      ? `<span class="pd-empty">Occupied by 2H weapon</span>`
+      : `<span class="pd-empty">Empty — click to set</span>`;
     if (hasItem) {
       const ilvlBadge = entry.ilvl ? `<span class="pd-ilvl">${entry.ilvl}</span>` : "";
       if (entry.id) {
@@ -2914,7 +2927,7 @@ function renderCharacter() {
       : "";
     const enchHtml = entry && entry.enchant
       ? `<span class="pd-enchant">✦ ${esc(entry.enchant)}</span>`
-      : (hasItem && slotDef.enchantable ? `<span class="pd-missing-ench">⚠ Missing enchant</span>` : "");
+      : (hasItem && slotDef.enchantable && !(slotDef.id === "offhand" && isTwoHandMainHand(gear)) ? `<span class="pd-missing-ench">⚠ Missing enchant</span>` : "");
 
     return `
       <div class="pd-slot ${hasItem ? "filled" : ""}" onclick="openSlotModal('${slotDef.id}')">
@@ -4334,6 +4347,7 @@ function buildAutoEnchantStepsForSpec(spec) {
   let idx = 0;
 
   GEAR_SLOTS.filter(s => s.enchantable && recs[s.id]).forEach(slotDef => {
+    if (slotDef.id === "offhand" && isTwoHandMainHand(gearMap)) return;
     const eq = gearMap[slotDef.id];
     if (!eq || (!eq.name && !eq.id)) return;
     if (eq.enchant && String(eq.enchant).trim()) return;

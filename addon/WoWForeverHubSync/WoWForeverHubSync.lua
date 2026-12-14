@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.3 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.1.4 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.3"
+local ADDON_VERSION = "2.1.4"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -700,6 +700,9 @@ local frame = CreateFrame("Frame")
 local EVENTS = {
   "ADDON_LOADED",
   "PLAYER_ENTERING_WORLD",
+  "PLAYER_LEAVING_WORLD",
+  "PLAYER_CAMPING",
+  "GET_ITEM_INFO_RECEIVED",
   "PLAYER_REGEN_ENABLED",
   "PLAYER_MONEY",
   "CURRENCY_DISPLAY_UPDATE",
@@ -722,6 +725,21 @@ for _, ev in ipairs(EVENTS) do
   pcall(frame.RegisterEvent, frame, ev)
 end
 
+local itemInfoPending = false
+local function scheduleItemInfoRefresh()
+  if itemInfoPending then return end
+  itemInfoPending = true
+  if C_Timer and C_Timer.After then
+    pcall(C_Timer.After, 1.5, function()
+      itemInfoPending = false
+      saveSnapshot()
+    end)
+  else
+    itemInfoPending = false
+    saveSnapshot()
+  end
+end
+
 frame:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
     WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
@@ -737,7 +755,13 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     saveSnapshot()
     if C_Timer and C_Timer.After then
       pcall(C_Timer.After, 2, saveSnapshot)
+      pcall(C_Timer.After, 5, saveSnapshot)
     end
+  elseif event == "GET_ITEM_INFO_RECEIVED" then
+    scheduleItemInfoRefresh()
+  elseif event == "PLAYER_CAMPING" or event == "PLAYER_LEAVING_WORLD" then
+    -- Capture full gear, Equipment Manager sets, bags, XP & CDs BEFORE WoW tears down character state
+    saveSnapshot()
   elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" then
     scanKnownAlchemyRecipes()
     scanProfessionCooldowns()
@@ -746,11 +770,8 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     scanRaidLockouts()
     saveSnapshot()
   elseif event == "PLAYER_LOGOUT" then
-    -- Refresh telemetry, gear, equipment sets & cooldowns; preserve last verified gold/reals
+    -- Do NOT re-scan inventory/equipment sets during logout teardown; just flush our verified snapshot to disk
     scanCharacterTelemetry()
-    scanEquippedAndBags()
-    scanEquipmentSets()
-    scanProfessionCooldowns()
     WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
     WoWForeverHubSyncDB.json = buildMultiCharEnvelopeJson()
     WoWForeverHubSyncDB.updatedAt = time()
