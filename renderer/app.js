@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.9.0";
+const RENDERER_VERSION = "1.9.1";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -1976,7 +1976,21 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
         isEquipped: !!es.isEquipped,
         role
       };
-      rec.character.loadouts[sk] = buildGearMapFromSyncItems(es.items, rec.character.loadouts[sk]);
+      const legacyFallbackMap = (role === "holy" || role === "shadow") ? rec.character.loadouts[role] : null;
+      const prevSetMap = (rec.character.loadouts[sk] && Object.keys(rec.character.loadouts[sk]).length)
+        ? rec.character.loadouts[sk]
+        : (legacyFallbackMap || {});
+      if (Array.isArray(es.items) && es.items.length > 0) {
+        rec.character.loadouts[sk] = buildGearMapFromSyncItems(es.items, prevSetMap);
+      } else if (es.isEquipped && Array.isArray(data.equipped) && data.equipped.length > 0) {
+        rec.character.loadouts[sk] = buildGearMapFromSyncItems(data.equipped, prevSetMap);
+      } else if (!rec.character.loadouts[sk] || Object.keys(rec.character.loadouts[sk]).length === 0) {
+        if (legacyFallbackMap && Object.keys(legacyFallbackMap).length > 0) {
+          rec.character.loadouts[sk] = JSON.parse(JSON.stringify(legacyFallbackMap));
+        } else if (role === "holy" && Array.isArray(data.equipped) && data.equipped.length > 0) {
+          rec.character.loadouts[sk] = buildGearMapFromSyncItems(data.equipped, prevSetMap);
+        }
+      }
       if (es.isEquipped && (!rec.character.activeLoadout || !rec.character.activeLoadout.startsWith("eqset_"))) {
         rec.character.activeLoadout = sk;
       }

@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.0 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.1.1 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.0"
+local ADDON_VERSION = "2.1.1"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -317,13 +317,13 @@ local function scanEquipmentSets()
         local itemId = (okItems and type(itemIds) == "table") and itemIds[slotId] or nil
         local enchId = ""
 
-        -- Pull full item link (including enchant!) from Equipment Manager location when item is equipped or in bags
+        -- Pull full item link (including enchant!) from Equipment Manager location (supports both Retail 11.2+ & Classic 16001)
         if okLocs and type(locs) == "table" and locs[slotId] and locs[slotId] ~= 0 and locs[slotId] ~= -1 then
           local loc = locs[slotId]
+          local link = nil
           if EquipmentManager_GetLocationData then
             local okLD, ld = pcall(EquipmentManager_GetLocationData, loc)
             if okLD and type(ld) == "table" then
-              local link = nil
               if ld.isPlayer and ld.slot then
                 local okL, l = pcall(GetInventoryItemLink, "player", ld.slot)
                 if okL then link = l end
@@ -331,13 +331,30 @@ local function scanEquipmentSets()
                 local okL, l = pcall(getItemLink, ld.bag, ld.slot)
                 if okL then link = l end
               end
-              if type(link) == "string" and link ~= "" then
-                local parsedId, parsedEnch = parseItemLinkInfo(link)
-                if parsedId and parsedId > 0 then
-                  itemId = parsedId
-                  enchId = parsedEnch or ""
-                end
+            end
+          elseif EquipmentManager_UnpackLocation then
+            local okU, player, bank, bags, voidOrSlot, slotOrBag, maybeBag = pcall(EquipmentManager_UnpackLocation, loc)
+            if okU then
+              local uSlot, uBag
+              if type(voidOrSlot) == "boolean" then
+                uSlot, uBag = slotOrBag, maybeBag
+              else
+                uSlot, uBag = voidOrSlot, slotOrBag
               end
+              if player and uSlot then
+                local okL, l = pcall(GetInventoryItemLink, "player", uSlot)
+                if okL then link = l end
+              elseif bags and uBag ~= nil and uSlot and getItemLink then
+                local okL, l = pcall(getItemLink, uBag, uSlot)
+                if okL then link = l end
+              end
+            end
+          end
+          if type(link) == "string" and link ~= "" then
+            local parsedId, parsedEnch = parseItemLinkInfo(link)
+            if parsedId and parsedId > 0 then
+              itemId = parsedId
+              enchId = parsedEnch or ""
             end
           end
         end
@@ -347,6 +364,9 @@ local function scanEquipmentSets()
         end
       end
 
+      if isEquipped and #setItems == 0 and #cachedEquipped > 0 then
+        setItems = cachedEquipped
+      end
       sets[#sets + 1] = {
         setId = tonumber(setId) or 0,
         name = tostring(name),
@@ -683,6 +703,9 @@ frame:SetScript("OnEvent", function(_, event, arg1)
   elseif event == "PLAYER_ENTERING_WORLD" then
     if RequestRaidInfo then pcall(RequestRaidInfo) end
     saveSnapshot()
+    if C_Timer and C_Timer.After then
+      pcall(C_Timer.After, 2, saveSnapshot)
+    end
   elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" then
     scanKnownAlchemyRecipes()
     scanProfessionCooldowns()
