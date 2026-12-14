@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.9.4";
+const RENDERER_VERSION = "1.9.5";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -1859,6 +1859,10 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
 
   if (data.charName) rec.character.name = data.charName;
   if (data.realm) rec.altMeta.realm = data.realm;
+  if (data.race) rec.altMeta.race = data.race;
+  if (typeof data.talents === "string" && data.talents.includes("-")) {
+    rec.character.talents = `Talents: ${data.talents}`;
+  }
   if (data.className) {
     rec.altMeta.className = data.className;
     if (data.level) {
@@ -2855,6 +2859,20 @@ function renderLoadoutTabs() {
   }
 }
 
+function extractTalentStringForSim(c) {
+  const rawField = String((c && c.talents) || "").replace(/^Talents:\s*/i, "").trim();
+  if (/^\d+-\d+(?:-\d+)?$/.test(rawField)) return rawField;
+  if (c && c.lastMsimRaw) {
+    try {
+      const prev = JSON.parse(c.lastMsimRaw);
+      if (prev && typeof prev.talents === "string" && prev.talents.includes("-")) {
+        return prev.talents.trim();
+      }
+    } catch (_) {}
+  }
+  return "";
+}
+
 function buildAutoMsimJsonFromActiveLoadout() {
   const c = state.character || {};
   const am = state.altMeta || {};
@@ -2869,14 +2887,21 @@ function buildAutoMsimJsonFromActiveLoadout() {
   });
   const hasAny = items.some(Boolean);
   if (!hasAny) return "";
+  const talents = extractTalentStringForSim(c);
+  if (!talents) return "";
+  const raceMatch = String(c.raceClass || "").match(/^(Gnome|Human|Dwarf|Night Elf|Orc|Undead|Tauren|Troll|High Elf|Goblin)/i);
+  const race = am.race || (raceMatch ? raceMatch[1] : "");
   const bags = (c.bagItems || []).filter(b => b && b.id).map(b => ({ id: Number(b.id) }));
-  return JSON.stringify({
+  const payload = {
     name: c.name || "Character",
     class: am.className || "Priest",
     level: Number(am.level) || 60,
+    talents,
     gear: { items },
     bags: { items: bags }
-  });
+  };
+  if (race) payload.race = race;
+  return JSON.stringify(payload);
 }
 
 function isTwoHandMainHand(gearMap) {

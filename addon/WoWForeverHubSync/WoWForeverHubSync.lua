@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.4 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.1.5 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.4"
+local ADDON_VERSION = "2.1.5"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -56,6 +56,7 @@ local cachedIsResting = false
 local cachedZone = ""
 local cachedClass = ""
 local cachedRace = ""
+local cachedTalents = ""
 
 local cachedEquipped = {}
 local cachedBags = {}
@@ -232,6 +233,31 @@ local function scanCharacterTelemetry()
 
   local okRc, rc = pcall(UnitRace, "player")
   if okRc and type(rc) == "string" and rc ~= "" then cachedRace = rc end
+end
+
+
+local function scanTalents()
+  if not GetNumTalentTabs or not GetNumTalents or not GetTalentInfo then return end
+  local okTabs, numTabs = pcall(GetNumTalentTabs)
+  if not okTabs or type(numTabs) ~= "number" or numTabs <= 0 then return end
+  local trees = {}
+  local hasPoints = false
+  for t = 1, numTabs do
+    local okNum, numTal = pcall(GetNumTalents, t)
+    local buf = {}
+    if okNum and type(numTal) == "number" and numTal > 0 then
+      for i = 1, numTal do
+        local okI, _, _, _, _, rank = pcall(GetTalentInfo, t, i)
+        local r = (okI and type(rank) == "number") and rank or 0
+        if r > 0 then hasPoints = true end
+        buf[#buf + 1] = tostring(r)
+      end
+    end
+    trees[#trees + 1] = table.concat(buf, "")
+  end
+  if #trees > 0 and (hasPoints or cachedTalents == "") then
+    cachedTalents = table.concat(trees, "-")
+  end
 end
 
 local function scanEquippedAndBags()
@@ -592,13 +618,14 @@ local function buildSingleCharJson()
     or (type(savedRecs) == "table" and savedRecs or {})
 
   return string.format(
-    '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"equipped":%s,"bags":%s,"equipmentSets":%s,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
+    '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","talents":"%s","level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"equipped":%s,"bags":%s,"equipmentSets":%s,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
     ADDON_VERSION,
     escapeJsonStr(charKey),
     escapeJsonStr(charName),
     escapeJsonStr(realm),
     escapeJsonStr(cachedClass),
     escapeJsonStr(cachedRace),
+    escapeJsonStr(cachedTalents),
     tonumber(cachedLevel) or 1,
     tonumber(cachedXp) or 0,
     tonumber(cachedXpMax) or 0,
@@ -646,6 +673,7 @@ end
 
 local function saveSnapshot()
   scanCharacterTelemetry()
+  scanTalents()
   scanCurrencies()
   scanEquippedAndBags()
   scanEquipmentSets()
@@ -712,6 +740,8 @@ local EVENTS = {
   "EQUIPMENT_SWAP_FINISHED",
   "PLAYER_XP_UPDATE",
   "PLAYER_LEVEL_UP",
+  "CHARACTER_POINTS_CHANGED",
+  "PLAYER_TALENT_UPDATE",
   "UPDATE_EXHAUSTION",
   "PLAYER_UPDATE_RESTING",
   "ZONE_CHANGED_NEW_AREA",
