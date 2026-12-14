@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.1 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.1.2 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.1"
+local ADDON_VERSION = "2.1.2"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -360,7 +360,39 @@ local function scanEquipmentSets()
         end
 
         if type(itemId) == "number" and itemId > 0 then
-          setItems[#setItems + 1] = { slot = slotId, id = itemId, enchant = enchId }
+          -- Cross-reference live equipped & bag links so enchants (e.g. Insight on 2H staff) are never missed
+          if enchId == "" then
+            for _, eqItem in ipairs(cachedEquipped) do
+              if eqItem.id == itemId and eqItem.enchant and eqItem.enchant ~= "" then
+                enchId = eqItem.enchant
+                break
+              end
+            end
+          end
+          if enchId == "" then
+            for _, bagItem in ipairs(cachedBags) do
+              if bagItem.id == itemId and bagItem.enchant and bagItem.enchant ~= "" then
+                enchId = bagItem.enchant
+                break
+              end
+            end
+          end
+
+          -- Guard: never put a Wand/Ranged item into slot 17 (Off-Hand)
+          local skipSlot = false
+          if slotId == 17 then
+            local getInfoInst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+            if getInfoInst then
+              local okI, _, _, _, eqLoc = pcall(getInfoInst, itemId)
+              if okI and (eqLoc == "INVTYPE_RANGED" or eqLoc == "INVTYPE_RANGEDRIGHT" or eqLoc == "INVTYPE_THROWN") then
+                skipSlot = true
+              end
+            end
+          end
+
+          if not skipSlot then
+            setItems[#setItems + 1] = { slot = slotId, id = itemId, enchant = enchId }
+          end
         end
       end
 

@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.9.1";
+const RENDERER_VERSION = "1.9.2";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -1022,6 +1022,13 @@ async function resolveAllCharacterItems(silent = false) {
         }
       });
 
+      Object.keys(loadouts).forEach(lk => {
+        const m = loadouts[lk];
+        if (!m || !m.offhand) return;
+        if ((m.ranged && m.offhand.id && Number(m.offhand.id) === Number(m.ranged.id)) || (m.offhand.name && /\bwand\b/i.test(m.offhand.name))) {
+          delete m.offhand;
+        }
+      });
       renderCharacter();
       const autoHits = syncUpgradeRouteWithOwnedGear(false);
       renderUpgradeRoute();
@@ -1958,6 +1965,11 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
         notes: "Auto-synced from WoW"
       };
     });
+    if (out.offhand && out.ranged && Number(out.offhand.id) === Number(out.ranged.id)) {
+      delete out.offhand;
+    } else if (out.offhand && out.offhand.name && /\bwand\b/i.test(out.offhand.name)) {
+      delete out.offhand;
+    }
     return out;
   }
 
