@@ -2,7 +2,7 @@
 ## Title: WoW Forever Hub Sync
 ## Notes: Zero-manual multi-character & Equipment Manager auto-sync for WoW Forever Companion Hub (Gear, Enchants, Bags, XP/Rested, Cooldowns, Recipes, Gold, Reals & Raid Lockouts)
 ## Author: WoWForeverHub
-## Version: 2.1.6
+## Version: 2.1.7
 ## SavedVariables: WoWForeverHubSyncDB
 
 WoWForeverHubSync.lua

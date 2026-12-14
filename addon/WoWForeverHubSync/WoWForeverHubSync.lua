@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.6 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.1.7 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.6"
+local ADDON_VERSION = "2.1.7"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -254,7 +254,31 @@ local function scanCharacterTelemetry()
 end
 
 
-local function readTalentGroupString(groupIndex)
+local function detectActiveSpecGroup16001()
+  if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup then
+    local ok, g = pcall(C_SpecializationInfo.GetActiveSpecGroup)
+    if ok and type(g) == "number" and g >= 1 then return g end
+  end
+  if GetActiveTalentGroup then
+    local ok, g = pcall(GetActiveTalentGroup)
+    if ok and type(g) == "number" and g >= 1 then return g end
+  end
+  return 1
+end
+
+local function detectNumSpecGroups16001()
+  if C_SpecializationInfo and C_SpecializationInfo.GetNumSpecGroups then
+    local ok, n = pcall(C_SpecializationInfo.GetNumSpecGroups)
+    if ok and type(n) == "number" and n >= 1 then return n end
+  end
+  if GetNumTalentGroups then
+    local ok, n = pcall(GetNumTalentGroups)
+    if ok and type(n) == "number" and n >= 1 then return n end
+  end
+  return 2
+end
+
+local function readClassicTalentGroupString(groupIndex)
   if not GetNumTalentTabs or not GetNumTalents or not GetTalentInfo then return "", "" end
   local okTabs, numTabs = pcall(GetNumTalentTabs)
   if not okTabs or type(numTabs) ~= "number" or numTabs <= 0 then return "", "" end
@@ -292,7 +316,6 @@ local function readTalentGroupString(groupIndex)
       end
     end
 
-    -- Sort strictly by (tier, column) so the string matches MythicSim / WoWSims order!
     table.sort(nodes, function(a, b)
       if a.tier ~= b.tier then return a.tier < b.tier end
       if a.col ~= b.col then return a.col < b.col end
@@ -315,32 +338,87 @@ local function readTalentGroupString(groupIndex)
   return table.concat(trees, "-"), bestTabName
 end
 
-local function scanTalents()
-  local activeGroup = 1
-  if GetActiveTalentGroup then
-    local okA, ag = pcall(GetActiveTalentGroup)
-    if okA and type(ag) == "number" and ag >= 1 then activeGroup = ag end
+local function readTraitsTalentString16001()
+  if not C_Traits or not C_Traits.GetConfigInfo or not C_Traits.GetTreeNodes or not C_Traits.GetNodeInfo then
+    return "", ""
   end
+  local configID = nil
+  if C_ClassTalents and C_ClassTalents.GetActiveConfigID then
+    local okC, cid = pcall(C_ClassTalents.GetActiveConfigID)
+    if okC and type(cid) == "number" and cid > 0 then configID = cid end
+  end
+  if not configID and C_Traits.GetActiveConfigID then
+    local okC, cid = pcall(C_Traits.GetActiveConfigID)
+    if okC and type(cid) == "number" and cid > 0 then configID = cid end
+  end
+  if not configID then return "", "" end
+
+  local okCfg, cfgInfo = pcall(C_Traits.GetConfigInfo, configID)
+  if not okCfg or type(cfgInfo) ~= "table" or type(cfgInfo.treeIDs) ~= "table" or #cfgInfo.treeIDs == 0 then
+    return "", ""
+  end
+
+  local treeID = cfgInfo.treeIDs[1]
+  local okNodes, nodeIDs = pcall(C_Traits.GetTreeNodes, treeID)
+  if not okNodes or type(nodeIDs) ~= "table" or #nodeIDs == 0 then return "", "" end
+
+  local nodes = {}
+  local totalRanks = 0
+  for i, nid in ipairs(nodeIDs) do
+    local okN, nInfo = pcall(C_Traits.GetNodeInfo, configID, nid)
+    if okN and type(nInfo) == "table" then
+      local r = tonumber(nInfo.activeRank or nInfo.currentRank or 0) or 0
+      totalRanks = totalRanks + r
+      local posY = tonumber(nInfo.posY or 0) or 0
+      local posX = tonumber(nInfo.posX or 0) or 0
+      nodes[#nodes + 1] = { posY = posY, posX = posX, id = tonumber(nid) or i, rank = r }
+    end
+  end
+  if totalRanks == 0 or #nodes == 0 then return "", "" end
+
+  table.sort(nodes, function(a, b)
+    if a.posY ~= b.posY then return a.posY < b.posY end
+    if a.posX ~= b.posX then return a.posX < b.posX end
+    return a.id < b.id
+  end)
+
+  local buf = {}
+  for _, nd in ipairs(nodes) do
+    buf[#buf + 1] = tostring(nd.rank)
+  end
+  local label = tostring(cfgInfo.name or "")
+  if label == "" then
+    label = "Spec " .. tostring(detectActiveSpecGroup16001())
+  end
+  return table.concat(buf, ""), label
+end
+
+local function scanTalents()
+  local activeGroup = detectActiveSpecGroup16001()
   cachedActiveTalentGroup = activeGroup
 
-  local numGroups = 1
-  if GetNumTalentGroups then
-    local okG, ng = pcall(GetNumTalentGroups)
-    if okG and type(ng) == "number" and ng >= 1 then numGroups = ng end
-  end
-
+  local numGroups = detectNumSpecGroups16001()
   local charKey = getCharKey()
   WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
   WoWForeverHubSyncDB.talentsByChar = WoWForeverHubSyncDB.talentsByChar or {}
   WoWForeverHubSyncDB.talentsByChar[charKey] = WoWForeverHubSyncDB.talentsByChar[charKey] or {}
   local savedMap = WoWForeverHubSyncDB.talentsByChar[charKey]
 
-  local specs = {}
   for g = 1, math.max(numGroups, activeGroup) do
-    local tStr, tLabel = readTalentGroupString(g)
+    local tStr, tLabel = readClassicTalentGroupString(g)
     if tStr ~= "" then
       savedMap[g] = { group = g, label = tLabel, talents = tStr }
     end
+  end
+
+  local activeStr, activeLabel = readTraitsTalentString16001()
+  if activeStr ~= "" then
+    savedMap[activeGroup] = { group = activeGroup, label = activeLabel, talents = activeStr }
+    cachedTalents = activeStr
+  end
+
+  local specs = {}
+  for g = 1, math.max(numGroups, activeGroup) do
     if savedMap[g] and savedMap[g].talents and savedMap[g].talents ~= "" then
       specs[#specs + 1] = savedMap[g]
       if g == activeGroup then
@@ -350,6 +428,8 @@ local function scanTalents()
   end
   if #specs > 0 then
     cachedTalentSpecs = specs
+  elseif cachedTalents ~= "" then
+    cachedTalentSpecs = { { group = activeGroup, label = "Spec " .. tostring(activeGroup), talents = cachedTalents } }
   end
 end
 
@@ -837,6 +917,9 @@ local EVENTS = {
   "PLAYER_LEVEL_UP",
   "CHARACTER_POINTS_CHANGED",
   "PLAYER_TALENT_UPDATE",
+  "ACTIVE_TALENT_GROUP_CHANGED",
+  "TRAIT_CONFIG_UPDATED",
+  "TRAIT_TREE_CURRENCY_INFO_UPDATED",
   "UPDATE_EXHAUSTION",
   "PLAYER_UPDATE_RESTING",
   "ZONE_CHANGED_NEW_AREA",
