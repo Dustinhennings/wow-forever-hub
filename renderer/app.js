@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.9.6";
+const RENDERER_VERSION = "1.9.7";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -2755,9 +2755,8 @@ function updateCharMeta() {
 
 function switchLoadout(key) {
   state.character.activeLoadout = key;
-  renderLoadoutTabs();
-  renderSimExportSelectors();
   renderCharacter();
+  renderSimExportSelectors(true);
   scheduleSave();
 }
 
@@ -2887,7 +2886,7 @@ function getSavedTalentSpecsForChar(c) {
   return [];
 }
 
-function renderSimExportSelectors() {
+function renderSimExportSelectors(syncToActive = false) {
   const gearSel = document.getElementById("simGearSetSelect");
   const talSel = document.getElementById("simTalentSpecSelect");
   if (!gearSel || !talSel) return;
@@ -2897,8 +2896,11 @@ function renderSimExportSelectors() {
   gearSel.innerHTML = keys.map(k =>
     `<option value="${esc(k)}">Gear: ${esc(getLoadoutDisplayName(k, c))}</option>`
   ).join("");
-  if (prevGear && keys.includes(prevGear)) gearSel.value = prevGear;
-  else gearSel.value = c.activeLoadout || keys[0] || "holy";
+  if (!syncToActive && prevGear && keys.includes(prevGear)) {
+    gearSel.value = prevGear;
+  } else {
+    gearSel.value = (c.activeLoadout && keys.includes(c.activeLoadout)) ? c.activeLoadout : (keys[0] || "holy");
+  }
 
   const specs = getSavedTalentSpecsForChar(c);
   const prevTal = talSel.value;
@@ -2906,7 +2908,7 @@ function renderSimExportSelectors() {
     talSel.innerHTML = specs.map((sp, idx) =>
       `<option value="${idx}">Spec ${sp.group || (idx + 1)}: ${esc(sp.label || "Build")}</option>`
     ).join("");
-    if (prevTal !== "" && specs[Number(prevTal)]) {
+    if (!syncToActive && prevTal !== "" && specs[Number(prevTal)]) {
       talSel.value = prevTal;
     } else {
       autoPairSimTalentForGearSet(gearSel.value);
@@ -3009,6 +3011,7 @@ function renderCharacter() {
   document.getElementById("charGold").value = c.gold || 0;
 
   renderLoadoutTabs();
+  renderSimExportSelectors(false);
 
   const gear = getActiveLoadoutMap();
   let filledCount = 0;
