@@ -19,7 +19,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.9.2</span>
+        <span class="ver-pill" id="appVersionBadge">v1.9.3</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -131,11 +131,13 @@
             <div class="sim-workflow">
               <div class="sim-step">
                 <div class="sim-step-head">
-                  <span>1. Sync In-Game Gear (/msim)</span>
-                  <span class="sim-step-num">AUTO-STATS</span>
+                  <span>1. Sync In-Game Gear &amp; Sets</span>
+                  <span class="sim-step-num">AUTO-SYNC</span>
                 </div>
-                <p>Type <code>/msim</code> in-game, copy, and paste here. Automatically resolves exact WoW: Forever names, ilvls, stats &amp; enchants.</p>
+                <p>Auto-syncs equipped gear, Equipment Manager sets &amp; enchants on <code>/reload</code> or logout. Click <strong>Sync from WoW</strong> anytime to pull immediately.</p>
                 <div class="sim-step-actions">
+                  <button class="bar-btn green" onclick="syncFromWowNowUI()" title="Pull latest gear, Equipment Manager sets, enchants, gold, Reals & cooldowns from WoW">🔄 Sync from WoW</button>
+                  <button class="bar-btn gold" onclick="installWowSyncAddonUI()" title="Install or update WoWForeverHubSync v2.1.3 into _forever_\Interface\AddOns">🧩 Update Addon</button>
                   <button class="bar-btn accent" onclick="openImportModal()">📥 Paste /msim or /hub</button>
                   <button class="bar-btn" id="btnResolveAll" onclick="resolveAllCharacterItems(false)" title="Fetch real WoW: Forever names, ilvls & stats for all saved items">🔄 Resolve Stats</button>
                 </div>

@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.2 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.1.3 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.2"
+local ADDON_VERSION = "2.1.3"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -255,7 +255,7 @@ local function scanEquippedAndBags()
       eq[#eq + 1] = { slot = slotId, id = itemId, enchant = enchId }
     end
   end
-  cachedEquipped = eq
+  if #eq > 0 or #cachedEquipped == 0 then cachedEquipped = eq end
 
   -- 2. Bag equipment items (bags 0..4)
   local bags = {}
@@ -408,7 +408,7 @@ local function scanEquipmentSets()
     end
   end
 
-  cachedEquipSets = sets
+  if #sets > 0 or #cachedEquipSets == 0 then cachedEquipSets = sets end
 end
 
 local function scanProfessionCooldowns()
