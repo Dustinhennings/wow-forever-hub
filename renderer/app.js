@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.9.8";
+const RENDERER_VERSION = "1.9.9";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -963,7 +963,7 @@ function extractEnchantId(str) {
   return m ? (m[1] || m[2]) : "";
 }
 
-async function resolveAllCharacterItems(silent = false) {
+async function resolveAllCharacterItems(silent = false, forceRefresh = false) {
   const entries = [];
   const loadouts = (state.character && state.character.loadouts) || {};
   Object.keys(loadouts).forEach(lk => {
@@ -989,7 +989,7 @@ async function resolveAllCharacterItems(silent = false) {
   if (!silent) showToast(`Fetching live WoW: Forever stats for ${entries.length} items...`);
 
   try {
-    const res = await window.wowHub.resolveItems(entries);
+    const res = await window.wowHub.resolveItems(entries, forceRefresh);
     if (res && res.ok && res.results) {
       let resolvedCount = 0;
       Object.keys(loadouts).forEach(lk => {
@@ -1024,9 +1024,15 @@ async function resolveAllCharacterItems(silent = false) {
 
       Object.keys(loadouts).forEach(lk => {
         const m = loadouts[lk];
-        if (!m || !m.offhand) return;
-        if ((m.ranged && m.offhand.id && Number(m.offhand.id) === Number(m.ranged.id)) || (m.offhand.name && /\bwand\b/i.test(m.offhand.name))) {
-          delete m.offhand;
+        if (!m) return;
+        if (m.head && (m.head.name && /\b(wand|rod of|baton)\b/i.test(m.head.name) || (m.head.stats && m.head.stats.join(" ").toLowerCase().includes("damage per second")))) {
+          if (!m.ranged) m.ranged = { id: m.head.id, name: m.head.name, ilvl: m.head.ilvl || null, stats: m.head.stats || [], enchant: "", enchantId: "", notes: "Auto-synced from WoW" };
+          delete m.head;
+        }
+        if (m.offhand) {
+          if ((m.ranged && m.offhand.id && Number(m.offhand.id) === Number(m.ranged.id)) || (m.offhand.name && /\bwand\b/i.test(m.offhand.name))) {
+            delete m.offhand;
+          }
         }
       });
       renderCharacter();
@@ -1955,8 +1961,20 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
   if (!rec.character.loadouts) rec.character.loadouts = { holy: {}, shadow: {}, fr: {} };
   if (!rec.character.setMeta) rec.character.setMeta = {};
 
+  function isWandOrRangedEntry(entry, resolvedCache) {
+    if (!entry) return false;
+    const nm = String(entry.name || (resolvedCache && resolvedCache.name) || "").toLowerCase();
+    const st = ((entry.stats && entry.stats.length ? entry.stats : (resolvedCache && resolvedCache.stats)) || []).join(" ").toLowerCase();
+    const sl = String((resolvedCache && resolvedCache.slot) || "").toLowerCase();
+    if (/\bwand\b|ranged/i.test(sl)) return true;
+    if (/\b(wand|rod of|baton)\b/i.test(nm)) return true;
+    if (/damage per second/i.test(st) && !/weapon/i.test(nm)) return true;
+    return false;
+  }
+
   function buildGearMapFromSyncItems(itemsArr, prevMap) {
     const out = {};
+    const strayWands = [];
     (itemsArr || []).forEach(it => {
       if (!it || !it.id) return;
       const slotId = mapSlotName(it.slot);
@@ -1964,7 +1982,7 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
       const old = prevMap && prevMap[slotId];
       const sameItem = old && Number(old.id) === Number(it.id);
       const enchId = it.enchant ? String(it.enchant) : (sameItem && old.enchantId ? String(old.enchantId) : "");
-      out[slotId] = {
+      const recObj = {
         id: Number(it.id),
         name: sameItem ? (old.name || "") : "",
         ilvl: sameItem ? (old.ilvl || null) : null,
@@ -1975,10 +1993,23 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
           : (enchId ? `Enchant #${enchId}` : ""),
         notes: "Auto-synced from WoW"
       };
+      // Guard: if a Wand/Ranged item was mis-indexed into Head or Off-Hand, move it to Ranged instead of polluting Head/Off-Hand!
+      if ((slotId === "head" || slotId === "offhand") && isWandOrRangedEntry(recObj)) {
+        strayWands.push(recObj);
+        return;
+      }
+      out[slotId] = recObj;
     });
+    if (strayWands.length && !out.ranged) {
+      out.ranged = { ...strayWands[0], enchant: "", enchantId: "" };
+    }
+    if (out.head && isWandOrRangedEntry(out.head)) {
+      if (!out.ranged) out.ranged = { ...out.head, enchant: "", enchantId: "" };
+      delete out.head;
+    }
     if (out.offhand && out.ranged && Number(out.offhand.id) === Number(out.ranged.id)) {
       delete out.offhand;
-    } else if (out.offhand && out.offhand.name && /\bwand\b/i.test(out.offhand.name)) {
+    } else if (out.offhand && isWandOrRangedEntry(out.offhand)) {
       delete out.offhand;
     }
     return out;

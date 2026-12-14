@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.1.7 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.1.8 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.1.7"
+local ADDON_VERSION = "2.1.8"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -304,7 +304,7 @@ local function readClassicTalentGroupString(groupIndex)
     if okNum and type(numTal) == "number" and numTal > 0 then
       for i = 1, numTal do
         local okI, _, _, tier, col, rank = pcall(GetTalentInfo, t, i, false, false, groupIndex)
-        if not okI then
+        if not okI or type(rank) ~= "number" then
           okI, _, _, tier, col, rank = pcall(GetTalentInfo, t, i)
         end
         local r = (okI and type(rank) == "number") and rank or 0
