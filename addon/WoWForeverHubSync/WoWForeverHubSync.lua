@@ -1,4 +1,4 @@
--- WoWForeverHubSync v2.2.2 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.2.4 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
 --   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
@@ -8,7 +8,7 @@
 -- Auto-syncs on login, /reload, logout, leaving combat, and equipment set changes.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.2.2"
+local ADDON_VERSION = "2.2.4"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -303,7 +303,10 @@ local function readClassicTalentGroupString(groupIndex)
     local tabPts = 0
     if okNum and type(numTal) == "number" and numTal > 0 then
       for i = 1, numTal do
-        local okI, _, _, tier, col, rank = pcall(GetTalentInfo, t, i, false, false, groupIndex)
+        local okI, _, _, tier, col, rank
+        if groupIndex ~= nil then
+          okI, _, _, tier, col, rank = pcall(GetTalentInfo, t, i, false, false, groupIndex)
+        end
         if not okI or type(rank) ~= "number" then
           okI, _, _, tier, col, rank = pcall(GetTalentInfo, t, i)
         end
@@ -376,21 +379,59 @@ local function readTraitsTalentString16001()
   end
   if totalRanks == 0 or #nodes == 0 then return "", "" end
 
-  table.sort(nodes, function(a, b)
-    if a.posY ~= b.posY then return a.posY < b.posY end
-    if a.posX ~= b.posX then return a.posX < b.posX end
-    return a.id < b.id
-  end)
-
-  local buf = {}
+  -- Split nodes into the 3 side-by-side class trees by finding the 2 largest horizontal posX gaps
+  local xSeen = {}
+  local xs = {}
   for _, nd in ipairs(nodes) do
-    buf[#buf + 1] = tostring(nd.rank)
+    if not xSeen[nd.posX] then
+      xSeen[nd.posX] = true
+      xs[#xs + 1] = nd.posX
+    end
   end
+  table.sort(xs)
+
+  local treeBuckets = { {}, {}, {} }
+  if #xs >= 6 then
+    local gaps = {}
+    for i = 1, #xs - 1 do
+      gaps[#gaps + 1] = { diff = xs[i + 1] - xs[i], mid = (xs[i] + xs[i + 1]) / 2 }
+    end
+    table.sort(gaps, function(a, b) return a.diff > b.diff end)
+    local split1 = gaps[1].mid
+    local split2 = gaps[2].mid
+    if split1 > split2 then split1, split2 = split2, split1 end
+    for _, nd in ipairs(nodes) do
+      if nd.posX < split1 then
+        treeBuckets[1][#treeBuckets[1] + 1] = nd
+      elseif nd.posX < split2 then
+        treeBuckets[2][#treeBuckets[2] + 1] = nd
+      else
+        treeBuckets[3][#treeBuckets[3] + 1] = nd
+      end
+    end
+  else
+    treeBuckets = { nodes }
+  end
+
+  local treeStrs = {}
+  for _, bucket in ipairs(treeBuckets) do
+    table.sort(bucket, function(a, b)
+      if a.posY ~= b.posY then return a.posY < b.posY end
+      if a.posX ~= b.posX then return a.posX < b.posX end
+      return a.id < b.id
+    end)
+    local buf = {}
+    for _, nd in ipairs(bucket) do
+      buf[#buf + 1] = tostring(nd.rank)
+    end
+    treeStrs[#treeStrs + 1] = table.concat(buf, "")
+  end
+
   local label = tostring(cfgInfo.name or "")
   if label == "" then
     label = "Spec " .. tostring(detectActiveSpecGroup16001())
   end
-  return table.concat(buf, ""), label
+  return table.concat(treeStrs, "-"), label
 end
 
 local function sumDigitsInStr(s)
@@ -420,14 +461,26 @@ local function scanTalents()
   WoWForeverHubSyncDB.talentsByChar = WoWForeverHubSyncDB.talentsByChar or {}
   WoWForeverHubSyncDB.talentsByChar[charKey] = WoWForeverHubSyncDB.talentsByChar[charKey] or {}
   local savedMap = WoWForeverHubSyncDB.talentsByChar[charKey]
-
-  local tStr = readClassicTalentGroupString(1)
-  if tStr == "" then
-    tStr = readTraitsTalentString16001()
+  for k, v in pairs(savedMap) do
+    if type(v) ~= "table" or type(v.talents) ~= "string" or not v.talents:find("-", 1, true) then
+      savedMap[k] = nil
+    end
   end
 
-  if tStr ~= "" then
-    cachedTalents = tStr
+  local candidates = {}
+  local activeStr = readClassicTalentGroupString(nil)
+  if activeStr ~= "" then candidates[#candidates + 1] = activeStr end
+  local g1Str = readClassicTalentGroupString(1)
+  if g1Str ~= "" then candidates[#candidates + 1] = g1Str end
+  local g2Str = readClassicTalentGroupString(2)
+  if g2Str ~= "" then candidates[#candidates + 1] = g2Str end
+  if #candidates == 0 then
+    local trStr = readTraitsTalentString16001()
+    if trStr ~= "" then candidates[#candidates + 1] = trStr end
+  end
+
+  for idx, tStr in ipairs(candidates) do
+    if idx == 1 then cachedTalents = tStr end
     local specKey, specLabel = classifyTalentString(tStr)
     savedMap[specKey] = {
       group = (specKey == "shadow") and 2 or 1,

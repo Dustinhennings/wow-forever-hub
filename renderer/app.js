@@ -1,4 +1,4 @@
-const RENDERER_VERSION = "1.10.3";
+const RENDERER_VERSION = "1.10.6";
 
 const PAWN_STRINGS = {
   holy: `( Pawn: v1: "Forever-Priest-Holy-P1": Class=Priest, Spec=Holy, Healing=1.00, Spirit=0.95, Mp5=0.80, Intellect=0.45, HasteRating=0.55, CritRating=0.35, Stamina=0.25 )`,
@@ -1877,7 +1877,24 @@ function mergeSingleSyncCharIntoRecord(rec, data) {
     rec.character.talents = `Talents: ${data.talents}`;
   }
   if (Array.isArray(data.talentSpecs) && data.talentSpecs.length > 0) {
-    rec.character.talentSpecs = data.talentSpecs;
+    const byKind = new Map();
+    (Array.isArray(rec.character.talentSpecs) ? rec.character.talentSpecs : []).forEach(sp => {
+      if (sp && sp.talents && sp.talents.includes("-")) {
+        const k = inferPriestSpecFromTalentString(sp.talents, sp.label).toLowerCase();
+        byKind.set(k, { group: sp.group || (k === "shadow" ? 2 : 1), label: k === "shadow" ? "Shadow" : "Holy", talents: sp.talents.trim() });
+      }
+    });
+    data.talentSpecs.forEach(sp => {
+      if (sp && sp.talents && sp.talents.includes("-")) {
+        const k = inferPriestSpecFromTalentString(sp.talents, sp.label).toLowerCase();
+        byKind.set(k, { group: k === "shadow" ? 2 : 1, label: k === "shadow" ? "Shadow" : "Holy", talents: sp.talents.trim() });
+      }
+    });
+    const merged = [];
+    if (byKind.has("holy")) merged.push(byKind.get("holy"));
+    if (byKind.has("shadow")) merged.push(byKind.get("shadow"));
+    byKind.forEach((v, k) => { if (k !== "holy" && k !== "shadow") merged.push(v); });
+    if (merged.length > 0) rec.character.talentSpecs = merged;
     rec.character.activeTalentGroup = Number(data.activeTalentGroup) || 1;
   }
   if (data.className) {
@@ -3095,7 +3112,7 @@ function buildAutoMsimJsonFromActiveLoadout() {
     level: Number(am.level) || 60,
     talents,
     gear: { items },
-    bags: { items: bags }
+    bags: bags
   };
   if (chosenKind === "Holy" || chosenKind === "Shadow") {
     payload.spec = chosenKind.toLowerCase();
@@ -3326,7 +3343,25 @@ async function runCharacterImport() {
         .join(" / ");
     }
     if (parsed.talents && typeof parsed.talents === "string") {
-      state.character.talents = `Talents: ${parsed.talents}`;
+      const tClean = parsed.talents.trim();
+      state.character.talents = `Talents: ${tClean}`;
+      if (tClean.includes("-")) {
+        const k = inferPriestSpecFromTalentString(tClean, "").toLowerCase();
+        const existing = Array.isArray(state.character.talentSpecs) ? state.character.talentSpecs : [];
+        const byKind = new Map();
+        existing.forEach(sp => {
+          if (sp && sp.talents && sp.talents.includes("-")) {
+            const sk = inferPriestSpecFromTalentString(sp.talents, sp.label).toLowerCase();
+            byKind.set(sk, { group: sk === "shadow" ? 2 : 1, label: sk === "shadow" ? "Shadow" : "Holy", talents: sp.talents.trim() });
+          }
+        });
+        byKind.set(k, { group: k === "shadow" ? 2 : 1, label: k === "shadow" ? "Shadow" : "Holy", talents: tClean });
+        const merged = [];
+        if (byKind.has("holy")) merged.push(byKind.get("holy"));
+        if (byKind.has("shadow")) merged.push(byKind.get("shadow"));
+        byKind.forEach((v, bk) => { if (bk !== "holy" && bk !== "shadow") merged.push(v); });
+        state.character.talentSpecs = merged;
+      }
     }
 
     const itemsArr =
