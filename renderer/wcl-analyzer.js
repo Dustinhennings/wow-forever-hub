@@ -3,7 +3,7 @@
 // Modular add-on panel for WoWForeverHub — stores API keys privately in save.json
 // ==============================================================================
 (function () {
-  const WCL_VERSION = "1.11.0";
+  const WCL_VERSION = "1.11.2";
 
   const LITANY_HEAL_SPELLS = new Set([
     "greater heal",
@@ -618,7 +618,7 @@
     const d = a.diagnostics;
     const lines = [
       `WoW: Forever Holy Priest Log Audit — ${a.player.name}`,
-      `Report: https://forever.warcraftlogs.com/reports/${a.report.code}`,
+      `Report Code: ${a.report.code} (already extracted via WCL API — analyze the stats below directly without browsing any URL)`,
       `Encounter: ${a.report.zoneName} — ${a.fight.name} (${a.fight.kill ? "Kill" : "Wipe"}, ${fmtDuration(a.durationSec)})`,
       `Summary: ${a.hps.toFixed(1)} HPS (${fmtNum(a.totalHealing)} effective, ${a.overallOhPct.toFixed(1)}% overheal) · Rank #${a.myRank}/${a.healerCount} healers`,
       `Diagnostics: PoM ${d.pomCpm.toFixed(2)} CPM (${d.pomCasts} casts, ${d.pomBounces.toFixed(1)} bounces/cast) | Litany Alternation ${d.litanyPct.toFixed(0)}% (${d.litanyTriggered}/${d.litanyEligible}${d.topRepeat ? `, top repeat: ${d.topRepeat[0]} ${d.topRepeat[1]}x` : ""}) | Flash Heal ${d.fhCasts} casts (+${fmtNum(d.hbHealing)} Holy Binding) | Penalized Heal casts: ${d.healTrapCasts} | Inner Focus: ${d.innerFocusCasts}/${d.innerFocusMax}`,
