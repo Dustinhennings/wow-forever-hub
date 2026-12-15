@@ -22,6 +22,12 @@ contextBridge.exposeInMainWorld("wowHub", {
   startWowWatcher: (wowDir) => ipcRenderer.invoke("wow:watch-start", wowDir),
   onWowSyncData: (cb) => ipcRenderer.on("wow:sync-data", (_e, payload) => cb(payload)),
 
+  // Warcraft Logs Forever v2 API (v1.11.0)
+  wclTestAuth: (creds) => ipcRenderer.invoke("wcl:test-auth", creds),
+  wclReportOverview: (payload) => ipcRenderer.invoke("wcl:report-overview", payload),
+  wclFightAnalysis: (payload) => ipcRenderer.invoke("wcl:fight-analysis", payload),
+  wclCharacterReports: (payload) => ipcRenderer.invoke("wcl:character-reports", payload),
+
   // Persistent Multi-Tab Browser WebContentsView controls (v1.4.0)
   selectTab: (opts) => ipcRenderer.invoke("web:select-tab", opts),
   openSubTab: (opts) => ipcRenderer.invoke("web:open-subtab", opts),

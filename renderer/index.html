@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WoW: Forever Companion Hub</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="wcl-analyzer.css" />
   <script>
     const whTooltips = {
       colorLinks: true,
@@ -92,6 +93,10 @@
               <span class="side-item-left"><span>⚔️</span><span class="side-item-label">Raid Prep Hub</span></span>
               <span class="side-badge" id="badge-raid">0/22</span>
             </button>
+        <button class="side-item" id="nav-logs" onclick="switchMode('logs')">
+          <span class="side-item-left"><span>📊</span><span class="side-item-label">Log Analyzer</span></span>
+          <span class="side-badge" id="badge-logs">WCL</span>
+        </button>
             <button class="side-item" id="nav-professions" onclick="switchMode('professions')">
               <span class="side-item-left"><span>⚗️</span><span class="side-item-label">Professions</span></span>
               <span class="side-badge" id="badge-prof">0/0</span>
@@ -819,7 +824,80 @@
             </div>
           </div>
         </section>
-      </main>
+      
+      <!-- LOCAL PANEL: WARCRAFT LOGS FOREVER ANALYZER (v1.11.0) -->
+      <section class="local-panel" id="panel-logs">
+        <div class="panel-inner">
+          <div class="wcl-top-grid">
+            <div class="card">
+              <div class="card-head">
+                <h2>📊 Warcraft Logs Forever Analyzer <span class="tag gold" id="wclAuthBadge">API Keys Needed</span></h2>
+                <button class="mini-btn accent" onclick="wclFetchCharacterReports()">🔄 Fetch My Logs</button>
+              </div>
+              <div class="card-body">
+                <div class="wcl-input-row">
+                  <input type="text" id="wclReportUrlInput" style="flex:1;min-width:220px;" placeholder="Paste https://forever.warcraftlogs.com/reports/... or report code" />
+                  <button class="bar-btn green" onclick="wclLoadReport()">Load Report</button>
+                </div>
+                <div class="wcl-recent-list" id="wclRecentReportsMount"></div>
+                <div id="wclStatusMsg" class="wcl-status-msg" style="display:none;"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>🔑 WCL API Settings <span class="tag muted">Local save.json only</span></h2>
+                <button class="mini-btn green" onclick="wclTestConnection()">Test API</button>
+              </div>
+              <div class="card-body">
+                <div class="form-grid">
+                  <div class="field">
+                    <label>Client ID</label>
+                    <input type="text" id="wclClientIdInput" placeholder="WCL Client ID" onchange="wclSaveCredentials()" />
+                  </div>
+                  <div class="field">
+                    <label>Client Secret</label>
+                    <input type="password" id="wclClientSecretInput" placeholder="WCL Client Secret" onchange="wclSaveCredentials()" />
+                  </div>
+                  <div class="field">
+                    <label>Character Name</label>
+                    <input type="text" id="wclCharNameInput" placeholder="Stunna Shadez" onchange="wclSaveCredentials()" />
+                  </div>
+                  <div class="field">
+                    <label>Server / Region</label>
+                    <div style="display:flex;gap:5px;">
+                      <input type="text" id="wclServerInput" style="flex:1;" placeholder="normal" onchange="wclSaveCredentials()" />
+                      <select id="wclRegionSelect" onchange="wclSaveCredentials()">
+                        <option value="US">US</option>
+                        <option value="EU">EU</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" id="wclReportControls" style="display:none;">
+            <div class="card-head">
+              <h2>⚔️ Boss &amp; Player Selection</h2>
+              <label style="font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                <input type="checkbox" onchange="wclToggleIncludeTrash(this.checked)" /> Include Trash
+              </label>
+            </div>
+            <div class="card-body">
+              <div class="wcl-input-row">
+                <select id="wclFightSelect" style="flex:1;min-width:220px;" onchange="wclRunFightAnalysis()"></select>
+                <select id="wclPlayerSelect" style="min-width:200px;" onchange="wclRunFightAnalysis()"></select>
+                <button class="bar-btn accent" onclick="wclRunFightAnalysis()">Analyze Pull</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="wclResultsMount"></div>
+        </div>
+      </section>
+</main>
 
       <!-- RIGHT SLIDE-OUT GEMINI AI DRAWER -->
       <aside class="gemini-drawer" id="geminiDrawer">
@@ -1473,5 +1551,6 @@
 
   <div class="toast" id="toast"></div>
   <script src="app.js"></script>
+<script src="wcl-analyzer.js"></script>
 </body>
 </html>

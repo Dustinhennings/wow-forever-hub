@@ -13,8 +13,9 @@ const fs = require("fs");
 const os = require("os");
 const https = require("https");
 const { execFile } = require("child_process");
+const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.9.0";
+const APP_VERSION = "1.11.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -2064,6 +2065,13 @@ ipcMain.handle("wow:pick-folder", async () => {
 ipcMain.handle("wow:install-addon", (_e, wowDir) => installCompanionAddonToWow(wowDir));
 ipcMain.handle("wow:sync-now", (_e, wowDir) => readWowSyncNow(wowDir));
 ipcMain.handle("wow:watch-start", (_e, wowDir) => startWowSavedVarsWatcher(wowDir));
+
+
+// Warcraft Logs Forever v2 API IPC (v1.11.0)
+ipcMain.handle("wcl:test-auth", (_e, creds) => wclApi.testAuth(creds || {}));
+ipcMain.handle("wcl:report-overview", (_e, payload) => wclApi.fetchReportOverview(payload || {}));
+ipcMain.handle("wcl:fight-analysis", (_e, payload) => wclApi.fetchFightAnalysis(payload || {}));
+ipcMain.handle("wcl:character-reports", (_e, payload) => wclApi.fetchCharacterReports(payload || {}));
 
 app.whenReady().then(() => {
   createWindow();
