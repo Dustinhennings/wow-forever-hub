@@ -11,7 +11,7 @@ let cachedTokenExp = 0;
 let cachedCredKey = "";
 let cachedTokenOrigin = "";
 
-function httpsRequest(urlStr, options, bodyStr = null, timeoutMs = 15000) {
+function httpsRequest(urlStr, options, bodyStr = null, timeoutMs = 20000) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr);
     const req = https.request(
@@ -21,7 +21,7 @@ function httpsRequest(urlStr, options, bodyStr = null, timeoutMs = 15000) {
         path: u.pathname + u.search,
         method: options.method || "GET",
         headers: {
-          "User-Agent": "WoWForeverHub/1.11.1",
+          "User-Agent": "WoWForeverHub/1.12.0",
           ...(options.headers || {})
         }
       },
@@ -226,7 +226,117 @@ async function fetchReportOverview({ clientId, clientSecret, reportInput }) {
   }
 }
 
-async function fetchFightAnalysis({ clientId, clientSecret, reportCode, fightId, sourceId, startTime, endTime }) {
+async function fetchRaidNightAnalysis({ clientId, clientSecret, reportCode, fights, sourceId }) {
+  try {
+    const fightList = Array.isArray(fights) ? fights.slice(0, 30) : [];
+    if (!fightList.length) {
+      return { ok: false, error: "No boss pulls found in this report to analyze." };
+    }
+    const allIds = fightList.map(f => Number(f.id));
+    const srcId = Number(sourceId);
+
+    // 1. Overall aggregated healing table across all selected pulls + ability map
+    const overallQuery = `
+      query($code: String!, $fightIDs: [Int], $sourceID: Int) {
+        reportData {
+          report(code: $code) {
+            playerTable: table(dataType: Healing, fightIDs: $fightIDs, sourceID: $sourceID)
+            raidTable: table(dataType: Healing, fightIDs: $fightIDs)
+            masterData(translate: true) {
+              abilities {
+                gameID
+                name
+              }
+            }
+          }
+        }
+      }
+    `;
+
+    const overallData = await graphqlQuery(clientId, clientSecret, overallQuery, {
+      code: reportCode,
+      fightIDs: allIds,
+      sourceID: srcId
+    });
+    const overallRep = overallData && overallData.reportData && overallData.reportData.report;
+    if (!overallRep) return { ok: false, error: "Could not load overall raid night data." };
+
+    const abilityMap = {};
+    ((overallRep.masterData && overallRep.masterData.abilities) || []).forEach(ab => {
+      if (ab && ab.gameID) abilityMap[ab.gameID] = ab.name;
+    });
+
+    const overallPlayerEntries = (overallRep.playerTable && overallRep.playerTable.data && overallRep.playerTable.data.entries) || [];
+    const overallRaidEntries = (overallRep.raidTable && overallRep.raidTable.data && overallRep.raidTable.data.entries) || [];
+    const overallTotalTimeMs = (overallRep.playerTable && overallRep.playerTable.data && overallRep.playerTable.data.totalTime)
+      || fightList.reduce((s, f) => s + Math.max(1000, (f.endTime - f.startTime)), 0);
+
+    // 2. Per-fight batched queries (4 fights per GraphQL request to stay fast & well under rate limits)
+    const BATCH_SIZE = 4;
+    const perFight = [];
+
+    for (let startIdx = 0; startIdx < fightList.length; startIdx += BATCH_SIZE) {
+      const batch = fightList.slice(startIdx, startIdx + BATCH_SIZE);
+      const fields = batch.map((f, idx) => {
+        const fid = Number(f.id);
+        const st = Number(f.startTime || 0);
+        const en = Number(f.endTime || 0);
+        return `
+          p_${idx}: table(dataType: Healing, fightIDs: [${fid}], sourceID: ${srcId})
+          r_${idx}: table(dataType: Healing, fightIDs: [${fid}])
+          d_${idx}: table(dataType: Deaths, fightIDs: [${fid}])
+          c_${idx}: events(dataType: Casts, fightIDs: [${fid}], sourceID: ${srcId}, startTime: ${st}, endTime: ${en}, limit: 800) { data }
+        `;
+      }).join("\n");
+
+      const batchQuery = `
+        query($code: String!) {
+          reportData {
+            report(code: $code) {
+              ${fields}
+            }
+          }
+        }
+      `;
+
+      const batchData = await graphqlQuery(clientId, clientSecret, batchQuery, { code: reportCode });
+      const bRep = batchData && batchData.reportData && batchData.reportData.report;
+
+      batch.forEach((f, idx) => {
+        const pTbl = bRep && bRep[`p_${idx}`] && bRep[`p_${idx}`].data;
+        const rTbl = bRep && bRep[`r_${idx}`] && bRep[`r_${idx}`].data;
+        const dTbl = bRep && bRep[`d_${idx}`] && bRep[`d_${idx}`].data;
+        const cEvs = bRep && bRep[`c_${idx}`] && bRep[`c_${idx}`].data;
+        perFight.push({
+          fightId: f.id,
+          totalTimeMs: (pTbl && pTbl.totalTime) || Math.max(1000, (f.endTime - f.startTime)),
+          playerEntries: (pTbl && pTbl.entries) || [],
+          raidEntries: (rTbl && rTbl.entries) || [],
+          deathEntries: (dTbl && dTbl.entries) || [],
+          castEvents: cEvs || []
+        });
+      });
+    }
+
+    return {
+      ok: true,
+      mode: "raid-night",
+      totalTimeMs: overallTotalTimeMs,
+      playerEntries: overallPlayerEntries,
+      raidEntries: overallRaidEntries,
+      abilityMap,
+      perFight
+    };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
+}
+
+async function fetchFightAnalysis(payload) {
+  if (payload && payload.mode === "raid-night") {
+    return fetchRaidNightAnalysis(payload);
+  }
+  const { clientId, clientSecret, reportCode, fightId, sourceId, startTime, endTime } = payload || {};
   try {
     const query = `
       query($code: String!, $fightIDs: [Int], $sourceID: Int, $start: Float, $end: Float) {
@@ -234,6 +344,7 @@ async function fetchFightAnalysis({ clientId, clientSecret, reportCode, fightId,
           report(code: $code) {
             playerTable: table(dataType: Healing, fightIDs: $fightIDs, sourceID: $sourceID)
             raidTable: table(dataType: Healing, fightIDs: $fightIDs)
+            deathTable: table(dataType: Deaths, fightIDs: $fightIDs)
             casts: events(dataType: Casts, fightIDs: $fightIDs, sourceID: $sourceID, startTime: $start, endTime: $end, limit: 1500) {
               data
             }
@@ -266,14 +377,17 @@ async function fetchFightAnalysis({ clientId, clientSecret, reportCode, fightId,
 
     const playerEntries = (rep.playerTable && rep.playerTable.data && rep.playerTable.data.entries) || [];
     const raidEntries = (rep.raidTable && rep.raidTable.data && rep.raidTable.data.entries) || [];
+    const deathEntries = (rep.deathTable && rep.deathTable.data && rep.deathTable.data.entries) || [];
     const totalTimeMs = (rep.playerTable && rep.playerTable.data && rep.playerTable.data.totalTime) || Math.max(1000, (endTime - startTime));
     const castEvents = (rep.casts && rep.casts.data) || [];
 
     return {
       ok: true,
+      mode: "single",
       totalTimeMs,
       playerEntries,
       raidEntries,
+      deathEntries,
       castEvents,
       abilityMap
     };
