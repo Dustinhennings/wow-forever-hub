@@ -17,18 +17,19 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE & PATCH TOP STRIP -->
+    <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE, ADDON & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.10.6</span>
-        <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset & dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
-        <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor & Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
-        <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown & schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
+        <span class="ver-pill" id="appVersionBadge">v1.13.0</span>
+        <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset &amp; dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
+        <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor &amp; Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
+        <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown &amp; schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
         <button class="status-chip-btn" id="xmuteChipBtn" onclick="jumpToTransmutes()" title="Account-wide Profession Cooldowns (Transmutes, Salt Shaker, Mooncloth) — click to view">⚗️ CDs: <strong id="xmuteChipText">Ready</strong></button>
         <button class="status-link" onclick="openSite('https://timesaver.gg/tools/wow-forever/server-status')">● Status</button>
       </div>
       <div class="status-right">
         <span class="status-chip"><span class="save-dot"></span> <span id="saveIndicator">Loaded save.json</span></span>
+        <button class="status-link addon-btn" id="addonStatusBtn" onclick="openAddonSyncModal()" title="Manage WoWForeverHubSync in-game addon, WoW folder &amp; live sync">🧩 Addon</button>
         <button class="status-link patch-btn" onclick="triggerApplyPatch()" title="Apply a downloaded Patch ZIP safely">⬆️ Apply Patch ZIP</button>
         <button class="status-link" onclick="window.wowHub.openAppFolder()">Folder</button>
       </div>
@@ -54,7 +55,7 @@
 
       <button class="bar-btn gold" title="Clip current page (with YouTube timestamp!) to Watchlist (Ctrl+Shift+S)" onclick="triggerClipCurrentPage()">📌 Clip</button>
       <button class="bar-btn" title="Pin current page to left sidebar" onclick="pinCurrentPage()">⭐ Pin</button>
-      <button class="bar-btn green" id="btnAdblock" title="Toggle built-in ad & video-ad blocker" onclick="toggleAdblock()">🛡️ 0</button>
+      <button class="bar-btn green" id="btnAdblock" title="Toggle built-in ad &amp; video-ad blocker" onclick="toggleAdblock()">🛡️ 0</button>
       <button class="bar-btn purple" title="Ask Gemini about the guide or MythicSim page currently open" onclick="askGeminiAboutCurrentPage()">📄 Ask Page</button>
       <button class="bar-btn" id="btnGemini" title="Toggle live Gemini AI side panel (Ctrl+G)" onclick="toggleGemini()">✨ Gemini AI</button>
     </div>
@@ -69,7 +70,7 @@
             <span id="charSwitcherLvlTag" style="color:var(--gold);">Lv 60</span>
           </div>
           <div class="char-switcher-row">
-            <select id="sidebarCharSelect" class="char-select" onchange="switchCharacter(this.value)" title="Switch active character across Character, Route, Raid & Professions"></select>
+            <select id="sidebarCharSelect" class="char-select" onchange="switchCharacter(this.value)" title="Switch active character across Character, Route, Raid &amp; Professions"></select>
             <button type="button" class="char-add-btn" onclick="openAddAltModal()" title="Add a new character / alt">+</button>
           </div>
         </div>
@@ -93,10 +94,10 @@
               <span class="side-item-left"><span>⚔️</span><span class="side-item-label">Raid Prep Hub</span></span>
               <span class="side-badge" id="badge-raid">0/22</span>
             </button>
-        <button class="side-item" id="nav-logs" onclick="switchMode('logs')">
-          <span class="side-item-left"><span>📊</span><span class="side-item-label">Log Analyzer</span></span>
-          <span class="side-badge" id="badge-logs">WCL</span>
-        </button>
+            <button class="side-item" id="nav-logs" onclick="switchMode('logs')">
+              <span class="side-item-left"><span>📊</span><span class="side-item-label">Log Analyzer</span></span>
+              <span class="side-badge" id="badge-logs">WCL</span>
+            </button>
             <button class="side-item" id="nav-professions" onclick="switchMode('professions')">
               <span class="side-item-left"><span>⚗️</span><span class="side-item-label">Professions</span></span>
               <span class="side-badge" id="badge-prof">0/0</span>
@@ -139,12 +140,11 @@
                   <span>1. Sync In-Game Gear &amp; Sets</span>
                   <span class="sim-step-num">AUTO-SYNC</span>
                 </div>
-                <p>Auto-syncs equipped gear, Equipment Manager sets &amp; enchants on <code>/reload</code> or logout. Click <strong>Sync from WoW</strong> anytime to pull immediately.</p>
+                <p>Auto-syncs equipped gear, Equipment Manager sets &amp; enchants on logout or <code>/reload</code>. Manage the addon anytime via <strong>🧩 Addon</strong> in the top bar.</p>
                 <div class="sim-step-actions">
-                  <button class="bar-btn green" onclick="syncFromWowNowUI()" title="Pull latest gear, Equipment Manager sets, enchants, gold, Reals & cooldowns from WoW">🔄 Sync from WoW</button>
-                  <button class="bar-btn gold" onclick="installWowSyncAddonUI()" title="Install or update WoWForeverHubSync v2.2.4 into _forever_\Interface\AddOns">🧩 Update Addon</button>
+                  <button class="bar-btn green" onclick="syncFromWowNowUI()" title="Pull latest gear, Equipment Manager sets, enchants, gold, Reals &amp; cooldowns from WoW">🔄 Sync from WoW</button>
                   <button class="bar-btn accent" onclick="openImportModal()">📥 Paste /msim or /hub</button>
-                  <button class="bar-btn" id="btnResolveAll" onclick="resolveAllCharacterItems(false, true)" title="Force-refresh live WoW: Forever names, ilvls & stats (picks up raid item buffs!)">🔄 Refresh Stats</button>
+                  <button class="bar-btn" id="btnResolveAll" onclick="resolveAllCharacterItems(false, true)" title="Force-refresh live WoW: Forever names, ilvls &amp; stats (picks up raid item buffs!)">🔄 Refresh Stats</button>
                 </div>
               </div>
 
@@ -156,7 +156,7 @@
                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 6px;">
                   <select id="simGearSetSelect" class="set-role-select" onchange="onSimGearSetChange(this.value)" title="Gear Set to export to MythicSim"></select>
                   <select id="simTalentSpecSelect" class="set-role-select" title="Talent Spec to export to MythicSim (works even while herbing in off-spec!)"></select>
-                  <button type="button" class="mini-btn" onclick="openTalentSpecsModal()" title="Set or paste Holy & Shadow talent strings directly">✏️ Specs</button>
+                  <button type="button" class="mini-btn" onclick="openTalentSpecsModal()" title="Set or paste Holy &amp; Shadow talent strings directly">✏️ Specs</button>
                 </div>
                 <div class="sim-step-actions">
                   <button class="bar-btn gold" onclick="launchMythicSimWithCopy()">📊 Launch MythicSim (Auto-Copy)</button>
@@ -237,20 +237,13 @@
               </div>
             </div>
 
-            <!-- ALCHEMY TRANSMUTE COOLDOWN TRACKER & LIVE WOW SYNC -->
+            <!-- ALCHEMY TRANSMUTE COOLDOWN TRACKER -->
             <div class="card" id="transmuteCard">
               <div class="card-head">
-                <h2>⚗️ Alchemy Transmute Cooldowns &amp; Live WoW Sync <span class="tag accent">Shared Greater CD vs. 1h Lesser CD</span></h2>
-                <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
-                  <button class="mini-btn" onclick="pickWowFolderUI()" title="Point to your World of Warcraft\_forever_ folder for auto-sync">📁 Set WoW Folder</button>
-                  <button class="mini-btn gold" onclick="installWowSyncAddonUI()" title="Install tiny WoWForeverHubSync companion addon into _forever_\Interface\AddOns">🧩 Install Sync Addon</button>
-                  <button class="mini-btn accent" onclick="syncFromWowNowUI()" title="Read latest Transmute CDs, Gold & Reals from WoW SavedVariables">🔄 Sync from WoW</button>
-                </div>
+                <h2>⚗️ Alchemy Transmute Cooldowns <span class="tag accent">Shared Greater CD vs. 1h Lesser CD</span></h2>
+                <button class="mini-btn accent" onclick="syncFromWowNowUI()" title="Read latest Transmute CDs, Gold &amp; Reals from WoW SavedVariables">🔄 Sync from WoW</button>
               </div>
               <div class="card-body">
-                <div id="wowSyncBanner" style="padding:8px 11px;border-radius:7px;background:#0b0e16;border:1px solid var(--border);font-size:11.5px;color:var(--muted);margin-bottom:11px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">
-                  <span id="wowSyncStatusText"><strong>Auto-Sync from WoW:</strong> Click <strong>Set WoW Folder</strong> → <strong>Install Sync Addon</strong> to auto-pull live Legionite/Arcanite CDs, Gold &amp; Reals on <code>/reload</code> (or type <code>/hub</code> in-game and paste into <strong>📥 Paste /msim or /hub</strong>).</span>
-                </div>
                 <div class="xmute-grid">
                   <div class="xmute-box" id="greaterXmuteBox">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -260,7 +253,7 @@
                     <div class="xmute-timer" id="greaterXmuteTimer">READY NOW</div>
                     <div style="font-size:11.5px;color:var(--muted);" id="greaterXmuteSub">Legionite Bar (47h), Arcanite Bar (47h) &amp; Undeath→Water (23h) share this cooldown in WoW: Forever.</div>
                     <details class="xmute-manual-details">
-                      <summary>▸ Manual Override Controls (if not using /reload auto-sync)</summary>
+                      <summary>▸ Manual Override Controls (if not using auto-sync)</summary>
                       <div style="display:flex;flex-wrap:wrap;gap:6px;">
                         <button class="mini-btn purple" onclick="startGreaterXmute('Legionite Bar', 47)">Used Legionite (47h)</button>
                         <button class="mini-btn gold" onclick="startGreaterXmute('Arcanite Bar', 47)">Used Arcanite (47h)</button>
@@ -298,8 +291,7 @@
           </div>
         </section>
 
-
-        <!-- LOCAL PANEL 1A: ROSTER & ALT LEVELING HUB (v1.8.0) -->
+        <!-- LOCAL PANEL 1A: ROSTER & ALT LEVELING HUB -->
         <section class="local-panel" id="panel-roster">
           <div class="panel-inner">
             <div class="kpi-row">
@@ -327,15 +319,14 @@
 
             <div class="card">
               <div class="card-head">
-                <h2>👥 Account Roster &amp; Offline Rested XP Estimator <span class="tag accent">WoWForeverHubSync v2.1</span></h2>
+                <h2>👥 Account Roster &amp; Offline Rested XP Estimator <span class="tag accent">Live Auto-Sync</span></h2>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                   <button class="bar-btn green" onclick="openAddAltModal()">+ Add Alt</button>
-                  <button class="bar-btn gold" onclick="installWowSyncAddonUI()" title="Install/Update WoWForeverHubSync v2.1.0 for multi-character XP, Rested XP, Salt Shaker & Mooncloth sync">🧩 Update Addon v2.1</button>
                   <button class="bar-btn accent" onclick="syncFromWowNowUI()" title="Pull all synced characters from WoW SavedVariables">🔄 Sync Roster</button>
                 </div>
               </div>
               <div class="card-body" style="padding:10px 14px;font-size:11.8px;color:var(--muted);border-bottom:1px solid var(--border);background:#0c101a;">
-                <strong style="color:#cbd5e1;">Live Rested XP Math:</strong> Logging out in an inn/city banks <strong>5% of a level per 8h</strong> up to <strong>150%</strong> (or <strong>180%</strong> with <strong>5/5 Well Rested</strong> Legacy points). Update the addon once, then log into any alt &amp; <code>/reload</code> or log out to auto-add them here!
+                <strong style="color:#cbd5e1;">Live Rested XP Math:</strong> Logging out in an inn/city banks <strong>5% of a level per 8h</strong> up to <strong>150%</strong> (or <strong>180%</strong> with <strong>5/5 Well Rested</strong> Legacy points). Characters auto-sync whenever you log out or <code>/reload</code> — manage the addon anytime via <strong>🧩 Addon</strong> in the top bar.
               </div>
               <table>
                 <thead>
@@ -397,7 +388,7 @@
                   </div>
                   <button class="bar-btn green" onclick="pullRouteFromMythicSimTab()" title="Pull Droptimizer OR Best Enchants results directly from your open MythicSim tab">⚡ Pull from MythicSim</button>
                   <button class="bar-btn" onclick="auditMissingEnchantsToRouteUI()" title="Scan your equipped gear for unenchanted slots and add verified WoW: Forever Phase 1 enchants">✨ Audit Enchants</button>
-                  <button class="bar-btn gold" onclick="syncRouteWithGearUI()" title="Scan your equipped gear & bags and auto-check anything you now own">🔄 Sync w/ Gear</button>
+                  <button class="bar-btn gold" onclick="syncRouteWithGearUI()" title="Scan your equipped gear &amp; bags and auto-check anything you now own">🔄 Sync w/ Gear</button>
                   <div class="route-more-wrap">
                     <button class="bar-btn" id="btnRouteMore" onclick="toggleRouteMoreMenu(event)">⚙️ More ▾</button>
                     <div class="route-more-menu" id="routeMoreMenu">
@@ -454,7 +445,6 @@
               <button class="mini-btn gold" onclick="openSite('https://www.curseforge.com/wow/addons/pawn-forever-companion')">CurseForge ↗</button>
             </div>
 
-
             <!-- Collapsible Full AI Breakdown -->
             <div class="card" id="routeRawNotesCard" style="display:none;">
               <div class="card-head">
@@ -510,7 +500,7 @@
                 </div>
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
                   <button class="bar-btn gold" onclick="quickCopyActiveRaid()" title="Copy all visible bosses in this raid to clipboard (Discord format)">📋 Copy All Bosses</button>
-                  <button class="bar-btn accent" onclick="openRaidExportModal(null)" title="Open Raid Strat Exporter (Discord, WoW /raid chat lines, TL;DR & filters)">📤 Export Raid Strats...</button>
+                  <button class="bar-btn accent" onclick="openRaidExportModal(null)" title="Open Raid Strat Exporter (Discord, WoW /raid chat lines, TL;DR &amp; filters)">📤 Export Raid Strats...</button>
                 </div>
               </div>
               <div class="boss-grid" id="bossGrid"></div>
@@ -568,9 +558,9 @@
                   <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                     <button class="mini-btn green" onclick="jumpToHerbCalc()">🌿 Raid Herb Calculator</button>
                     <div class="pill-tabs">
-                    <button class="pill-tab active" onclick="setConsumeFilter('all', this)">All</button>
-                    <button class="pill-tab holy" onclick="setConsumeFilter('holy', this)">Holy Main</button>
-                    <button class="pill-tab shadow" onclick="setConsumeFilter('shadow', this)">Shadow Off</button>
+                      <button class="pill-tab active" onclick="setConsumeFilter('all', this)">All</button>
+                      <button class="pill-tab holy" onclick="setConsumeFilter('holy', this)">Holy Main</button>
+                      <button class="pill-tab shadow" onclick="setConsumeFilter('shadow', this)">Shadow Off</button>
                     </div>
                   </div>
                 </div>
@@ -585,15 +575,14 @@
           </div>
         </section>
 
-
-        <!-- LOCAL PANEL 2B: PROFESSIONS & RECIPE TRACKER (v1.6.0) -->
+        <!-- LOCAL PANEL 2B: PROFESSIONS & RECIPE TRACKER -->
         <section class="local-panel" id="panel-professions">
           <div class="panel-inner">
             <div class="kpi-row">
               <div class="kpi">
                 <div class="kpi-label">Alchemy Progress</div>
                 <div class="kpi-val" id="profKnownVal" style="color:var(--green);">0 / 0</div>
-                <div class="kpi-sub" id="profKnownSub">Open Alchemy in-game + /reload or /hub to auto-sync</div>
+                <div class="kpi-sub" id="profKnownSub">Open Alchemy in-game once to auto-sync recipes</div>
               </div>
               <div class="kpi">
                 <div class="kpi-label">Merchant's Favor Needed</div>
@@ -604,13 +593,6 @@
                 <div class="kpi-label">Wishlisted Recipes</div>
                 <div class="kpi-val" id="profWishVal" style="color:var(--accent);">0</div>
                 <div class="kpi-sub" id="profWishSub">Click ★ on any recipe to plan your next unlock</div>
-              </div>
-              <div class="kpi">
-                <div class="kpi-label">Live Addon Sync (v1.1.0)</div>
-                <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px;">
-                  <button class="mini-btn gold" onclick="installWowSyncAddonUI()" title="Install or update WoWForeverHubSync v1.1.0 (syncs Known Recipes + Raid Lockouts!)">🧩 Update Addon</button>
-                  <button class="mini-btn accent" onclick="syncFromWowNowUI()" title="Pull latest known recipes, transmutes & raid lockouts from WoW">🔄 Sync WoW</button>
-                </div>
               </div>
             </div>
 
@@ -644,6 +626,7 @@
               <div class="card-head">
                 <h2>⚗️ WoW: Forever Alchemy Recipe Tracker <span class="tag green" id="profFilterCountTag">0 shown</span></h2>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                  <button class="mini-btn green" onclick="syncFromWowNowUI()" title="Pull latest known recipes, transmutes &amp; raid lockouts from WoW">🔄 Sync WoW</button>
                   <button class="mini-btn purple" id="btnLinkProfTooltips" onclick="linkProfRecipesTooltipsUI()" title="Resolve live Wowhead Forever item IDs for mouseover tooltips">📘 Link Tooltips</button>
                   <button class="mini-btn gold" onclick="copySimple('/way Redridge Mountains 10.8 72.4 Nina Surefire', 'Copied Nina Surefire /way!')">📍 Nina Surefire /way</button>
                   <button class="mini-btn accent" onclick="openSite('https://www.wowhead.com/forever/items/recipes/alchemy')">📘 Wowhead Alchemy ↗</button>
@@ -824,87 +807,87 @@
             </div>
           </div>
         </section>
-      
-      <!-- LOCAL PANEL: WARCRAFT LOGS FOREVER ANALYZER (v1.11.0) -->
-      <section class="local-panel" id="panel-logs">
-        <div class="panel-inner">
-          <div class="wcl-top-grid">
-            <div class="card">
-              <div class="card-head">
-                <h2>📊 Warcraft Logs Forever Analyzer <span class="tag gold" id="wclAuthBadge">API Keys Needed</span></h2>
-                <button class="mini-btn accent" onclick="wclFetchCharacterReports()">🔄 Fetch My Logs</button>
-              </div>
-              <div class="card-body">
-                <div class="wcl-input-row">
-                  <input type="text" id="wclReportUrlInput" style="flex:1;min-width:220px;" placeholder="Paste https://forever.warcraftlogs.com/reports/... or report code" />
-                  <button class="bar-btn green" onclick="wclLoadReport()">Load Report</button>
-                </div>
-                <div class="wcl-recent-list" id="wclRecentReportsMount"></div>
-                <div id="wclStatusMsg" class="wcl-status-msg" style="display:none;"></div>
-              </div>
-            </div>
 
-            <div class="card">
-              <div class="card-head">
-                <h2>🔑 WCL API Settings <span class="tag muted">Local save.json only</span></h2>
-                <button class="mini-btn green" onclick="wclTestConnection()">Test API</button>
+        <!-- LOCAL PANEL: WARCRAFT LOGS FOREVER ANALYZER (v1.11.0) -->
+        <section class="local-panel" id="panel-logs">
+          <div class="panel-inner">
+            <div class="wcl-top-grid">
+              <div class="card">
+                <div class="card-head">
+                  <h2>📊 Warcraft Logs Forever Analyzer <span class="tag gold" id="wclAuthBadge">API Keys Needed</span></h2>
+                  <button class="mini-btn accent" onclick="wclFetchCharacterReports()">🔄 Fetch My Logs</button>
+                </div>
+                <div class="card-body">
+                  <div class="wcl-input-row">
+                    <input type="text" id="wclReportUrlInput" style="flex:1;min-width:220px;" placeholder="Paste https://forever.warcraftlogs.com/reports/... or report code" />
+                    <button class="bar-btn green" onclick="wclLoadReport()">Load Report</button>
+                  </div>
+                  <div class="wcl-recent-list" id="wclRecentReportsMount"></div>
+                  <div id="wclStatusMsg" class="wcl-status-msg" style="display:none;"></div>
+                </div>
               </div>
-              <div class="card-body">
-                <div class="form-grid">
-                  <div class="field">
-                    <label>Client ID</label>
-                    <input type="text" id="wclClientIdInput" placeholder="WCL Client ID" onchange="wclSaveCredentials()" />
-                  </div>
-                  <div class="field">
-                    <label>Client Secret</label>
-                    <input type="password" id="wclClientSecretInput" placeholder="WCL Client Secret" onchange="wclSaveCredentials()" />
-                  </div>
-                  <div class="field">
-                    <label>Character Name</label>
-                    <input type="text" id="wclCharNameInput" placeholder="Stunna Shadez" onchange="wclSaveCredentials()" />
-                  </div>
-                  <div class="field">
-                    <label>Server / Region</label>
-                    <div style="display:flex;gap:5px;">
-                      <input type="text" id="wclServerInput" style="flex:1;" placeholder="normal" onchange="wclSaveCredentials()" />
-                      <select id="wclRegionSelect" onchange="wclSaveCredentials()">
-                        <option value="US">US</option>
-                        <option value="EU">EU</option>
-                      </select>
+
+              <div class="card">
+                <div class="card-head">
+                  <h2>🔑 WCL API Settings <span class="tag muted">Local save.json only</span></h2>
+                  <button class="mini-btn green" onclick="wclTestConnection()">Test API</button>
+                </div>
+                <div class="card-body">
+                  <div class="form-grid">
+                    <div class="field">
+                      <label>Client ID</label>
+                      <input type="text" id="wclClientIdInput" placeholder="WCL Client ID" onchange="wclSaveCredentials()" />
+                    </div>
+                    <div class="field">
+                      <label>Client Secret</label>
+                      <input type="password" id="wclClientSecretInput" placeholder="WCL Client Secret" onchange="wclSaveCredentials()" />
+                    </div>
+                    <div class="field">
+                      <label>Character Name</label>
+                      <input type="text" id="wclCharNameInput" placeholder="Stunna Shadez" onchange="wclSaveCredentials()" />
+                    </div>
+                    <div class="field">
+                      <label>Server / Region</label>
+                      <div style="display:flex;gap:5px;">
+                        <input type="text" id="wclServerInput" style="flex:1;" placeholder="normal" onchange="wclSaveCredentials()" />
+                        <select id="wclRegionSelect" onchange="wclSaveCredentials()">
+                          <option value="US">US</option>
+                          <option value="EU">EU</option>
+                        </select>
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <div class="card" id="wclReportControls" style="display:none;">
-            <div class="card-head">
-              <h2>⚔️ Boss &amp; Player Selection</h2>
-              <label style="font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-                <input type="checkbox" onchange="wclToggleIncludeTrash(this.checked)" /> Include Trash
-              </label>
-            </div>
-            <div class="card-body">
-              <div class="wcl-input-row">
-                <select id="wclFightSelect" style="flex:1;min-width:220px;" onchange="wclRunFightAnalysis()"></select>
-                <select id="wclPlayerSelect" style="min-width:200px;" onchange="wclRunFightAnalysis()"></select>
-                <button class="bar-btn accent" onclick="wclRunFightAnalysis()">Analyze Pull</button>
+            <div class="card" id="wclReportControls" style="display:none;">
+              <div class="card-head">
+                <h2>⚔️ Boss &amp; Player Selection</h2>
+                <label style="font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                  <input type="checkbox" onchange="wclToggleIncludeTrash(this.checked)" /> Include Trash
+                </label>
+              </div>
+              <div class="card-body">
+                <div class="wcl-input-row">
+                  <select id="wclFightSelect" style="flex:1;min-width:220px;" onchange="wclRunFightAnalysis()"></select>
+                  <select id="wclPlayerSelect" style="min-width:200px;" onchange="wclRunFightAnalysis()"></select>
+                  <button class="bar-btn accent" onclick="wclRunFightAnalysis()">Analyze Pull</button>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div id="wclResultsMount"></div>
-        </div>
-      </section>
-</main>
+            <div id="wclResultsMount"></div>
+          </div>
+        </section>
+      </main>
 
       <!-- RIGHT SLIDE-OUT GEMINI AI DRAWER -->
       <aside class="gemini-drawer" id="geminiDrawer">
         <div class="gemini-header">
           <span>✨ Gemini AI</span>
           <div class="gemini-controls">
-            <button class="mini-btn purple" onclick="openGearReviewModal()" title="AI Gear Review & Upgrade Presets">🧠 Gear</button>
+            <button class="mini-btn purple" onclick="openGearReviewModal()" title="AI Gear Review &amp; Upgrade Presets">🧠 Gear</button>
             <button class="mini-btn accent" onclick="askGeminiAboutCurrentPage()" title="Ask about the currently open website/guide">📄 Page</button>
             <button class="mini-btn green" onclick="captureRouteFromGemini()" title="Save Gemini's latest Droptimizer / Upgrade Route reply directly into your Upgrade Route tab">💾 Route</button>
             <button class="mini-btn" id="btnPinGemini" onclick="togglePinGeminiThread()" title="Pin this ongoing Gemini thread so the app always reopens it">📌 Pin</button>
@@ -919,6 +902,54 @@
         </div>
         <div id="geminiViewport"></div>
       </aside>
+    </div>
+  </div>
+
+  <!-- MODAL: CENTRALIZED WOW SYNC & ADDON MANAGER (v1.13.0) -->
+  <div class="modal-backdrop" id="addonSyncModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>🧩 WoW Sync &amp; Addon Manager <span class="tag accent" id="addonModalStatusTag" style="margin-left:6px;">Checking...</span></h3>
+        <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="addon-modal-banner" id="addonModalBanner">
+          Checking bundled and installed <code>WoWForeverHubSync</code> versions...
+        </div>
+
+        <div class="addon-meta-grid">
+          <div class="addon-meta-card">
+            <span class="addon-meta-label">Bundled in Hub</span>
+            <span class="addon-meta-val" id="addonModalBundledVer" style="color:var(--accent);">--</span>
+          </div>
+          <div class="addon-meta-card">
+            <span class="addon-meta-label">Installed in WoW</span>
+            <span class="addon-meta-val" id="addonModalInstalledVer">--</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Linked WoW _forever_ Folder</label>
+          <div class="addon-folder-row">
+            <span class="addon-path-code" id="addonModalWowDir">Not linked yet</span>
+            <button type="button" class="mini-btn accent" onclick="pickWowFolderUI()">📁 Set WoW Folder</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>SavedVariables Auto-Sync</label>
+          <div style="font-size:12px;color:var(--muted);" id="addonModalSavedVars">Checking...</div>
+        </div>
+
+        <div style="font-size:11.5px;color:var(--muted);line-height:1.45;">
+          Tip: After installing or updating the addon, restart WoW (or run <code>/reload</code> once). Type <code>/hub status</code> in-game anytime to verify live level, XP, gold &amp; gear in chat.
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="bar-btn accent" style="margin-right:auto;" onclick="syncFromWowNowUI()">🔄 Sync from WoW Now</button>
+        <button type="button" class="bar-btn gold" id="addonModalInstallBtn" onclick="installWowSyncAddonUI()">🧩 Install / Update Sync Addon</button>
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Close</button>
+      </div>
     </div>
   </div>
 
@@ -1295,7 +1326,7 @@
               <input type="number" id="xmuteMinsInput" min="0" max="59" value="0" required />
             </div>
           </div>
-          <div style="font-size:11.5px;color:var(--muted);">Tip: Check your Alchemy spell tooltip in-game (e.g. "1d 14h" = 38 hours) and enter it here — or install the <strong>WoWForeverHubSync</strong> addon above to pull exact seconds automatically!</div>
+          <div style="font-size:11.5px;color:var(--muted);">Tip: Check your Alchemy spell tooltip in-game (e.g. "1d 14h" = 38 hours) and enter it here — or install <strong>WoWForeverHubSync</strong> via <strong>🧩 Addon</strong> in the top bar to pull exact seconds automatically!</div>
         </div>
         <div class="modal-foot">
           <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
@@ -1462,8 +1493,7 @@
     </div>
   </div>
 
-
-  <!-- MODAL: ADD NEW CHARACTER / ALT (v1.8.0) -->
+  <!-- MODAL: ADD NEW CHARACTER / ALT -->
   <div class="modal-backdrop" id="addAltModal">
     <div class="modal">
       <div class="modal-head">
@@ -1509,7 +1539,7 @@
             <label>Planned Professions (Optional)</label>
             <input type="text" id="altProfsInput" placeholder="e.g. Tailoring (Mooncloth) / Alchemy (Transmute)" />
           </div>
-          <div style="font-size:11.5px;color:var(--muted);">Tip: Once you install <strong>WoWForeverHubSync v2.1</strong>, logging into any alt and typing <code>/reload</code> also adds and updates them automatically!</div>
+          <div style="font-size:11.5px;color:var(--muted);">Tip: With <strong>WoWForeverHubSync</strong> installed (via <strong>🧩 Addon</strong> in the top bar), logging into any alt and logging out or typing <code>/reload</code> adds and updates them automatically!</div>
         </div>
         <div class="modal-foot">
           <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
@@ -1519,8 +1549,7 @@
     </div>
   </div>
 
-  
-  <!-- MODAL: EDIT HOLY & SHADOW TALENT STRINGS (v1.10.2) -->
+  <!-- MODAL: EDIT HOLY & SHADOW TALENT STRINGS -->
   <div class="modal-backdrop" id="talentSpecsModal">
     <div class="modal">
       <div class="modal-head">
@@ -1543,7 +1572,7 @@
         </div>
         <div class="modal-foot">
           <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
-          <button type="submit" class="bar-btn green">Save Talent Specs</button>
+          <button type="submit" class="bar-btn green">Save Talent Strings</button>
         </div>
       </form>
     </div>
@@ -1551,6 +1580,7 @@
 
   <div class="toast" id="toast"></div>
   <script src="app.js"></script>
-<script src="wcl-analyzer.js"></script>
+  <script src="wcl-analyzer.js"></script>
+  <script src="addon-hub.js"></script>
 </body>
 </html>

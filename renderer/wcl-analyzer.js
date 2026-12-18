@@ -103,7 +103,13 @@
 
   function updateVersionBadge() {
     const badge = document.getElementById("appVersionBadge");
-    if (badge) badge.textContent = "v" + WCL_VERSION;
+    if (!badge) return;
+    const cur = (badge.textContent || "").trim().replace(/^v/i, "");
+    if (typeof pickHigherVersion === "function") {
+      badge.textContent = "v" + pickHigherVersion(cur, WCL_VERSION);
+    } else if (!cur) {
+      badge.textContent = "v" + WCL_VERSION;
+    }
   }
 
   // Hook switchMode cleanly without modifying app.js
@@ -588,7 +594,6 @@
     const totalDurationSec = Math.max(1, fightResults.reduce((s, r) => s + r.durationSec, 0));
     const totalDurationMin = totalDurationSec / 60;
 
-    // Overall spell breakdown from aggregated playerEntries
     const spells = (raw.playerEntries || []).map(e => {
       const total = Number(e.total || 0);
       const overheal = Number(e.overheal || 0);
@@ -636,7 +641,6 @@
     raidHealers.forEach(h => { h.sharePct = raidTotal > 0 ? (h.total / raidTotal) * 100 : 0; });
     const myRank = raidHealers.findIndex(h => h.id === player.id) + 1;
 
-    // Aggregate cast diagnostics across all pulls
     let litanyTriggered = 0;
     let litanyEligible = 0;
     const aggRepeats = {};
@@ -975,7 +979,6 @@
       return lines.join("\n");
     }
 
-    // Single Fight Markdown
     const lines = [
       `WoW: Forever Holy Priest Log Audit — ${a.player.name}`,
       `Report Code: ${a.report.code} (already extracted via WCL API — analyze the stats below directly without browsing any URL)`,

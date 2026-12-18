@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld("wowHub", {
 
   // Live WoW: Forever SavedVariables Sync & Companion Addon Installer
   pickWowFolder: () => ipcRenderer.invoke("wow:pick-folder"),
+  getAddonStatus: (wowDir) => ipcRenderer.invoke("wow:addon-status", wowDir),
   installSyncAddon: (wowDir) => ipcRenderer.invoke("wow:install-addon", wowDir),
   syncFromWow: (wowDir) => ipcRenderer.invoke("wow:sync-now", wowDir),
   startWowWatcher: (wowDir) => ipcRenderer.invoke("wow:watch-start", wowDir),

@@ -15,7 +15,7 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.11.0";
+const APP_VERSION = "1.13.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -882,8 +882,14 @@ function findPatchRoot(dir) {
   const hasAppFile = (d) =>
     fs.existsSync(path.join(d, "main.js")) ||
     fs.existsSync(path.join(d, "preload.js")) ||
+    fs.existsSync(path.join(d, "wcl-api.js")) ||
     fs.existsSync(path.join(d, "renderer", "index.html")) ||
-    fs.existsSync(path.join(d, "renderer", "app.js"));
+    fs.existsSync(path.join(d, "renderer", "app.js")) ||
+    fs.existsSync(path.join(d, "renderer", "styles.css")) ||
+    fs.existsSync(path.join(d, "renderer", "wcl-analyzer.js")) ||
+    fs.existsSync(path.join(d, "renderer", "addon-hub.js")) ||
+    fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync.lua")) ||
+    fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync.toc"));
 
   if (hasAppFile(dir)) return dir;
   const entries = fs.readdirSync(dir, { withFileTypes: true }).filter(e => !e.name.startsWith("__MACOSX"));
@@ -942,7 +948,7 @@ async function handleApplyPatchZip() {
       if (!patchRoot) {
         return {
           ok: false,
-          error: "That ZIP doesn't contain WoW Forever Hub app files (expected main.js, preload.js, or renderer/)."
+          error: "That ZIP doesn't contain WoW Forever Hub app or addon files (expected main.js, preload.js, renderer/, or addon/)."
         };
       }
 
@@ -950,7 +956,7 @@ async function handleApplyPatchZip() {
       const backupDir = path.join(APP_DIR, ".backups", `pre-patch-${stamp}`);
       const updatedFiles = copySafePatchTree(patchRoot, APP_DIR, backupDir);
       if (!updatedFiles.length) {
-        return { ok: false, error: "No patchable app files were found in that ZIP." };
+        return { ok: false, error: "No patchable app or addon files were found in that ZIP." };
       }
       return { ok: true, updatedFiles, backupDir };
     } finally {
@@ -967,7 +973,11 @@ async function handleApplyPatchZip() {
 // ==============================================================================
 // IPC Handlers
 // ==============================================================================
-ipcMain.handle("app:info", () => ({ version: APP_VERSION, dir: APP_DIR }));
+ipcMain.handle("app:info", () => ({
+  version: APP_VERSION,
+  dir: APP_DIR,
+  addonVersion: readTocVersion(path.join(APP_DIR, "addon", "WoWForeverHubSync", "WoWForeverHubSync.toc"))
+}));
 ipcMain.handle("app:apply-patch", () => handleApplyPatchZip());
 ipcMain.handle("app:relaunch", () => {
   app.relaunch();
@@ -1005,7 +1015,6 @@ ipcMain.handle("items:enrich-route", async (_e, items) => {
   const enriched = await enrichRouteItemsForever(items || []);
   return { ok: true, items: enriched };
 });
-
 
 // Persistent Multi-Tab IPC
 ipcMain.handle("web:select-tab", (_e, opts) => createOrSelectTab(opts || {}));
@@ -1083,9 +1092,7 @@ ipcMain.handle("web:clip-current", async () => {
   return { url, title, note: extraNote };
 });
 
-
 // Direct 1-Click MythicSim Droptimizer Pull (v1.6.2 — strict single-row boundary + Wowhead/name slot resolution + clean source extraction)
-
 function fetchTextUrl(urlStr, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
     const req = https.get(
@@ -1345,7 +1352,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
       function inferCategory(sourceStr, itemStr, badgeHint) {
         const b = String(badgeHint || '').toLowerCase();
         const s = ((sourceStr || '') + ' ' + (itemStr || '')).toLowerCase();
-        // Tier 0.5 (Virtuous / Dungeon Set 2) is a quest chain, never Pix Xizzix
         if (/\\bvirtuous\\b|dungeon set|t0\\.5|tier 0\\.5|deliana|mokvar/i.test(s)) return 'Quest';
         if (/pix xizzix|undermine real|real vendor|booty bay/i.test(s)) return 'Pix Xizzix';
         if (b === 'raid' || /hyjal|barrow deeps|onyxia|raid|chillhowl|tangleclaw|khalith|well of sorrow|amethrax|bandalar|gloomlurker|gharalis|kathris|anara|minderel|stillwind|ancient of decay|time-lost|sylvestris|council of thorns|nythus|wild king/i.test(s)) return 'Raid';
@@ -1362,7 +1368,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         return s;
       }
 
-      // Walk up from a single item row to find its enclosing MythicSim Source Card (works on <div> cards too!)
       function findCardHeaderInfo(rowEl) {
         let cur = rowEl ? rowEl.parentElement : null;
         for (let depth = 0; depth < 6 && cur && cur !== root; depth++) {
@@ -1372,7 +1377,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
             .filter(Boolean);
           if (allTextLines.length >= 2) {
             const firstLine = allTextLines[0];
-            // Check if first 1-2 lines look like a MythicSim card header (e.g. "Pix Xizzix Vendor" or "Hyjal Summit Raid")
             const badgeMatch = (firstLine + ' ' + (allTextLines[1] || '')).match(/\\b(Vendor|Raid|Dungeon|Quest|Crafted|Reputation|PvP|World Boss|World)\\b/i);
             const hasSimCount = allTextLines.slice(0, 4).some(l => /\\d+\\s+simmed|Best\\s*[·•]/i.test(l));
             if (badgeMatch || hasSimCount) {
@@ -1385,7 +1389,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
           }
           cur = cur.parentElement;
         }
-        // Fallback: closest <details> or <section>
         const grp = rowEl && rowEl.closest('details, section, .group, .source-group');
         if (grp) {
           const hdr = grp.querySelector('summary, h2, h3, h4');
@@ -1494,7 +1497,7 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         });
       }
 
-      // Strategy B: Best Enchants detection (if page is showing Best Enchants or no Droptimizer gear rows found)
+      // Strategy B: Best Enchants detection
       const isEnchPage = /best enchants/i.test(fullText.slice(0, 1200));
       const enchantItems = [];
       if (items.length === 0 || isEnchPage) {
@@ -1568,7 +1571,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
       };
     }
 
-    // Enrich missing slots, resolve missing Forever item IDs, and force-verify Classic Data items against WoW: Forever (dataEnv=16)
     if (data.mode !== "enchants") await enrichRouteItemsForever(data.items);
 
     return { ...data, url, title };
@@ -1943,6 +1945,30 @@ function normalizeWowForeverDir(pickedPath) {
   return pickedPath;
 }
 
+function readTocVersion(tocPath) {
+  try {
+    if (!tocPath || !fs.existsSync(tocPath)) return "";
+    const raw = fs.readFileSync(tocPath, "utf-8");
+    const m = raw.match(/^\s*##\s*Version:\s*([^\r\n]+)/im);
+    return m ? m[1].trim().replace(/^v/i, "") : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function compareSemver(a, b) {
+  const pa = String(a || "").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
 function findLatestSyncLuaFile(wowDir) {
   const acctRoot = path.join(wowDir, "WTF", "Account");
   if (!fs.existsSync(acctRoot)) return null;
@@ -1965,6 +1991,43 @@ function findLatestSyncLuaFile(wowDir) {
   return newestFile;
 }
 
+function getCompanionAddonStatus(wowDir) {
+  const dir = normalizeWowForeverDir(wowDir || watchedWowDir || detectDefaultWowForeverDir());
+  const hasWowDir = !!(dir && fs.existsSync(dir));
+  const bundledToc = path.join(APP_DIR, "addon", "WoWForeverHubSync", "WoWForeverHubSync.toc");
+  const bundledVersion = readTocVersion(bundledToc);
+  const installedToc = hasWowDir
+    ? path.join(dir, "Interface", "AddOns", "WoWForeverHubSync", "WoWForeverHubSync.toc")
+    : "";
+  const installed = !!(installedToc && fs.existsSync(installedToc));
+  const installedVersion = installed ? readTocVersion(installedToc) : "";
+  const savedVars = hasWowDir ? findLatestSyncLuaFile(dir) : null;
+
+  let status = "no-folder";
+  if (hasWowDir) {
+    if (!installed) {
+      status = "not-installed";
+    } else if (bundledVersion && (!installedVersion || compareSemver(bundledVersion, installedVersion) > 0)) {
+      status = "update-available";
+    } else {
+      status = "up-to-date";
+    }
+  }
+
+  return {
+    ok: true,
+    wowDir: hasWowDir ? dir : "",
+    hasWowDir,
+    bundledVersion,
+    installed,
+    installedVersion,
+    needsUpdate: status === "update-available" || status === "not-installed",
+    status,
+    hasSavedVars: !!savedVars,
+    savedVarsMtimeMs: savedVars ? savedVars.mtimeMs : 0
+  };
+}
+
 function parseHubSyncLuaFile(filePath) {
   const raw = fs.readFileSync(filePath, "utf-8");
   const m = raw.match(/\["json"\]\s*=\s*"((?:\\.|[^"\\])*)"/);
@@ -1976,20 +2039,20 @@ function parseHubSyncLuaFile(filePath) {
 function readWowSyncNow(wowDir) {
   const dir = normalizeWowForeverDir(wowDir || watchedWowDir || detectDefaultWowForeverDir());
   if (!dir || !fs.existsSync(dir)) {
-    return { ok: false, error: "WoW _forever_ folder not set yet. Click 'Set WoW Folder' first." };
+    return { ok: false, error: "WoW _forever_ folder not set yet. Click '🧩 Addon' in the top bar to link it." };
   }
   const found = findLatestSyncLuaFile(dir);
   if (!found) {
     return {
       ok: false,
       wowDir: dir,
-      error: "WoWForeverHubSync.lua not found yet — install the companion addon, log in, open Alchemy once, and type /reload!"
+      error: "WoWForeverHubSync.lua not found yet — install the companion addon via 🧩 Addon, log in, and log out or type /reload!"
     };
   }
   try {
     const data = parseHubSyncLuaFile(found.path);
     if (!data) {
-      return { ok: false, wowDir: dir, error: "Sync file exists but has no snapshot yet — type /reload in WoW." };
+      return { ok: false, wowDir: dir, error: "Sync file exists but has no snapshot yet — log out or type /reload in WoW." };
     }
     lastSyncMtimeMs = found.mtimeMs;
     return { ok: true, wowDir: dir, filePath: found.path, mtimeMs: found.mtimeMs, data };
@@ -2039,7 +2102,8 @@ function installCompanionAddonToWow(wowDir) {
     fs.copyFileSync(path.join(srcAddonDir, fn), path.join(dstAddonDir, fn));
   }
   startWowSavedVarsWatcher(dir);
-  return { ok: true, wowDir: dir, installedPath: dstAddonDir };
+  const status = getCompanionAddonStatus(dir);
+  return { ok: true, wowDir: dir, installedPath: dstAddonDir, version: status.bundledVersion || "", status };
 }
 
 ipcMain.handle("wow:pick-folder", async () => {
@@ -2055,17 +2119,17 @@ ipcMain.handle("wow:pick-folder", async () => {
     if (picked.canceled || !picked.filePaths || !picked.filePaths.length) return { canceled: true };
     const norm = normalizeWowForeverDir(picked.filePaths[0]);
     startWowSavedVarsWatcher(norm);
-    return { ok: true, wowDir: norm };
+    return { ok: true, wowDir: norm, status: getCompanionAddonStatus(norm) };
   } finally {
     viewsSuspended = false;
     applyViewBounds();
   }
 });
 
+ipcMain.handle("wow:addon-status", (_e, wowDir) => getCompanionAddonStatus(wowDir));
 ipcMain.handle("wow:install-addon", (_e, wowDir) => installCompanionAddonToWow(wowDir));
 ipcMain.handle("wow:sync-now", (_e, wowDir) => readWowSyncNow(wowDir));
 ipcMain.handle("wow:watch-start", (_e, wowDir) => startWowSavedVarsWatcher(wowDir));
-
 
 // Warcraft Logs Forever v2 API IPC (v1.11.0)
 ipcMain.handle("wcl:test-auth", (_e, creds) => wclApi.testAuth(creds || {}));
