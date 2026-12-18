@@ -1,22 +1,22 @@
--- WoWForeverHubSync v2.3.0 (Interface: 16001 — WoW: Forever)
+-- WoWForeverHubSync v2.4.0 (Interface: 16001 — WoW: Forever)
 -- Zero-manual multi-character & Equipment Manager auto-sync:
---   • Equipped gear + enchants + bag equipment (auto-builds /msim in the Hub)
+--   • Equipped gear + live in-game tooltip enchant names + bag gear
 --   • All Equipment Manager sets keyed by persistent equipmentSetID (rename-safe!)
 --   • Level, XP, Rested XP, Resting status, Zone, Class, Race (combat-safe)
---   • Alchemy Transmutes, LW Salt Shaker, Tailoring Mooncloth, Known Alchemy Recipes
---   • Gold, Tarnished Undermine Reals, and Weekly Raid Lockouts
+--   • Phase 1 Reputations (The Watchers + Argent Dawn, Timbermaw, Cenarion, Thorium, Hydraxian)
+--   • Barrow Deeps Vord'anaar Prison unlock items (5 Corrupted Shards, Intricate Filigree, Brooch of the Wardens)
+--   • Alchemy Transmutes, LW Salt Shaker, Tailoring Mooncloth, Per-Char Alchemy Recipes
+--   • Gold, Tarnished Undermine Reals, Weekly Raid Lockouts + ENCOUNTER_END boss kill log
 --
--- v2.3.0 Logout & Data-Integrity Overhaul:
---   • Hooks Logout(), Quit(), ForceQuit(), ReloadUI(), and C_UI.Reload() BEFORE teardown
---     so instant logouts in inns/capital cities flush exact final level, XP, gold & gear.
---   • Blocks destructive scans on PLAYER_LEAVING_WORLD / PLAYER_LOGOUT (fixes gold=0,
---     xp=0, xpMax=0, isResting=false, bags=[], and empty Equipment Manager items!).
---   • Uses PLAYER_LEVEL_UP arg1 immediately so leveling right before logout never lags.
---   • Fixes Warrior/alt spec labels defaulting to "Holy" and stops global Alchemy recipes
---     from leaking onto non-Alchemist alts.
+-- v2.4.0 New Features:
+--   • Reads real green enchant names directly from live WoW tooltips (C_TooltipInfo + hidden
+--     GameTooltip fallback) so custom WoW: Forever enchants (like #8492 / #8737) never show as raw IDs.
+--   • Scans Phase 1 reputations including The Watchers + auto-checks Brooch of the Wardens & Shards.
+--   • Tracks boss kills via ENCOUNTER_END stamped with the current US Tuesday 15:00 UTC reset,
+--     and exports resetAt timestamps on raidLockouts so weekly clears auto-reset every Tuesday.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.3.0"
+local ADDON_VERSION = "2.4.0"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -25,10 +25,9 @@ local MOONCLOTH_SPELL_ID = 18560
 
 local GEAR_SLOT_IDS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18 }
 
--- Known Alchemy Transmute spell IDs in WoW: Forever
 local GREATER_TRANSMUTES = {
-    { id = 1317279, name = "Legionite Bar", maxHrs = 48 },
-    { id = 17187,   name = "Arcanite Bar",  maxHrs = 48 },
+    { id = 1317279, name = "Legionite Bar",    maxHrs = 48 },
+    { id = 17187,   name = "Arcanite Bar",     maxHrs = 48 },
     { id = 17560,   name = "Undeath -> Water", maxHrs = 24 },
     { id = 17561,   name = "Earth -> Water",   maxHrs = 24 },
     { id = 17562,   name = "Water -> Air",     maxHrs = 24 },
@@ -44,6 +43,36 @@ local LESSER_TRANSMUTES = {
     { id = 11480, name = "Mithril -> Truesilver", maxHrs = 2 },
 }
 
+local TRACKED_FACTIONS = {
+    ["the watchers"] = "The Watchers",
+    ["argent dawn"] = "Argent Dawn",
+    ["timbermaw hold"] = "Timbermaw Hold",
+    ["cenarion circle"] = "Cenarion Circle",
+    ["thorium brotherhood"] = "Thorium Brotherhood",
+    ["hydraxian waterlords"] = "Hydraxian Waterlords",
+    ["darkmoon faire"] = "Darkmoon Faire",
+    ["brood of nozdormu"] = "Brood of Nozdormu",
+}
+
+local STANDING_NAMES = {
+    [1] = "Hated",
+    [2] = "Hostile",
+    [3] = "Unfriendly",
+    [4] = "Neutral",
+    [5] = "Friendly",
+    [6] = "Honored",
+    [7] = "Revered",
+    [8] = "Exalted",
+}
+
+local WATCHERS_SHARD_NAMES = {
+    { key = "bd_chillhowl",  pattern = "corrupted chillhowl shard" },
+    { key = "bd_tangleclaw", pattern = "corrupted tangleclaw shard" },
+    { key = "bd_khalith",    pattern = "corrupted dreadspinner shard" },
+    { key = "bd_well",       pattern = "corrupted sorrowful shard" },
+    { key = "bd_amethrax",   pattern = "corrupted amethrax shard" },
+}
+
 -- Session lifecycle guards
 local isTearingDown = false
 local sessionReady = false
@@ -51,6 +80,7 @@ local moneyEventSeen = false
 local loginAt = 0
 local lastXpScanAt = 0
 local lastBagScanAt = 0
+local lastRepScanAt = 0
 local lastFullScanAt = 0
 local raidInfoRequested = false
 
@@ -61,6 +91,9 @@ local cachedReals = 0
 local realsVerified = false
 local cachedRecipes = {}
 local cachedRaidLockouts = {}
+local cachedEncounterKills = {}
+local cachedReputations = {}
+local cachedWatchersItems = { brooch = false, filigree = false, shards = {} }
 local lastGreaterReadyAt = 0
 local lastGreaterType = ""
 local lastLesserReadyAt = 0
@@ -82,6 +115,23 @@ local cachedTalentSpecs = {}
 local cachedEquipped = {}
 local cachedBags = {}
 local cachedEquipSets = {}
+
+-- Hidden tooltip scanner fallback (only created lazily if C_TooltipInfo unavailable)
+local scanTooltip = nil
+
+-- ============================================================================
+-- Weekly Reset Window (US Tuesday 15:00 UTC / 7:00 AM PST)
+-- ============================================================================
+
+local function getCurrentWeeklyResetEpoch()
+    local now = time()
+    -- Reference Tuesday 2026-01-06 15:00:00 UTC = 1767711600
+    local refTue = 1767711600
+    local weekSec = 604800
+    local diff = now - refTue
+    local weeks = math.floor(diff / weekSec)
+    return refTue + weeks * weekSec
+end
 
 -- ============================================================================
 -- JSON Encoders
@@ -110,10 +160,24 @@ local function encodeGearList(list)
         local g = list[i]
         if g and g.id and g.id > 0 then
             local enchStr = (g.enchant and g.enchant ~= "") and ('"' .. escapeJsonStr(g.enchant) .. '"') or '""'
+            local enchNamePart = (g.enchantName and g.enchantName ~= "")
+                and (',"enchantName":"' .. escapeJsonStr(g.enchantName) .. '"')
+                or ""
             if g.slot then
-                parts[#parts + 1] = string.format('{"slot":%d,"id":%d,"enchant":%s}', tonumber(g.slot) or 0, tonumber(g.id) or 0, enchStr)
+                parts[#parts + 1] = string.format(
+                    '{"slot":%d,"id":%d,"enchant":%s%s}',
+                    tonumber(g.slot) or 0,
+                    tonumber(g.id) or 0,
+                    enchStr,
+                    enchNamePart
+                )
             else
-                parts[#parts + 1] = string.format('{"id":%d,"enchant":%s}', tonumber(g.id) or 0, enchStr)
+                parts[#parts + 1] = string.format(
+                    '{"id":%d,"enchant":%s%s}',
+                    tonumber(g.id) or 0,
+                    enchStr,
+                    enchNamePart
+                )
             end
         end
     end
@@ -158,14 +222,71 @@ local function encodeRaidLockouts(list)
     for i = 1, #list do
         local r = list[i]
         parts[i] = string.format(
-            '{"name":"%s","killed":%d,"total":%d,"bosses":%s}',
+            '{"name":"%s","killed":%d,"total":%d,"resetAt":%d,"bosses":%s}',
             escapeJsonStr(r.name),
             tonumber(r.killed) or 0,
             tonumber(r.total) or 0,
+            tonumber(r.resetAt) or 0,
             encodeStrArray(r.bosses or {})
         )
     end
     return "[" .. table.concat(parts, ",") .. "]"
+end
+
+local function encodeEncounterKills(list)
+    local parts = {}
+    for i = 1, #list do
+        local k = list[i]
+        if k and k.name and k.name ~= "" then
+            parts[#parts + 1] = string.format(
+                '{"name":"%s","zone":"%s","killedAt":%d,"resetKey":%d}',
+                escapeJsonStr(k.name),
+                escapeJsonStr(k.zone or ""),
+                tonumber(k.killedAt) or 0,
+                tonumber(k.resetKey) or 0
+            )
+        end
+    end
+    return "[" .. table.concat(parts, ",") .. "]"
+end
+
+local function encodeReputations(repMap)
+    local keys = {}
+    for k in pairs(repMap or {}) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local parts = {}
+    for i = 1, #keys do
+        local k = keys[i]
+        local r = repMap[k]
+        if type(r) == "table" then
+            parts[#parts + 1] = string.format(
+                '"%s":{"standingId":%d,"standing":"%s","current":%d,"max":%d,"total":%d}',
+                escapeJsonStr(k),
+                tonumber(r.standingId) or 4,
+                escapeJsonStr(r.standing or "Neutral"),
+                tonumber(r.current) or 0,
+                tonumber(r.max) or 3000,
+                tonumber(r.total) or 0
+            )
+        end
+    end
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+
+local function encodeWatchersItems(wi)
+    local shardsArr = {}
+    if type(wi) == "table" and type(wi.shards) == "table" then
+        for k, v in pairs(wi.shards) do
+            if v then shardsArr[#shardsArr + 1] = k end
+        end
+    end
+    table.sort(shardsArr)
+    return string.format(
+        '{"brooch":%s,"filigree":%s,"shards":%s}',
+        (wi and wi.brooch) and "true" or "false",
+        (wi and wi.filigree) and "true" or "false",
+        encodeStrArray(shardsArr)
+    )
 end
 
 -- ============================================================================
@@ -280,7 +401,6 @@ local function computeReadyAtEpoch(startTime, duration, maxHrs)
     local okT, nowGame = pcall(GetTime)
     if not okT or type(nowGame) ~= "number" then return 0 end
     local remaining = (startTime + duration) - nowGame
-    -- Guard 32-bit unsigned millisecond wraparound
     if remaining > (maxHrs * 3600) and remaining > (UINT32_SEC - 72 * 3600) then
         remaining = remaining - UINT32_SEC
     end
@@ -291,7 +411,139 @@ local function computeReadyAtEpoch(startTime, duration, maxHrs)
 end
 
 -- ============================================================================
--- Seed From Previous SavedVariables (prevents wiping verified values on reload)
+-- Live In-Game Tooltip Enchant Reader (Resolves Custom Forever Enchant IDs!)
+-- ============================================================================
+
+local function cleanEnchantCandidate(text)
+    if type(text) ~= "string" then return nil end
+    -- Strip WoW color escapes if any
+    local clean = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if clean == "" or #clean < 3 or #clean > 110 then return nil end
+
+    -- Strip "Enchanted: " prefix used by modern clients
+    local explicitEnch = false
+    if clean:find("^Enchanted:%s*") then
+        clean = clean:gsub("^Enchanted:%s*", "")
+        explicitEnch = true
+    end
+
+    if explicitEnch then
+        return clean
+    end
+
+    local low = clean:lower()
+    if low:find("^equip:") or low:find("^use:") or low:find("^chance on hit:")
+        or low:find("^set:") or low:find("^%(%d+%)%s*set:")
+        or low:find("^made by ") or low:find("^<made by")
+        or low:find("^requires ") or low:find("^item level")
+        or low:find("^binds ") or low:find("^unique")
+        or low:find("^durability") or low:find("^classes:")
+        or low:find("^races:") or low:find("^sell price")
+        or low:find("^<right click") or low:find("^<shift right") then
+        return nil
+    end
+    return clean
+end
+
+local function isGreenColor(r, g, b)
+    if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return false end
+    return r <= 0.25 and g >= 0.70 and b <= 0.25
+end
+
+local function extractEnchantFromTooltipData(data)
+    if type(data) ~= "table" or type(data.lines) ~= "table" then return "" end
+    local permType = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.ItemEnchantmentPermanent
+
+    -- Pass 1: Look for explicit permanent enchant line type or "Enchanted:" prefix
+    for i = 2, #data.lines do
+        local line = data.lines[i]
+        if type(line) == "table" and type(line.leftText) == "string" then
+            if (permType and line.type == permType) or line.leftText:find("^Enchanted:%s*") then
+                local cand = cleanEnchantCandidate(line.leftText)
+                if cand then return cand end
+            end
+        end
+    end
+
+    -- Pass 2: Look for green non-Equip/Use/Set tooltip line (classic/Forever style)
+    for i = 2, #data.lines do
+        local line = data.lines[i]
+        if type(line) == "table" and type(line.leftText) == "string" and type(line.leftColor) == "table" then
+            local c = line.leftColor
+            if isGreenColor(c.r, c.g, c.b) then
+                local cand = cleanEnchantCandidate(line.leftText)
+                if cand then return cand end
+            end
+        end
+    end
+    return ""
+end
+
+local function ensureScanTooltip()
+    if scanTooltip then return scanTooltip end
+    scanTooltip = CreateFrame("GameTooltip", "WoWForeverHubSyncScanTip", nil, "GameTooltipTemplate")
+    scanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
+    return scanTooltip
+end
+
+local function extractEnchantFromGameTooltip(setterFn, ...)
+    if InCombatLockdown and InCombatLockdown() then return "" end
+    local tip = ensureScanTooltip()
+    if not tip then return "" end
+    tip:ClearLines()
+    local ok = pcall(setterFn, tip, ...)
+    if not ok then return "" end
+    local numLines = tip:NumLines() or 0
+    for i = 2, numLines do
+        local fs = _G["WoWForeverHubSyncScanTipTextLeft" .. i]
+        if fs and fs.GetText and fs.GetTextColor then
+            local txt = fs:GetText()
+            local r, g, b = fs:GetTextColor()
+            if txt and (txt:find("^Enchanted:%s*") or isGreenColor(r, g, b)) then
+                local cand = cleanEnchantCandidate(txt)
+                if cand then return cand end
+            end
+        end
+    end
+    return ""
+end
+
+local function readSlotEnchantName(slotId, enchId)
+    if not enchId or enchId == "" or enchId == "0" then return "" end
+    if InCombatLockdown and InCombatLockdown() then return "" end
+
+    if C_TooltipInfo and C_TooltipInfo.GetInventoryItem then
+        local ok, data = pcall(C_TooltipInfo.GetInventoryItem, "player", slotId)
+        if ok and type(data) == "table" then
+            local found = extractEnchantFromTooltipData(data)
+            if found ~= "" then return found end
+        end
+    end
+
+    return extractEnchantFromGameTooltip(function(tip, s)
+        tip:SetInventoryItem("player", s)
+    end, slotId)
+end
+
+local function readBagItemEnchantName(bag, slot, enchId)
+    if not enchId or enchId == "" or enchId == "0" then return "" end
+    if InCombatLockdown and InCombatLockdown() then return "" end
+
+    if C_TooltipInfo and C_TooltipInfo.GetBagItem then
+        local ok, data = pcall(C_TooltipInfo.GetBagItem, bag, slot)
+        if ok and type(data) == "table" then
+            local found = extractEnchantFromTooltipData(data)
+            if found ~= "" then return found end
+        end
+    end
+
+    return extractEnchantFromGameTooltip(function(tip, b, s)
+        tip:SetBagItem(b, s)
+    end, bag, slot)
+end
+
+-- ============================================================================
+-- Seed From Previous SavedVariables
 -- ============================================================================
 
 local function extractJsonNumber(jsonStr, key)
@@ -314,11 +566,58 @@ local function extractJsonBool(jsonStr, key)
     return nil
 end
 
+local function loadWeeklyEncounterKills()
+    local charKey = getCharKey()
+    local currentReset = getCurrentWeeklyResetEpoch()
+    cachedEncounterKills = {}
+    if type(WoWForeverHubSyncDB) ~= "table" then return end
+    if type(WoWForeverHubSyncDB.encounterKillsByChar) ~= "table" then return end
+    local saved = WoWForeverHubSyncDB.encounterKillsByChar[charKey]
+    if type(saved) ~= "table" then return end
+
+    local fresh = {}
+    for _, k in ipairs(saved) do
+        if type(k) == "table" and (tonumber(k.resetKey) or 0) >= currentReset and type(k.name) == "string" and k.name ~= "" then
+            fresh[#fresh + 1] = k
+        end
+    end
+    cachedEncounterKills = fresh
+    WoWForeverHubSyncDB.encounterKillsByChar[charKey] = fresh
+end
+
+local function recordEncounterKill(encounterName)
+    if type(encounterName) ~= "string" or encounterName == "" then return end
+    local charKey = getCharKey()
+    local currentReset = getCurrentWeeklyResetEpoch()
+    loadWeeklyEncounterKills()
+
+    local lowTarget = encounterName:lower()
+    for _, k in ipairs(cachedEncounterKills) do
+        if type(k.name) == "string" and k.name:lower() == lowTarget then
+            k.killedAt = time()
+            return
+        end
+    end
+
+    local okZ, z = pcall(GetRealZoneText)
+    local zoneName = (okZ and type(z) == "string" and z) or cachedZone or ""
+
+    cachedEncounterKills[#cachedEncounterKills + 1] = {
+        name = encounterName,
+        zone = zoneName,
+        killedAt = time(),
+        resetKey = currentReset,
+    }
+
+    WoWForeverHubSyncDB = WoWForeverHubSyncDB or {}
+    WoWForeverHubSyncDB.encounterKillsByChar = WoWForeverHubSyncDB.encounterKillsByChar or {}
+    WoWForeverHubSyncDB.encounterKillsByChar[charKey] = cachedEncounterKills
+end
+
 local function seedFromSavedVariables()
     if type(WoWForeverHubSyncDB) ~= "table" then return end
     local charKey = getCharKey()
 
-    -- Per-character recipes ONLY (never bleed an Alchemist's recipes onto non-Alchemist alts)
     cachedRecipes = {}
     if type(WoWForeverHubSyncDB.recipesByChar) == "table" and type(WoWForeverHubSyncDB.recipesByChar[charKey]) == "table" then
         for _, r in ipairs(WoWForeverHubSyncDB.recipesByChar[charKey]) do
@@ -328,7 +627,8 @@ local function seedFromSavedVariables()
         end
     end
 
-    -- Restore previous character's non-zero cooldowns / telemetry as fallback until live scans succeed
+    loadWeeklyEncounterKills()
+
     local prevJson = type(WoWForeverHubSyncDB.charJsons) == "table" and WoWForeverHubSyncDB.charJsons[charKey]
     if type(prevJson) == "string" and prevJson ~= "" then
         local lvl = extractJsonNumber(prevJson, "level")
@@ -379,7 +679,6 @@ end
 
 local function scanCharacterTelemetry(levelOverride)
     if isTearingDown then
-        -- During teardown, ONLY allow a strictly higher level
         if type(levelOverride) == "number" and levelOverride > cachedLevel then
             cachedLevel = levelOverride
         end
@@ -414,8 +713,6 @@ local function scanCharacterTelemetry(levelOverride)
     local okX, xp = pcall(UnitXP, "player")
     local okM, xpMax = pcall(UnitXPMax, "player")
 
-    -- Guard against teardown / pre-load zeroes on sub-60 characters:
-    -- A level 1-59 character ALWAYS has UnitXPMax("player") > 0 while loaded in world.
     if okM and type(xpMax) == "number" and xpMax > 0 then
         cachedXpMax = xpMax
         if okX and type(xp) == "number" and xp >= 0 then
@@ -430,7 +727,6 @@ local function scanCharacterTelemetry(levelOverride)
         end
     end
 
-    -- Only update rested/resting once world session is actually ready
     if sessionReady then
         local okE, exh = pcall(GetXPExhaustion)
         if okE and type(exh) == "number" and exh >= 0 then
@@ -447,7 +743,137 @@ local function scanCharacterTelemetry(levelOverride)
 end
 
 -- ============================================================================
--- Talents & Multi-Spec Detection (Class-Agnostic — No Hardcoded "Holy" Leak!)
+-- Phase 1 Reputations (The Watchers + Argent Dawn, Timbermaw, etc.)
+-- ============================================================================
+
+local function scanReputations()
+    if isTearingDown or not sessionReady then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+
+    local found = {}
+    local anyFound = false
+
+    local function recordFaction(name, reaction, minVal, maxVal, curVal)
+        if type(name) ~= "string" or name == "" then return end
+        local canonical = TRACKED_FACTIONS[name:lower()]
+        if not canonical then return end
+        local stId = tonumber(reaction) or 4
+        local stName = STANDING_NAMES[stId] or "Neutral"
+        local lo = tonumber(minVal) or 0
+        local hi = tonumber(maxVal) or 3000
+        local cur = tonumber(curVal) or 0
+        local span = hi - lo
+        local prog = cur - lo
+        if stId >= 8 then
+            span = 999
+            prog = math.min(999, math.max(0, prog))
+        elseif span <= 0 then
+            span = 3000
+            prog = math.max(0, prog)
+        else
+            prog = math.max(0, math.min(span, prog))
+        end
+        found[canonical] = {
+            standingId = stId,
+            standing = stName,
+            current = prog,
+            max = span,
+            total = cur,
+        }
+        anyFound = true
+    end
+
+    -- Modern 12.x C_Reputation API
+    if C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetFactionDataByIndex then
+        local okN, num = pcall(C_Reputation.GetNumFactions)
+        if okN and type(num) == "number" and num > 0 then
+            for i = 1, num do
+                local okD, fd = pcall(C_Reputation.GetFactionDataByIndex, i)
+                if okD and type(fd) == "table" and not fd.isHeader and fd.name then
+                    recordFaction(
+                        fd.name,
+                        fd.reaction,
+                        fd.currentReactionThreshold,
+                        fd.nextReactionThreshold,
+                        fd.currentStanding
+                    )
+                end
+            end
+        end
+    end
+
+    -- Classic GetFactionInfo fallback
+    if not anyFound and GetNumFactions and GetFactionInfo then
+        local okN, num = pcall(GetNumFactions)
+        if okN and type(num) == "number" and num > 0 then
+            for i = 1, num do
+                local okF, name, _, standingId, barMin, barMax, barVal, _, _, isHeader = pcall(GetFactionInfo, i)
+                if okF and not isHeader and name then
+                    recordFaction(name, standingId, barMin, barMax, barVal)
+                end
+            end
+        end
+    end
+
+    if anyFound then
+        cachedReputations = found
+        lastRepScanAt = GetTime and GetTime() or 0
+    end
+end
+
+-- ============================================================================
+-- Barrow Deeps Vord'anaar Prison Unlock Items (Brooch, Filigree, 5 Shards)
+-- ============================================================================
+
+local function scanWatchersItems()
+    if isTearingDown or not sessionReady then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    if getContainerNumSlotsSafe(0) <= 0 then return end
+
+    local brooch = false
+    local filigree = false
+    local shards = {}
+
+    local function checkItemLink(link)
+        if type(link) ~= "string" or link == "" then return end
+        local low = link:lower()
+        if low:find("brooch of the wardens", 1, true) then
+            brooch = true
+            return
+        end
+        if low:find("intricate filigree", 1, true) then
+            filigree = true
+            return
+        end
+        for _, sh in ipairs(WATCHERS_SHARD_NAMES) do
+            if low:find(sh.pattern, 1, true) then
+                shards[sh.key] = true
+                return
+            end
+        end
+    end
+
+    for bag = 0, 4 do
+        local numSlots = getContainerNumSlotsSafe(bag)
+        for slot = 1, numSlots do
+            checkItemLink(getContainerItemLinkSafe(bag, slot))
+        end
+    end
+
+    for i = 1, #GEAR_SLOT_IDS do
+        local ok, link = pcall(GetInventoryItemLink, "player", GEAR_SLOT_IDS[i])
+        if ok and link then checkItemLink(link) end
+    end
+
+    cachedWatchersItems = {
+        brooch = brooch,
+        filigree = filigree,
+        shards = shards,
+    }
+end
+
+-- ============================================================================
+-- Talents & Multi-Spec Detection (Class-Agnostic)
 -- ============================================================================
 
 local function detectActiveSpecGroup16001()
@@ -572,7 +998,6 @@ end
 
 local function isValidLabelForClass(label, className)
     if type(label) ~= "string" or label == "" then return false end
-    -- Clean up legacy v2.2.4 bug where non-Priest/Paladin alts got labeled "Holy"
     if label == "Holy" and className ~= "" and className ~= "Priest" and className ~= "Paladin" then
         return false
     end
@@ -594,7 +1019,6 @@ local function scanTalents()
         WoWForeverHubSyncDB.talentsByChar[charKey] = savedMap
     end
 
-    -- Purge any legacy stale "Holy" entry on non-Priest/Paladin classes
     for k, v in pairs(savedMap) do
         if type(v) == "table" and not isValidLabelForClass(v.label, cachedClass) then
             savedMap[k] = nil
@@ -602,7 +1026,6 @@ local function scanTalents()
     end
 
     local byGroup = {}
-    -- First seed from valid saved specs (keeps inactive dual-spec tree if client hides it)
     for _, v in pairs(savedMap) do
         if type(v) == "table" and type(v.talents) == "string" and v.talents ~= "" then
             local g = tonumber(v.group) or 1
@@ -614,7 +1037,6 @@ local function scanTalents()
         end
     end
 
-    -- Read live talent groups
     for g = 1, math.max(numGroups, activeGroup) do
         local tStr, tLabel = readClassicTalentGroupString(g)
         if tStr ~= "" then
@@ -629,7 +1051,6 @@ local function scanTalents()
         end
     end
 
-    -- Rebuild clean savedMap and ordered cachedTalentSpecs
     local newSavedMap = {}
     local specsList = {}
     local groupKeys = {}
@@ -673,7 +1094,6 @@ local function scanGold()
     if ok and type(copper) == "number" and copper >= 0 then
         local g = math.floor(copper / 10000)
         local nowGame = GetTime and GetTime() or 0
-        -- Guard against 1st-frame login 0g before PLAYER_MONEY arrives
         if g > 0 or moneyEventSeen or (loginAt > 0 and (nowGame - loginAt) >= 3.0) or cachedGold == 0 then
             cachedGold = g
             goldVerified = true
@@ -696,7 +1116,6 @@ local function scanReals()
         end
     end
 
-    -- Fallback: count Tarnished Undermine Real items in bags if currency API returned 0/nil
     if not found or count == 0 then
         local itemCount = 0
         if C_Item and C_Item.GetItemCount then
@@ -719,7 +1138,7 @@ local function scanReals()
 end
 
 -- ============================================================================
--- Equipped Gear, Bag Gear, and Equipment Manager Sets
+-- Equipped Gear, Bag Gear, and Equipment Manager Sets (with Live Enchant Names)
 -- ============================================================================
 
 local function scanEquipped()
@@ -731,11 +1150,11 @@ local function scanEquipped()
         if ok and type(link) == "string" and link ~= "" then
             local itemId, enchId = parseItemLinkInfo(link)
             if itemId then
-                list[#list + 1] = { slot = slotId, id = itemId, enchant = enchId }
+                local enchName = readSlotEnchantName(slotId, enchId)
+                list[#list + 1] = { slot = slotId, id = itemId, enchant = enchId, enchantName = enchName }
             end
         end
     end
-    -- Only overwrite if we actually got items (or brand-new naked lvl 1 char)
     if #list > 0 or #cachedEquipped == 0 then
         cachedEquipped = list
     end
@@ -760,47 +1179,50 @@ local function scanBags()
                     local dedupeKey = tostring(itemId) .. ":" .. tostring(enchId)
                     if not seen[dedupeKey] then
                         seen[dedupeKey] = true
-                        items[#items + 1] = { id = itemId, enchant = enchId }
+                        local enchName = readBagItemEnchantName(bag, slot, enchId)
+                        items[#items + 1] = { id = itemId, enchant = enchId, enchantName = enchName }
                     end
                 end
             end
         end
     end
 
-    -- Backpack (bag 0) ALWAYS has >= 16 slots when loaded; totalSlots == 0 means teardown!
     if totalSlots > 0 then
         cachedBags = items
         lastBagScanAt = GetTime and GetTime() or 0
     end
 end
 
-local function resolveItemLocationLink(location)
-    if type(location) ~= "number" or location <= 0 then return nil end
+local function resolveItemLocationLinkAndEnchant(location)
+    if type(location) ~= "number" or location <= 0 then return nil, "" end
 
-    -- Try Blizzard's EquipmentManager_UnpackLocation (available in Classic/Forever/Mainline)
     if EquipmentManager_UnpackLocation then
         local ok, player, bank, bags, voidStorage, slot, bag = pcall(EquipmentManager_UnpackLocation, location)
         if ok then
             if bags and bag ~= nil and slot ~= nil then
-                return getContainerItemLinkSafe(bag, slot)
+                local link = getContainerItemLinkSafe(bag, slot)
+                if link then
+                    local _, enchId = parseItemLinkInfo(link)
+                    return link, readBagItemEnchantName(bag, slot, enchId)
+                end
             elseif player and slot ~= nil then
                 local okL, link = pcall(GetInventoryItemLink, "player", slot)
                 if okL and type(link) == "string" and link ~= "" then
-                    return link
+                    local _, enchId = parseItemLinkInfo(link)
+                    return link, readSlotEnchantName(slot, enchId)
                 end
             end
         end
     end
 
-    -- Try EquipmentManager_GetItemInfoByLocation if available
     if EquipmentManager_GetItemInfoByLocation then
         local ok, id = pcall(EquipmentManager_GetItemInfoByLocation, location)
         if ok and type(id) == "number" and id > 0 then
-            return "item:" .. tostring(id) .. ":0"
+            return "item:" .. tostring(id) .. ":0", ""
         end
     end
 
-    return nil
+    return nil, ""
 end
 
 local function scanEquipmentSets()
@@ -811,7 +1233,6 @@ local function scanEquipmentSets()
     local okIds, setIds = pcall(C_EquipmentSet.GetEquipmentSetIDs)
     if not okIds or type(setIds) ~= "table" then return end
 
-    -- Verify backpack is loaded so we don't save empty item arrays during teardown
     if getContainerNumSlotsSafe(0) <= 0 then return end
 
     local sets = {}
@@ -824,12 +1245,13 @@ local function scanEquipmentSets()
 
             for i = 1, #GEAR_SLOT_IDS do
                 local slotId = GEAR_SLOT_IDS[i]
-                local itemId, enchId = nil, ""
+                local itemId, enchId, enchName = nil, "", ""
 
                 if okLocs and type(locs) == "table" and locs[slotId] then
-                    local link = resolveItemLocationLink(locs[slotId])
+                    local link, resolvedEnchName = resolveItemLocationLinkAndEnchant(locs[slotId])
                     if link then
                         itemId, enchId = parseItemLinkInfo(link)
+                        enchName = resolvedEnchName or ""
                     end
                 end
 
@@ -838,7 +1260,7 @@ local function scanEquipmentSets()
                 end
 
                 if itemId and itemId > 0 then
-                    items[#items + 1] = { slot = slotId, id = itemId, enchant = enchId }
+                    items[#items + 1] = { slot = slotId, id = itemId, enchant = enchId, enchantName = enchName }
                 end
             end
 
@@ -864,7 +1286,6 @@ local function scanCooldowns()
 
     local now = time()
 
-    -- Greater Alchemy Transmutes (shared 47h/23h cooldown)
     local bestGreaterReady = 0
     local bestGreaterName = ""
     for _, t in ipairs(GREATER_TRANSMUTES) do
@@ -882,7 +1303,6 @@ local function scanCooldowns()
         lastGreaterReadyAt = 0
     end
 
-    -- Lesser Alchemy Transmutes (shared 1h cooldown)
     local bestLesserReady = 0
     for _, t in ipairs(LESSER_TRANSMUTES) do
         local st, dur = safeSpellCooldown(t.id)
@@ -897,7 +1317,6 @@ local function scanCooldowns()
         lastLesserReadyAt = 0
     end
 
-    -- Leatherworking Salt Shaker
     local sSt, sDur = safeItemCooldown(SALT_SHAKER_ITEM_ID)
     local sReady = computeReadyAtEpoch(sSt, sDur, 72)
     if sReady > now then
@@ -906,7 +1325,6 @@ local function scanCooldowns()
         lastSaltShakerReadyAt = 0
     end
 
-    -- Tailoring Mooncloth
     local mSt, mDur = safeSpellCooldown(MOONCLOTH_SPELL_ID)
     local mReady = computeReadyAtEpoch(mSt, mDur, 96)
     if mReady > now then
@@ -924,7 +1342,6 @@ local function scanTradeSkillRecipes()
     local seen = {}
     local isAlchemy = false
 
-    -- Modern 12.x C_TradeSkillUI API
     if C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo then
         local okLine, profInfo = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
         if okLine and type(profInfo) == "table" and type(profInfo.professionName) == "string" then
@@ -948,7 +1365,6 @@ local function scanTradeSkillRecipes()
         end
     end
 
-    -- Classic fallback if GetTradeSkillLine is open on Alchemy
     if #found == 0 and GetTradeSkillLine and GetNumTradeSkills and GetTradeSkillInfo then
         local okLine, lineName = pcall(GetTradeSkillLine)
         if okLine and type(lineName) == "string" and lineName:lower():find("alchemy", 1, true) then
@@ -988,13 +1404,15 @@ local function scanRaidLockouts()
     local okN, num = pcall(GetNumSavedInstances)
     if not okN or type(num) ~= "number" then return end
 
+    local now = time()
     local list = {}
     for i = 1, num do
         local okI, name, _, reset, _, locked, extended, _, isRaid, _, _, numEncounters, encounterProgress = pcall(GetSavedInstanceInfo, i)
-        if okI and type(name) == "string" and name ~= "" and isRaid and (locked or extended) and (tonumber(reset) or 0) > 0 then
+        local resetSec = tonumber(reset) or 0
+        local total = tonumber(numEncounters) or 0
+        local killed = tonumber(encounterProgress) or 0
+        if okI and type(name) == "string" and name ~= "" and isRaid and (locked or extended or killed > 0) and resetSec > 0 then
             local bosses = {}
-            local total = tonumber(numEncounters) or 0
-            local killed = tonumber(encounterProgress) or 0
             if GetSavedInstanceEncounterInfo and total > 0 then
                 for b = 1, total do
                     local okB, bossName, _, isKilled = pcall(GetSavedInstanceEncounterInfo, i, b)
@@ -1007,6 +1425,7 @@ local function scanRaidLockouts()
                 name = name,
                 killed = killed,
                 total = total,
+                resetAt = math.floor(now + resetSec),
                 bosses = bosses,
             }
         end
@@ -1020,8 +1439,9 @@ end
 -- ============================================================================
 
 local function buildCharJson(charKey, charName, realm, nowTs)
+    local resetKey = getCurrentWeeklyResetEpoch()
     return string.format(
-        '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","talents":"%s","activeTalentGroup":%d,"talentSpecs":%s,"level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"equipped":%s,"bags":%s,"equipmentSets":%s,"knownRecipes":%s,"raidLockouts":%s,"timestamp":%d}',
+        '{"source":"wowhub-sync","version":"%s","charKey":"%s","charName":"%s","realm":"%s","className":"%s","race":"%s","talents":"%s","activeTalentGroup":%d,"talentSpecs":%s,"level":%d,"xp":%d,"xpMax":%d,"restedXp":%d,"isResting":%s,"zone":"%s","gold":%d,"goldVerified":%s,"reals":%d,"realsVerified":%s,"greaterReadyAt":%d,"greaterType":"%s","lesserReadyAt":%d,"saltShakerReadyAt":%d,"moonclothReadyAt":%d,"equipped":%s,"bags":%s,"equipmentSets":%s,"knownRecipes":%s,"raidLockouts":%s,"encounterKills":%s,"weeklyResetKey":%d,"reputations":%s,"watchersItems":%s,"timestamp":%d}',
         escapeJsonStr(ADDON_VERSION),
         escapeJsonStr(charKey),
         escapeJsonStr(charName),
@@ -1051,6 +1471,10 @@ local function buildCharJson(charKey, charName, realm, nowTs)
         encodeEquipSets(cachedEquipSets),
         encodeStrArray(cachedRecipes),
         encodeRaidLockouts(cachedRaidLockouts),
+        encodeEncounterKills(cachedEncounterKills),
+        resetKey,
+        encodeReputations(cachedReputations),
+        encodeWatchersItems(cachedWatchersItems),
         nowTs
     )
 end
@@ -1067,7 +1491,6 @@ local function writeSnapshotToDB()
     WoWForeverHubSyncDB.charJsons[charKey] = singleJson
     WoWForeverHubSyncDB.updatedAt = nowTs
 
-    -- Maintain legacy "last" table for backwards compatibility
     WoWForeverHubSyncDB.last = {
         charName = charName,
         realm = realm,
@@ -1079,7 +1502,6 @@ local function writeSnapshotToDB()
         timestamp = nowTs,
     }
 
-    -- Build multi-character envelope consumed by main.js
     local keys = {}
     for k in pairs(WoWForeverHubSyncDB.charJsons) do
         keys[#keys + 1] = k
@@ -1108,7 +1530,6 @@ end
 
 local function fullScanAndSave(levelOverride)
     if isTearingDown then
-        -- Never re-scan torn-down WoW state; just preserve any higher level and flush DB
         if type(levelOverride) == "number" and levelOverride > cachedLevel then
             cachedLevel = levelOverride
         end
@@ -1124,14 +1545,15 @@ local function fullScanAndSave(levelOverride)
         scanBags()
         scanEquipmentSets()
         scanCooldowns()
+        scanReputations()
+        scanWatchersItems()
+        loadWeeklyEncounterKills()
         scanRaidLockouts()
     end
     lastFullScanAt = GetTime and GetTime() or 0
     return writeSnapshotToDB()
 end
 
--- Runs synchronously the instant Logout / Quit / ReloadUI is invoked,
--- BEFORE WoW begins tearing down gold, XP, resting state, or bags.
 local function captureBeforeExit()
     if isTearingDown then return end
     pcall(fullScanAndSave)
@@ -1179,7 +1601,7 @@ local function showCopyPopup(jsonStr)
 end
 
 -- ============================================================================
--- Pre-Exit Secure Hooks (Catches Instant Inn/City Logouts & Exit Game!)
+-- Pre-Exit Secure Hooks
 -- ============================================================================
 
 local hooksInstalled = false
@@ -1244,6 +1666,8 @@ local EVENTS = {
     "SPELL_UPDATE_COOLDOWN",
     "UNIT_SPELLCAST_SUCCEEDED",
     "UPDATE_INSTANCE_INFO",
+    "UPDATE_FACTION",
+    "ENCOUNTER_END",
 }
 
 for _, ev in ipairs(EVENTS) do
@@ -1263,7 +1687,7 @@ local function startHeartbeatTicker()
     end
 end
 
-frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
+frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     if event == "PLAYER_LOGIN" then
         isTearingDown = false
         loginAt = GetTime and GetTime() or 0
@@ -1274,7 +1698,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if C_Timer and C_Timer.After then
             C_Timer.After(2.0, function()
                 if not isTearingDown then
-                    if not raidInfoRequested and RequestRaidInfo then
+                    if RequestRaidInfo then
                         raidInfoRequested = true
                         pcall(RequestRaidInfo)
                     end
@@ -1292,22 +1716,21 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         pcall(fullScanAndSave)
         if C_Timer and C_Timer.After then
             C_Timer.After(1.5, function()
-                if not isTearingDown then pcall(fullScanAndSave) end
+                if not isTearingDown then
+                    if RequestRaidInfo then pcall(RequestRaidInfo) end
+                    pcall(fullScanAndSave)
+                end
             end)
         end
 
     elseif event == "PLAYER_CAMPING" or event == "PLAYER_QUITING" then
-        -- 20s logout/quit countdown outside a rested area: state is still 100% live!
         captureBeforeExit()
 
     elseif event == "PLAYER_LEAVING_WORLD" or event == "PLAYER_LOGOUT" then
-        -- WoW teardown has started: DO NOT scan gold/XP/bags/resting (they return 0/false/[]),
-        -- just flush the last verified snapshot already held in memory!
         isTearingDown = true
         pcall(writeSnapshotToDB)
 
     elseif event == "PLAYER_LEVEL_UP" then
-        -- arg1 is the exact new level (UnitLevel("player") can still return old level on this frame!)
         local newLvl = tonumber(arg1)
         pcall(fullScanAndSave, newLvl)
         if C_Timer and C_Timer.After then
@@ -1326,6 +1749,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
 
     elseif event == "UPDATE_EXHAUSTION" or event == "PLAYER_UPDATE_RESTING" or event == "ZONE_CHANGED_NEW_AREA" then
         pcall(scanCharacterTelemetry)
+        if event == "ZONE_CHANGED_NEW_AREA" and RequestRaidInfo then
+            pcall(RequestRaidInfo)
+        end
         pcall(writeSnapshotToDB)
 
     elseif event == "PLAYER_MONEY" then
@@ -1340,6 +1766,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "EQUIPMENT_SETS_CHANGED" or event == "EQUIPMENT_SWAP_FINISHED" then
         pcall(scanEquipped)
         pcall(scanEquipmentSets)
+        pcall(scanWatchersItems)
         pcall(writeSnapshotToDB)
 
     elseif event == "BAG_UPDATE_DELAYED" then
@@ -1348,6 +1775,22 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
             pcall(scanBags)
             pcall(scanReals)
             pcall(scanEquipmentSets)
+            pcall(scanWatchersItems)
+            pcall(writeSnapshotToDB)
+        end
+
+    elseif event == "UPDATE_FACTION" then
+        local nowGame = GetTime and GetTime() or 0
+        if (nowGame - lastRepScanAt) >= 3 then
+            pcall(scanReputations)
+            pcall(writeSnapshotToDB)
+        end
+
+    elseif event == "ENCOUNTER_END" then
+        -- arg2 = encounterName, arg5 = success (1 = kill)
+        if tonumber(arg5) == 1 and type(arg2) == "string" and arg2 ~= "" then
+            pcall(recordEncounterKill, arg2)
+            if RequestRaidInfo then pcall(RequestRaidInfo) end
             pcall(writeSnapshotToDB)
         end
 
@@ -1395,25 +1838,32 @@ end)
 SLASH_WOWFOREVERHUBSYNC1 = "/hub"
 SlashCmdList["WOWFOREVERHUBSYNC"] = function(msg)
     local cmd = tostring(msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if RequestRaidInfo then pcall(RequestRaidInfo) end
     local envelope = fullScanAndSave()
     local _, charName = getCharKey()
 
     if cmd == "status" or cmd == "sync" then
+        local wRep = cachedReputations["The Watchers"]
+        local wStr = wRep and (wRep.standing .. " " .. wRep.current .. "/" .. wRep.max) or "Not discovered"
+        local enchNamed = 0
+        for _, g in ipairs(cachedEquipped) do
+            if g.enchantName and g.enchantName ~= "" then enchNamed = enchNamed + 1 end
+        end
         print(string.format(
-            "|cff38bdf8[WoWHubSync v%s]|r %s (Lv%d %s) | XP: %d/%d (Rested: %d, Resting: %s) | Gold: %dg | Reals: %d | Gear: %d eq / %d bag / %d sets",
+            "|cff38bdf8[WoWHubSync v%s]|r %s (Lv%d %s) | XP: %d/%d (Resting: %s) | Gold: %dg | Reals: %d | Gear: %d eq (%d ench named) | Watchers: %s | Kills: %d",
             ADDON_VERSION,
             charName,
             cachedLevel,
             cachedClass,
             cachedXp,
             cachedXpMax,
-            cachedRestedXp,
             cachedIsResting and "Yes" or "No",
             cachedGold,
             cachedReals,
             #cachedEquipped,
-            #cachedBags,
-            #cachedEquipSets
+            enchNamed,
+            wStr,
+            #cachedEncounterKills
         ))
         return
     end

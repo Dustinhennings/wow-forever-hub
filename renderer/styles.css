@@ -1743,3 +1743,61 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--green); 
   word-break: break-all;
   flex: 1;
 }
+
+
+/* v1.14.0 Raid Hub Sub-Toolbar, Watchers Rep Progress Bar & P1 Factions Strip */
+.raid-toolbar-sub {
+  padding: 7px 16px;
+  background: #0c101a;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.foreverprep-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(192, 132, 252, 0.12);
+  border: 1px solid rgba(192, 132, 252, 0.35);
+  color: #e9d5ff;
+  font-size: 11px;
+}
+.foreverprep-badge strong { color: #fff; }
+.rep-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rep-progress-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  background: #090c14;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.rep-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.rep-progress-pct {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  min-width: 34px;
+  text-align: right;
+}
+.p1-reps-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(42, 51, 77, 0.7);
+}

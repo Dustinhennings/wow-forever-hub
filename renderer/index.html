@@ -20,7 +20,7 @@
     <!-- 1. INTERACTIVE RESET, DMF, TRANSMUTE, ADDON & PATCH TOP STRIP -->
     <div class="status-strip">
       <div class="status-left">
-        <span class="ver-pill" id="appVersionBadge">v1.13.0</span>
+        <span class="ver-pill" id="appVersionBadge">v1.14.0</span>
         <button class="status-chip-btn" onclick="openResetModal('daily')" title="View Daily Undermine Real Reset &amp; dungeon checklist">⏱ Daily: <strong id="dailyResetTimer">--</strong></button>
         <button class="status-chip-btn" onclick="openResetModal('weekly')" title="View Weekly Reset quests (Pix Xizzix In Demand, Field of Honor &amp; Raid Lockouts)">🗓 Weekly: <strong id="weeklyResetTimer">--</strong> <span id="weeklyQuestHint" style="color:var(--gold);"></span></button>
         <button class="status-chip-btn" id="dmfChipBtn" onclick="openResetModal('dmf')" title="View Darkmoon Faire location, countdown &amp; schedule">🎪 DMF: <strong id="dmfChipText">--</strong></button>
@@ -186,7 +186,6 @@
                   <div class="pill-tabs" id="charLoadoutTabs">
                     <button class="pill-tab active holy" id="loadout-holy" onclick="switchLoadout('holy')">Holy (Main Spec)</button>
                     <button class="pill-tab shadow" id="loadout-shadow" onclick="switchLoadout('shadow')">Shadow (Off-Spec)</button>
-                    <button class="pill-tab fire" id="loadout-fr" onclick="switchLoadout('fr')">Onyxia FR Set</button>
                   </div>
                   <select id="loadoutRoleSelect" class="set-role-select" style="display:none;" onchange="setActiveLoadoutRouteRole(this.value)" title="Choose which Upgrade Route this Equipment Manager set links to (pinned to setId — safe to rename in-game!)">
                     <option value="holy">Link → Primary / Holy Route</option>
@@ -436,14 +435,6 @@
 
             <div id="routeStepsMount"></div>
 
-            <!-- Pawn Forever Companion Tip (v1.5.0) -->
-            <div class="pawn-tip-bar">
-              <div>
-                <strong style="color:var(--gold);">⚖️ Pawn missing new Forever gear?</strong>
-                <span>Stock Pawn scores custom Forever tooltip lines as 0. Install <strong>Pawn Companion (Forever Weights)</strong> and run <code>/pff diag</code> in-game to fix tooltips — and use MythicSim Droptimizer above as your real tie-breaker.</span>
-              </div>
-              <button class="mini-btn gold" onclick="openSite('https://www.curseforge.com/wow/addons/pawn-forever-companion')">CurseForge ↗</button>
-            </div>
 
             <!-- Collapsible Full AI Breakdown -->
             <div class="card" id="routeRawNotesCard" style="display:none;">
@@ -477,16 +468,21 @@
           <div class="panel-inner">
             <div class="card">
               <div class="card-head">
-                <h2>⚔️ Phase 1 Raid Prep Hub <span class="tag holy">Holy Priest Focus</span></h2>
+                <h2>⚔️ Phase 1 Raid Prep Hub <span class="tag green" id="raidHotfixStatusPill">✓ Guides: Dec 16–17</span></h2>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                   <div class="pill-tabs" id="raidSubTabs">
                     <button class="pill-tab active accent" id="raidTab-barrow" onclick="switchRaidTab('barrow')">Barrow Deeps (10p · 8)</button>
                     <button class="pill-tab green" id="raidTab-hyjal" onclick="switchRaidTab('hyjal')">Hyjal Summit (20p · 13)</button>
                     <button class="pill-tab fire" id="raidTab-onyxia" onclick="switchRaidTab('onyxia')">Onyxia's Lair (40p)</button>
-                    <button class="pill-tab holy" id="raidTab-prep" onclick="switchRaidTab('prep')">FR &amp; Consumes</button>
                   </div>
-                  <button class="mini-btn danger" onclick="resetWeeklyKills()" title="Uncheck boss kills for a new weekly raid lockout">Reset Kills</button>
+                  <button class="mini-btn accent" id="btnCheckRaidHotfixes" onclick="checkRaidHotfixesUI(false)" title="Check Blizzard &amp; ForeverChanges for newer raid hotfixes">🔍 Check Hotfixes</button>
+                  <button class="mini-btn purple" onclick="openRaidGuidesModal()" title="Update raid boss guides live without a Patch ZIP">🔄 Update Guides</button>
+                  <button class="mini-btn danger" onclick="resetWeeklyKills()" title="Manually clear boss kills (also auto-resets every Tuesday 7:00 AM PST)">Reset Kills</button>
                 </div>
+              </div>
+              <div class="raid-toolbar-sub">
+                <span id="raidAutoResetHint" style="color:var(--muted);">Auto-resets every Tuesday 7:00 AM PST · Tracks live lockouts &amp; ENCOUNTER_END kills</span>
+                <span class="foreverprep-badge" title="Raid consumables &amp; buff tracking handled by your ForeverPrep in-game addon (Hub integration planned)">🧪 Consumes: Handled by <strong>ForeverPrep</strong> Addon</span>
               </div>
             </div>
 
@@ -506,72 +502,6 @@
               <div class="boss-grid" id="bossGrid"></div>
             </div>
 
-            <div id="raidPrepView" style="display:none;">
-              <div class="kpi-row">
-                <div class="kpi">
-                  <div class="kpi-label">Onyxia Unbuffed FR</div>
-                  <div class="kpi-val" id="frUnbuffedVal" style="color:var(--fire);">0 FR</div>
-                  <div class="kpi-sub">Core zero-gold 5-piece = 80 Unbuffed</div>
-                </div>
-                <div class="kpi">
-                  <div class="kpi-label">With Paladin Aura (+60)</div>
-                  <div class="kpi-val" id="frBuffedVal">60 FR</div>
-                  <div class="kpi-sub" id="frStatusSub">Target 135–160+ Buffed FR</div>
-                </div>
-                <div class="kpi">
-                  <div class="kpi-label">AI Pre-Raid Sanity Check</div>
-                  <div style="margin-top:6px;"><button class="bar-btn purple" onclick="askGeminiRaidAudit()">🧠 Audit My Raid Prep</button></div>
-                </div>
-                <div class="kpi">
-                  <div class="kpi-label">Pawn Scales (1.60.1)</div>
-                  <div style="margin-top:6px;display:flex;gap:6px;">
-                    <button class="mini-btn gold" onclick="copyPawn('holy')">Copy Holy</button>
-                    <button class="mini-btn accent" onclick="copyPawn('shadow')">Copy Shadow</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="card-head">
-                  <h2>🔥 Onyxia Fire Resistance Swap Calculator <span class="tag fire">+60 Alliance Paladin Aura</span></h2>
-                  <button class="mini-btn accent" onclick="openAddFrModal()">+ Custom FR Piece</button>
-                </div>
-                <table>
-                  <thead>
-                    <tr>
-                      <th style="width:36px;text-align:center;">Have</th>
-                      <th>Slot</th>
-                      <th>Item / Enchant</th>
-                      <th>FR</th>
-                      <th>Source &amp; Notes</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody id="frBody"></tbody>
-                  <tfoot id="frFoot"></tfoot>
-                </table>
-              </div>
-
-              <div class="card">
-                <div class="card-head">
-                  <h2>🧪 Raid Consumable Stacking Cheat Sheet (WoW: Forever · Dec 11 1h Elixirs)</h2>
-                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-                    <button class="mini-btn green" onclick="jumpToHerbCalc()">🌿 Raid Herb Calculator</button>
-                    <div class="pill-tabs">
-                      <button class="pill-tab active" onclick="setConsumeFilter('all', this)">All</button>
-                      <button class="pill-tab holy" onclick="setConsumeFilter('holy', this)">Holy Main</button>
-                      <button class="pill-tab shadow" onclick="setConsumeFilter('shadow', this)">Shadow Off</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="card-body">
-                  <div style="padding:10px 12px;border-radius:8px;background:var(--accent-bg);border:1px solid rgba(56,189,248,0.35);margin-bottom:12px;font-size:12px;">
-                    <strong>Rule of Thumb:</strong> Flasks <strong>STACK</strong> with Elixirs (no TBC Battle/Guardian split). Inside any <span class="tag pick1">PICK 1 ONLY</span> bucket, a second item overwrites the first. <em>Buff Quirk:</em> Spirit on <strong>Elixir of the Sages</strong> does not stack with Divine Spirit, and Int on <strong>Elixir of the Owl</strong> does not stack with Arcane Intellect (you only gain +2% Crit). World buffs &amp; DMF buffs drop on raid entry.
-                  </div>
-                  <div class="two-col" id="consumeGrid"></div>
-                </div>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -599,7 +529,7 @@
             <!-- RAID NIGHT HERB & CRAFT CALCULATOR (v1.7.0 · Post-Dec 11 Mats) -->
             <div class="card" id="herbCalcCard">
               <div class="card-head">
-                <h2>🌿 Raid Night Herb &amp; Craft Calculator <span class="tag green">Dec 11 Reduced Mats · 1h Elixirs</span></h2>
+                <h2>🌿 Raid Night Herb &amp; Craft Calculator <span class="tag green">Dec 17: +100% Herbs/Node · 1–3% Black Lotus · 1h Elixirs</span></h2>
                 <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
                   <button class="mini-btn accent" onclick="applyHerbPreset('barrow')">2h Barrow Deeps</button>
                   <button class="mini-btn green" onclick="applyHerbPreset('hyjal')">3h Hyjal Summit</button>
@@ -941,8 +871,16 @@
           <div style="font-size:12px;color:var(--muted);" id="addonModalSavedVars">Checking...</div>
         </div>
 
+        <div class="field">
+          <label>Item &amp; Enchant Tooltip Cache</label>
+          <div class="addon-folder-row">
+            <span style="font-size:11.5px;color:var(--muted);flex:1;">Clear <code>item-cache.json</code> to pull fresh buffed raid loot stats (Dec 14+) and scrub old <code>Enchant #XXXX</code> placeholders.</span>
+            <button type="button" class="mini-btn gold" id="addonModalClearCacheBtn" onclick="clearItemCacheAndResolveUI()">🗑️ Clear Item Cache &amp; Refresh</button>
+          </div>
+        </div>
+
         <div style="font-size:11.5px;color:var(--muted);line-height:1.45;">
-          Tip: After installing or updating the addon, restart WoW (or run <code>/reload</code> once). Type <code>/hub status</code> in-game anytime to verify live level, XP, gold &amp; gear in chat.
+          Tip: After installing or updating the addon, restart WoW (or run <code>/reload</code> once). Type <code>/hub status</code> in-game anytime to verify live level, XP, gold, enchant names &amp; Watchers rep in chat.
         </div>
       </div>
       <div class="modal-foot">
@@ -1257,26 +1195,31 @@
     </div>
   </div>
 
-  <div class="modal-backdrop" id="frModal">
-    <div class="modal">
+
+  <!-- MODAL: PATCHLESS RAID GUIDE UPDATER (v1.14.0) -->
+  <div class="modal-backdrop" id="raidGuidesModal">
+    <div class="modal wide">
       <div class="modal-head">
-        <h3>🔥 Add Custom Fire Resistance Item</h3>
+        <h3>🔄 Patchless Raid Guide Updater <span class="tag green" style="margin-left:6px;">No Patch ZIP Needed</span></h3>
         <button class="mini-btn danger" onclick="closeAllModals()">✕</button>
       </div>
-      <form onsubmit="saveNewFr(event)">
-        <div class="modal-body">
-          <div class="form-grid">
-            <div class="field"><label>Slot *</label><input type="text" id="frSlotInput" required /></div>
-            <div class="field"><label>Fire Resistance *</label><input type="number" id="frValInput" required min="1" max="100" value="15" /></div>
-          </div>
-          <div class="field"><label>Item Name *</label><input type="text" id="frItemInput" required /></div>
-          <div class="field"><label>Source / Notes</label><input type="text" id="frSourceInput" /></div>
+      <div class="modal-body">
+        <div class="addon-modal-banner" id="rgmStatusBanner">Checking active raid guide metadata...</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+          <button type="button" class="bar-btn accent" onclick="checkRaidHotfixesUI(false)">🔍 Check Blizzard &amp; ForeverChanges</button>
+          <button type="button" class="bar-btn purple" onclick="askGeminiForRaidGuideUpdate()">✨ Ask Gemini for Updated Guides JSON</button>
+          <button type="button" class="bar-btn gold" onclick="captureRaidGuidesFromGemini()">📥 Capture from Gemini</button>
         </div>
-        <div class="modal-foot">
-          <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
-          <button type="submit" class="bar-btn green">Add FR Piece</button>
+        <div class="field">
+          <label>Paste or Capture <code>wowhub-raid-guides</code> JSON</label>
+          <textarea id="rgmJsonInput" rows="10" placeholder='{"hotfixDate":"2026-12-20","hotfixLabel":"Dec 20 Hotfixes","raids":{"barrow":{...},"hyjal":{...},"onyxia":{...}}}'></textarea>
         </div>
-      </form>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="bar-btn" style="margin-right:auto;color:#fca5a5;" onclick="resetRaidGuidesToBundled()">Reset to Bundled</button>
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Cancel</button>
+        <button type="button" class="bar-btn green" onclick="saveRaidGuidesFromModal()">💾 Save &amp; Apply Live</button>
+      </div>
     </div>
   </div>
 
@@ -1580,6 +1523,7 @@
 
   <div class="toast" id="toast"></div>
   <script src="app.js"></script>
+  <script src="raid-hub.js"></script>
   <script src="wcl-analyzer.js"></script>
   <script src="addon-hub.js"></script>
 </body>

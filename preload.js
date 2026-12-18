@@ -11,9 +11,17 @@ contextBridge.exposeInMainWorld("wowHub", {
   saveState: (data) => ipcRenderer.invoke("state:save", data),
 
   // Live Wowhead Forever item & enchant resolution (dataEnv=16 + item-cache.json)
-  resolveItems: (entries) => ipcRenderer.invoke("items:resolve-batch", entries),
+  resolveItems: (entries, forceRefresh = false) => ipcRenderer.invoke("items:resolve-batch", entries, !!forceRefresh),
+  learnEnchants: (enchMap) => ipcRenderer.invoke("items:learn-enchants", enchMap),
+  clearItemCache: () => ipcRenderer.invoke("items:clear-cache"),
   enrichRouteItems: (items) => ipcRenderer.invoke("items:enrich-route", items),
   enrichRecipes: (recipes) => ipcRenderer.invoke("items:enrich-recipes", recipes),
+
+  // Patchless Raid Guides & Live Hotfix Watcher (v1.14.0)
+  loadRaidGuides: () => ipcRenderer.invoke("raid:load-guides"),
+  saveRaidGuides: (payload) => ipcRenderer.invoke("raid:save-guides", payload),
+  resetRaidGuides: () => ipcRenderer.invoke("raid:reset-guides"),
+  checkRaidHotfixes: () => ipcRenderer.invoke("raid:check-hotfixes"),
 
   // Live WoW: Forever SavedVariables Sync & Companion Addon Installer
   pickWowFolder: () => ipcRenderer.invoke("wow:pick-folder"),
@@ -23,13 +31,13 @@ contextBridge.exposeInMainWorld("wowHub", {
   startWowWatcher: (wowDir) => ipcRenderer.invoke("wow:watch-start", wowDir),
   onWowSyncData: (cb) => ipcRenderer.on("wow:sync-data", (_e, payload) => cb(payload)),
 
-  // Warcraft Logs Forever v2 API (v1.11.0)
+  // Warcraft Logs Forever v2 API
   wclTestAuth: (creds) => ipcRenderer.invoke("wcl:test-auth", creds),
   wclReportOverview: (payload) => ipcRenderer.invoke("wcl:report-overview", payload),
   wclFightAnalysis: (payload) => ipcRenderer.invoke("wcl:fight-analysis", payload),
   wclCharacterReports: (payload) => ipcRenderer.invoke("wcl:character-reports", payload),
 
-  // Persistent Multi-Tab Browser WebContentsView controls (v1.4.0)
+  // Persistent Multi-Tab Browser WebContentsView controls
   selectTab: (opts) => ipcRenderer.invoke("web:select-tab", opts),
   openSubTab: (opts) => ipcRenderer.invoke("web:open-subtab", opts),
   closeTab: (tabId) => ipcRenderer.invoke("web:close-tab", tabId),

@@ -1,34 +1,180 @@
 // ==============================================================================
-// Centralized WoW Sync & Addon Manager (v1.13.0)
-// Single source of truth for WoWForeverHubSync version detection, installation,
-// WoW _forever_ folder linking, and live SavedVariables sync status.
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.14.0)
+//   • Single source of truth for #appVersionBadge (reads from main.js app:info)
+//   • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
+//   • Applies live in-game enchantName from WoWForeverHubSync v2.4.0 & teaches item-cache.json
+//   • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
+//   • Repairs legacy Latin-1 mojibake emojis in DEFAULT_SITES & state.pinnedSites
+//   • Hides empty legacy Onyxia FR loadout tab
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.13.0";
+  const HUB_MODULE_VERSION = "1.14.0";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
-  function cmpVer(a, b) {
-    const pa = String(a || "").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
-    const pb = String(b || "").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
-    const len = Math.max(pa.length, pb.length, 3);
-    for (let i = 0; i < len; i++) {
-      const da = pa[i] || 0;
-      const db = pb[i] || 0;
-      if (da > db) return 1;
-      if (da < db) return -1;
-    }
-    return 0;
+  // ---------------------------------------------------------------------------
+  // 1. Immediate Emoji Mojibake Scrubber
+  // ---------------------------------------------------------------------------
+  const KNOWN_SITE_ICONS = {
+    site_wh: "📘",
+    site_fc: "🔄",
+    site_mt: "⚔️",
+    site_zh: "✨",
+    site_zg: "⚙️",
+    site_ms: "📊",
+    site_ts: "💰",
+    site_ba: "🛡️",
+    site_fa: "🧭",
+    site_rd: "💬",
+    site_yt: "▶️"
+  };
+
+  function repairMojibakeStr(str) {
+    if (typeof str !== "string" || !str) return str;
+    if (!/[ÃÂâð]/.test(str)) return str;
+    try {
+      const bytes = new Uint8Array([...str].map(ch => ch.charCodeAt(0) & 0xff));
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (decoded && decoded !== str) return decoded;
+    } catch (_) {}
+    return str;
   }
 
-  function ensureHigherAppVersionBadge(verStr) {
+  function scrubSitesIcons(list) {
+    if (!Array.isArray(list)) return false;
+    let changed = false;
+    list.forEach(s => {
+      if (!s || typeof s !== "object") return;
+      if (s.id && KNOWN_SITE_ICONS[s.id] && s.icon !== KNOWN_SITE_ICONS[s.id]) {
+        s.icon = KNOWN_SITE_ICONS[s.id];
+        changed = true;
+      } else if (typeof s.icon === "string" && /[ÃÂâð]/.test(s.icon)) {
+        const fixed = repairMojibakeStr(s.icon);
+        if (fixed !== s.icon) {
+          s.icon = fixed;
+          changed = true;
+        }
+      }
+    });
+    return changed;
+  }
+
+  if (typeof DEFAULT_SITES !== "undefined" && Array.isArray(DEFAULT_SITES)) {
+    scrubSitesIcons(DEFAULT_SITES);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. Synchronous Overrides (run BEFORE app.js init() completes!)
+  // ---------------------------------------------------------------------------
+  // Drop legacy empty "fr" loadout tab (keep only if user actually has items in loadouts.fr)
+  window.getAllLoadoutKeysForCharacter = function (c) {
+    const ch = c || (typeof state === "object" && state && state.character) || {};
+    const setMeta = ch.setMeta || {};
+    const eqKeys = Object.keys(setMeta).filter(k => k.startsWith("eqset_")).sort((a, b) => {
+      const sa = Number(setMeta[a] && setMeta[a].setId) || 0;
+      const sb = Number(setMeta[b] && setMeta[b].setId) || 0;
+      return sa - sb;
+    });
+    if (eqKeys.length > 0) return eqKeys;
+    const loadouts = ch.loadouts || {};
+    const fallback = ["holy", "shadow"];
+    Object.keys(loadouts).forEach(k => {
+      if (k === "fr" && (!loadouts.fr || Object.keys(loadouts.fr).length === 0)) return;
+      if (!fallback.includes(k)) fallback.push(k);
+    });
+    return fallback;
+  };
+
+  // Wrap mergeSingleSyncCharIntoRecord to ingest live enchantName, real alt spec labels,
+  // per-char recipes, reputations, Brooch/Shards, and ENCOUNTER_END boss kills
+  const origMerge = window.mergeSingleSyncCharIntoRecord;
+  if (typeof origMerge === "function" && !origMerge._addonHubV114Wrapped) {
+    const wrappedMerge = function (rec, data) {
+      const baseRes = origMerge.apply(this, arguments) || { recipeHits: 0, raidHits: 0 };
+      if (!rec || !data) return baseRes;
+
+      // A. Apply live in-game enchantName from equipped, equipmentSets & bags + teach item-cache.json
+      const learnedEnchants = {};
+
+      function collectAndApplyEnchantNames(itemsArr, targetMap) {
+        if (!Array.isArray(itemsArr)) return;
+        itemsArr.forEach(it => {
+          if (!it || !it.enchant) return;
+          const eId = String(it.enchant).replace(/[^\d]/g, "");
+          const eName = typeof it.enchantName === "string" ? it.enchantName.trim() : "";
+          if (eId && eName && !/^Enchant\s*#\d+$/i.test(eName)) {
+            learnedEnchants[eId] = eName;
+            if (targetMap && it.slot != null && typeof mapSlotName === "function") {
+              const slotKey = mapSlotName(it.slot);
+              if (slotKey && targetMap[slotKey] && Number(targetMap[slotKey].id) === Number(it.id)) {
+                targetMap[slotKey].enchant = eName;
+                targetMap[slotKey].enchantId = eId;
+              }
+            }
+          }
+        });
+      }
+
+      if (rec.character && rec.character.loadouts) {
+        if (Array.isArray(data.equipmentSets) && data.equipmentSets.length > 0) {
+          data.equipmentSets.forEach(es => {
+            if (!es || es.setId == null) return;
+            const sk = `eqset_${es.setId}`;
+            collectAndApplyEnchantNames(es.items, rec.character.loadouts[sk]);
+            if (es.isEquipped) {
+              collectAndApplyEnchantNames(data.equipped, rec.character.loadouts[sk]);
+            }
+          });
+        } else {
+          collectAndApplyEnchantNames(data.equipped, rec.character.loadouts.holy);
+        }
+        collectAndApplyEnchantNames(data.bags, null);
+      }
+
+      if (Object.keys(learnedEnchants).length > 0 && window.wowHub && typeof window.wowHub.learnEnchants === "function") {
+        window.wowHub.learnEnchants(learnedEnchants).catch(() => {});
+      }
+
+      // B. Preserve real non-Priest class spec labels (don't let app.js relabel Warrior as "Holy"!)
+      const clsName = String(data.className || (rec.altMeta && rec.altMeta.className) || "").trim();
+      if (clsName && clsName.toLowerCase() !== "priest" && Array.isArray(data.talentSpecs) && data.talentSpecs.length > 0) {
+        rec.character.talentSpecs = data.talentSpecs
+          .filter(sp => sp && sp.talents && sp.talents.includes("-"))
+          .map((sp, idx) => ({
+            group: Number(sp.group) || (idx + 1),
+            label: (sp.label && sp.label !== "Holy") ? sp.label : (clsName === "Paladin" && sp.label === "Holy" ? "Holy" : `Spec ${idx + 1}`),
+            talents: sp.talents.trim()
+          }));
+      }
+
+      // C. Clear leaked Alchemy recipes on non-Alchemist alts when addon sends empty knownRecipes
+      if (Array.isArray(data.knownRecipes) && data.knownRecipes.length === 0) {
+        const profsLow = String((rec.character && rec.character.profs) || "").toLowerCase();
+        if (!profsLow.includes("alchem") && rec.professions && rec.professions.known) {
+          rec.professions.known = {};
+        }
+      }
+
+      // D. Process live reputations, Brooch/Shards & Tuesday-reset-validated boss kills
+      if (typeof window.raidHubProcessSyncData === "function") {
+        const rh = window.raidHubProcessSyncData(rec, data);
+        if (rh && rh.raidHits) baseRes.raidHits = (baseRes.raidHits || 0) + rh.raidHits;
+      }
+
+      return baseRes;
+    };
+    wrappedMerge._addonHubV114Wrapped = true;
+    window.mergeSingleSyncCharIntoRecord = wrappedMerge;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Version Badge (Single Source of Truth from main.js app:info)
+  // ---------------------------------------------------------------------------
+  function setAppVersionBadge(verStr) {
     const badge = document.getElementById("appVersionBadge");
     if (!badge) return;
-    const cur = (badge.textContent || "").trim().replace(/^v/i, "");
-    const cand = String(verStr || HUB_MODULE_VERSION).replace(/^v/i, "");
-    if (!cur || cmpVer(cand, cur) > 0) {
-      badge.textContent = "v" + cand;
-    }
+    const clean = String(verStr || HUB_MODULE_VERSION).replace(/^v/i, "").trim();
+    if (clean) badge.textContent = "v" + clean;
   }
 
   function formatRelativeOrClock(ms) {
@@ -45,6 +191,9 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 4. Top-Bar 🧩 Addon Pill & Modal
+  // ---------------------------------------------------------------------------
   function renderTopAddonButton(st) {
     const btn = document.getElementById("addonStatusBtn");
     if (!btn) return;
@@ -76,7 +225,7 @@
 
     btn.classList.add("up-to-date");
     btn.textContent = bundled ? `🧩 Addon ${bundled} ✓` : "🧩 Addon ✓";
-    btn.title = `WoWForeverHubSync ${bundled} is installed and up to date — click to manage sync & WoW folder`;
+    btn.title = `WoWForeverHubSync ${bundled} is installed and up to date — click to manage sync, WoW folder & item cache`;
   }
 
   function renderAddonSyncModal(st) {
@@ -144,7 +293,7 @@
       } else if (st.status === "update-available") {
         bannerEl.innerHTML = `A newer bundled addon (<strong style="color:var(--gold);">${bundledVer}</strong>) is ready to replace your installed <strong style="color:#fff;">${installedVer}</strong>. Click <strong>Update Sync Addon</strong> below, then <code>/reload</code> or relaunch WoW.`;
       } else {
-        bannerEl.innerHTML = `<strong style="color:var(--green);">All set!</strong> <code>WoWForeverHubSync ${bundledVer}</code> is active in your WoW AddOns folder. Normal <strong>Logout</strong>, <strong>Exit Game</strong>, and <code>/reload</code> all auto-sync within ~4 seconds.`;
+        bannerEl.innerHTML = `<strong style="color:var(--green);">All set!</strong> <code>WoWForeverHubSync ${bundledVer}</code> is active in your WoW AddOns folder — syncing live tooltip enchant names, The Watchers rep, boss kills &amp; logout snapshots automatically.`;
       }
     }
 
@@ -193,8 +342,36 @@
     }
   };
 
+  // Clear Item Cache & Re-Resolve (picks up Dec 14 loot buffs + clears stale Enchant #XXXX placeholders)
+  window.clearItemCacheAndResolveUI = async function () {
+    if (!window.wowHub || typeof window.wowHub.clearItemCache !== "function") return;
+    const btn = document.getElementById("addonModalClearCacheBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Clearing..."; }
+    try {
+      await window.wowHub.clearItemCache();
+      // Reset placeholder "Enchant #XXXX" strings on active character so re-resolve/next sync replaces them cleanly
+      const loadouts = (typeof state === "object" && state && state.character && state.character.loadouts) || {};
+      Object.values(loadouts).forEach(map => {
+        Object.values(map || {}).forEach(it => {
+          if (it && it.enchant && /^Enchant\s*#\d+$/i.test(it.enchant)) {
+            if (!it.enchantId) {
+              const m = it.enchant.match(/#(\d+)/);
+              if (m) it.enchantId = m[1];
+            }
+          }
+        });
+      });
+      if (typeof closeAllModals === "function") closeAllModals();
+      if (typeof showToast === "function") showToast("🗑️ Cleared item-cache.json — refreshing live Forever stats...");
+      if (typeof resolveAllCharacterItems === "function") {
+        await resolveAllCharacterItems(false, true);
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🗑️ Clear Item Cache & Refresh"; }
+    }
+  };
+
   function wrapGlobalSyncFunctions() {
-    // Wrap pickWowFolderUI so picking a folder refreshes the top-bar badge & modal immediately
     window.pickWowFolderUI = async function () {
       const res = await window.wowHub.pickWowFolder();
       if (!res || res.canceled) return;
@@ -207,7 +384,6 @@
       }
     };
 
-    // Wrap installWowSyncAddonUI so it prints the dynamic .toc version and refreshes badge/modal
     window.installWowSyncAddonUI = async function () {
       let dir = (typeof state === "object" && state && state.wowForeverDir) || "";
       if (!dir) {
@@ -234,7 +410,6 @@
       }
     };
 
-    // Wrap syncFromWowNowUI so manual sync refreshes last-sync timestamp inside the modal too
     const origSync = window.syncFromWowNowUI;
     if (typeof origSync === "function" && !origSync._addonHubWrapped) {
       const wrappedSync = async function () {
@@ -247,7 +422,6 @@
       window.syncFromWowNowUI = wrappedSync;
     }
 
-    // Wrap applyWowHubSyncPayload so auto-syncs update the modal's last-sync time
     const origApply = window.applyWowHubSyncPayload;
     if (typeof origApply === "function" && !origApply._addonHubWrapped) {
       const wrappedApply = function (data, isAuto) {
@@ -262,7 +436,6 @@
       window.applyWowHubSyncPayload = wrappedApply;
     }
 
-    // Guard against any legacy hardcoded "WoWForeverHubSync v2.1" toast from older app.js copy
     const origToast = window.showToast;
     if (typeof origToast === "function" && !origToast._addonHubWrapped) {
       const wrappedToast = function (msg) {
@@ -278,18 +451,79 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 5. One-Time Silent save.json Hygiene Migration (Mojibake, Alt Specs & Recipes)
+  // ---------------------------------------------------------------------------
+  function runSaveHygienePass() {
+    if (typeof state !== "object" || !state) return;
+    let dirty = false;
+
+    // 1. Repair mojibake emoji icons in saved pinnedSites
+    if (scrubSitesIcons(state.pinnedSites)) {
+      dirty = true;
+      if (typeof renderPinnedSites === "function") renderPinnedSites();
+    }
+
+    // 2. Clean legacy v2.2.4 artifacts in state.characters (non-Priest "Holy" spec & leaked recipes)
+    if (state.characters && typeof state.characters === "object") {
+      Object.entries(state.characters).forEach(([_k, rec]) => {
+        if (!rec || typeof rec !== "object") return;
+        const cls = String((rec.altMeta && rec.altMeta.className) || "").toLowerCase();
+        if (cls && cls !== "priest" && cls !== "paladin" && rec.character && Array.isArray(rec.character.talentSpecs)) {
+          rec.character.talentSpecs.forEach((sp, idx) => {
+            if (sp && sp.label === "Holy") {
+              sp.label = cls === "warrior" ? "Arms" : `Spec ${idx + 1}`;
+              dirty = true;
+            }
+          });
+        }
+        // Scrub leaked 40+ Alchemy recipes on low-level / non-Alchemist alts
+        const lvl = Number(rec.altMeta && rec.altMeta.level) || 60;
+        const profs = String((rec.character && rec.character.profs) || "").toLowerCase();
+        const knownCount = rec.professions && rec.professions.known ? Object.keys(rec.professions.known).length : 0;
+        if (lvl < 35 && !profs.includes("alchem") && knownCount >= 10) {
+          rec.professions.known = {};
+          dirty = true;
+        }
+      });
+    }
+
+    // Also clean active mirror if active char is a non-Priest/Paladin
+    const activeCls = String((state.altMeta && state.altMeta.className) || "").toLowerCase();
+    if (activeCls && activeCls !== "priest" && activeCls !== "paladin" && state.character && Array.isArray(state.character.talentSpecs)) {
+      state.character.talentSpecs.forEach((sp, idx) => {
+        if (sp && sp.label === "Holy") {
+          sp.label = activeCls === "warrior" ? "Arms" : `Spec ${idx + 1}`;
+          dirty = true;
+        }
+      });
+    }
+
+    // Redirect legacy activeRaidTab === "prep" to "barrow"
+    if (state.activeRaidTab === "prep") {
+      state.activeRaidTab = "barrow";
+      dirty = true;
+    }
+
+    if (dirty && typeof scheduleSave === "function") {
+      scheduleSave();
+    }
+  }
+
   window.addEventListener("DOMContentLoaded", () => {
     wrapGlobalSyncFunctions();
-    ensureHigherAppVersionBadge(HUB_MODULE_VERSION);
+    setAppVersionBadge(HUB_MODULE_VERSION);
     setTimeout(async () => {
       wrapGlobalSyncFunctions();
       try {
         const info = await window.wowHub.getAppInfo();
-        ensureHigherAppVersionBadge((info && info.version) || HUB_MODULE_VERSION);
+        setAppVersionBadge((info && info.version) || HUB_MODULE_VERSION);
       } catch (_) {
-        ensureHigherAppVersionBadge(HUB_MODULE_VERSION);
+        setAppVersionBadge(HUB_MODULE_VERSION);
       }
+      runSaveHygienePass();
+      if (typeof renderCharacter === "function") renderCharacter();
       await refreshAddonSyncStatus();
-    }, 450);
+    }, 550);
   });
 })();

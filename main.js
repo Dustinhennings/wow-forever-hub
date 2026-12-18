@@ -15,11 +15,13 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.13.0";
+const APP_VERSION = "1.14.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
 const ITEM_CACHE_FILE = path.join(APP_DIR, "item-cache.json");
+const BUNDLED_RAID_GUIDES_FILE = path.join(APP_DIR, "renderer", "raid-guides.json");
+const CUSTOM_RAID_GUIDES_FILE = path.join(APP_DIR, "raid-guides-custom.json");
 const SESSION_PARTITION = "persist:wowhub";
 const GEMINI_PARTITION = "persist:gemini-native";
 
@@ -30,12 +32,14 @@ const PROTECTED_NAMES = new Set([
   "save.json.tmp",
   "item-cache.json",
   "item-cache.json.tmp",
+  "raid-guides-custom.json",
+  "raid-guides-custom.json.tmp",
   "node_modules",
   "package-lock.json",
   ".backups"
 ]);
 
-// Known WoW Classic & Forever Enchant ID fallbacks (auto-augmented from Wowhead tooltip lines)
+// Known WoW Classic & Forever Enchant ID fallbacks (auto-augmented from live WoW tooltips & Wowhead)
 const KNOWN_ENCHANTS = {
   "931": "Enchant Gloves - Minor Haste (+1% Haste)",
   "2566": "Enchant Bracer - Healing Power (+24 Healing)",
@@ -151,7 +155,7 @@ const ALLOW_HOST_SUBSTRINGS = [
 ];
 
 let mainWindow = null;
-const webTabs = new Map(); // tabId -> { id, view, url, title, label, isSubTab, pinnedUrl, isLoading, canGoBack, canGoForward, lastActiveAt }
+const webTabs = new Map();
 let activeTabId = null;
 let geminiView = null;
 
@@ -201,10 +205,16 @@ function readItemCache() {
   try {
     if (fs.existsSync(ITEM_CACHE_FILE)) {
       const data = JSON.parse(fs.readFileSync(ITEM_CACHE_FILE, "utf-8"));
-      return { items: data.items || {}, enchants: data.enchants || {} };
+      const cleanEnchants = {};
+      for (const [k, v] of Object.entries(data.enchants || {})) {
+        if (typeof v === "string" && v.trim() && !/^Enchant\s*#\d+$/i.test(v.trim())) {
+          cleanEnchants[k] = v.trim();
+        }
+      }
+      return { items: data.items || {}, enchants: cleanEnchants, nameToId: data.nameToId || {} };
     }
   } catch (_) {}
-  return { items: {}, enchants: {} };
+  return { items: {}, enchants: {}, nameToId: {} };
 }
 
 function writeItemCache(cache) {
@@ -272,18 +282,30 @@ function parseWowheadTooltipHtml(html, expectedItemName) {
   if (!html) return { ilvl: null, slot: "", stats: [], enchantText: "" };
 
   let enchantText = "";
-  const enchMatches = [...html.matchAll(/<span class="q2">([^<]{3,90})<\/span>/gi)].map(m =>
-    decodeHtmlEntities(m[1]).trim()
+  const enchMatches = [...html.matchAll(/<span class="q2">([\s\S]{3,180}?)<\/span>/gi)].map(m =>
+    decodeHtmlEntities(
+      m[1]
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+    ).trim()
   );
   for (const cand of enchMatches) {
-    if (!/^(Equip|Use|Chance on hit|Set):/i.test(cand) && !/\(\d+\/\d+\)/.test(cand)) {
-      enchantText = cand;
+    const clean = cand.replace(/^Enchanted:\s*/i, "").trim();
+    if (
+      clean.length >= 3 &&
+      !/^(Equip|Use|Chance on hit|Set):/i.test(clean) &&
+      !/\(\d+\/\d+\)/.test(clean) &&
+      !/^Made by /i.test(clean)
+    ) {
+      enchantText = clean;
       break;
     }
   }
 
   const text = decodeHtmlEntities(
     html
+      .replace(/<!--[\s\S]*?-->/g, "")
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/(tr|td|th|div|p|li|table)>/gi, "\n")
       .replace(/<[^>]+>/g, " ")
@@ -326,13 +348,14 @@ function parseWowheadTooltipHtml(html, expectedItemName) {
   return { ilvl, slot, stats: stats.slice(0, 10), enchantText };
 }
 
-async function resolveSingleItem(itemId, enchantId, cache) {
+async function resolveSingleItem(itemId, enchantId, cache, forceRefresh = false) {
   const idKey = String(itemId);
   const enchKey = enchantId ? String(enchantId) : "";
   const cachedBase = cache.items[idKey];
-  const cachedEnch = enchKey ? (cache.enchants[enchKey] || KNOWN_ENCHANTS[enchKey] || "") : "";
+  const rawCachedEnch = enchKey ? (cache.enchants[enchKey] || KNOWN_ENCHANTS[enchKey] || "") : "";
+  const cachedEnch = (rawCachedEnch && !/^Enchant\s*#\d+$/i.test(rawCachedEnch)) ? rawCachedEnch : "";
 
-  if (cachedBase && (!enchKey || cachedEnch)) {
+  if (!forceRefresh && cachedBase && (!enchKey || cachedEnch)) {
     return {
       id: Number(itemId),
       name: cachedBase.name,
@@ -364,7 +387,7 @@ async function resolveSingleItem(itemId, enchantId, cache) {
       cache.items[idKey] = baseRecord;
 
       let finalEnch = cachedEnch;
-      if (enchKey && parsed.enchantText) {
+      if (enchKey && parsed.enchantText && !/^Enchant\s*#\d+$/i.test(parsed.enchantText)) {
         finalEnch = parsed.enchantText;
         cache.enchants[enchKey] = parsed.enchantText;
       }
@@ -394,7 +417,7 @@ async function resolveSingleItem(itemId, enchantId, cache) {
   };
 }
 
-async function resolveItemBatch(entries) {
+async function resolveItemBatch(entries, forceRefresh = false) {
   const cache = readItemCache();
   const list = Array.isArray(entries) ? entries : [];
   const results = {};
@@ -417,7 +440,7 @@ async function resolveItemBatch(entries) {
   async function worker() {
     while (cursor < uniqueTasks.length) {
       const task = uniqueTasks[cursor++];
-      const resolved = await resolveSingleItem(task.id, task.ench, cache);
+      const resolved = await resolveSingleItem(task.id, task.ench, cache, !!forceRefresh);
       results[task.key] = resolved;
       if (!results[String(task.id)]) results[String(task.id)] = resolved;
     }
@@ -426,6 +449,141 @@ async function resolveItemBatch(entries) {
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, uniqueTasks.length) }, () => worker()));
   writeItemCache(cache);
   return { ok: true, results, count: uniqueTasks.length };
+}
+
+// ==============================================================================
+// Patchless Raid Guides Storage & Live Hotfix Checker (v1.14.0)
+// ==============================================================================
+function readJsonFileSafe(filePath) {
+  try {
+    if (filePath && fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, "utf-8"));
+    }
+  } catch (_) {}
+  return null;
+}
+
+function loadRaidGuidesData() {
+  const bundled = readJsonFileSafe(BUNDLED_RAID_GUIDES_FILE);
+  const custom = readJsonFileSafe(CUSTOM_RAID_GUIDES_FILE);
+
+  if (custom && custom.raids && (!bundled || (Number(custom.updatedAt) || 0) >= (Number(bundled.updatedAt) || 0))) {
+    return { ok: true, isCustom: true, guides: custom };
+  }
+  if (bundled && bundled.raids) {
+    return { ok: true, isCustom: false, guides: bundled };
+  }
+  return { ok: false, error: "Bundled raid-guides.json not found." };
+}
+
+function saveCustomRaidGuides(payload) {
+  if (!payload || typeof payload !== "object" || !payload.raids || typeof payload.raids !== "object") {
+    return { ok: false, error: "Invalid raid guides payload (missing raids object)." };
+  }
+  const required = ["barrow", "hyjal", "onyxia"];
+  for (const key of required) {
+    if (!payload.raids[key] || !Array.isArray(payload.raids[key].bosses)) {
+      return { ok: false, error: `Invalid raid guides payload: missing raids.${key}.bosses array.` };
+    }
+  }
+  const toSave = {
+    schemaVersion: 1,
+    hotfixDate: String(payload.hotfixDate || new Date().toISOString().slice(0, 10)).trim(),
+    hotfixLabel: String(payload.hotfixLabel || "Custom Updated Guides").trim(),
+    updatedAt: Date.now(),
+    sourceNote: String(payload.sourceNote || "Updated via Patchless Guide Updater").trim(),
+    raids: payload.raids
+  };
+  const tmp = CUSTOM_RAID_GUIDES_FILE + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(toSave, null, 2), "utf-8");
+  fs.renameSync(tmp, CUSTOM_RAID_GUIDES_FILE);
+  return { ok: true, isCustom: true, guides: toSave };
+}
+
+function parseMonthDayYearToIso(monthName, dayStr, yearStr) {
+  const months = {
+    january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+    july: 7, august: 8, september: 9, october: 10, november: 11, december: 12
+  };
+  const m = months[String(monthName || "").toLowerCase()];
+  const d = parseInt(dayStr, 10);
+  const y = parseInt(yearStr, 10);
+  if (!m || !d || !y || y < 2026 || y > 2035) return "";
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+async function checkLatestRaidHotfixes() {
+  const loaded = loadRaidGuidesData();
+  const currentGuideDate = (loaded && loaded.ok && loaded.guides && loaded.guides.hotfixDate) || "2026-12-17";
+  const foundCandidates = [];
+  const sourcesChecked = [];
+
+  // Source 1: ForeverChanges Raid Changes index
+  try {
+    const fcUrl = "https://foreverchanges.pro/patch-notes/raid-changes/";
+    const html = await fetchTextUrl(fcUrl, 7000);
+    sourcesChecked.push("foreverchanges.pro");
+    const slugMatches = [...html.matchAll(/hotfix-(\d{4}-\d{2}-\d{2})/gi)];
+    let bestIso = "";
+    for (const m of slugMatches) {
+      if (m[1] > bestIso) bestIso = m[1];
+    }
+    if (bestIso) {
+      foundCandidates.push({
+        date: bestIso,
+        label: `ForeverChanges Raid Hotfix (${bestIso})`,
+        url: `https://foreverchanges.pro/patch-notes/raid-changes/hotfix-${bestIso}`,
+        source: "foreverchanges.pro"
+      });
+    }
+  } catch (_) {}
+
+  // Source 2: Blizzard official running WoW: Forever Hotfixes post (Article 24315281)
+  try {
+    const blizUrl = "https://news.blizzard.com/en-us/article/24315281/wow-forever-hotfixes-december-17-2026";
+    const html = await fetchTextUrl(blizUrl, 7000);
+    sourcesChecked.push("news.blizzard.com");
+    const dateMatches = [...html.matchAll(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),\s*(202\d)\b/gi)];
+    let bestIso = "";
+    let bestPretty = "";
+    for (const m of dateMatches) {
+      const iso = parseMonthDayYearToIso(m[1], m[2], m[3]);
+      if (iso && iso > bestIso) {
+        bestIso = iso;
+        bestPretty = `${m[1]} ${m[2]}, ${m[3]}`;
+      }
+    }
+    if (bestIso) {
+      foundCandidates.push({
+        date: bestIso,
+        label: `Blizzard WoW: Forever Hotfixes — ${bestPretty}`,
+        url: blizUrl,
+        source: "news.blizzard.com"
+      });
+    }
+  } catch (_) {}
+
+  if (!foundCandidates.length) {
+    return {
+      ok: false,
+      currentGuideDate,
+      error: "Could not reach Blizzard or ForeverChanges hotfix pages right now."
+    };
+  }
+
+  foundCandidates.sort((a, b) => b.date.localeCompare(a.date));
+  const top = foundCandidates[0];
+  return {
+    ok: true,
+    currentGuideDate,
+    latestDate: top.date,
+    latestLabel: top.label,
+    latestUrl: top.url,
+    source: top.source,
+    hasUpdate: top.date > currentGuideDate,
+    sourcesChecked,
+    checkedAt: Date.now()
+  };
 }
 
 // ==============================================================================
@@ -519,7 +677,6 @@ function applyViewBounds() {
   const showWeb = webVisible && !viewsSuspended && lastLayout.web.width > 10 && lastLayout.web.height > 10;
   const activeView = getActiveWebView();
 
-  // Detach all non-active web views (keeps their WebContents & DOM alive in memory!)
   for (const tab of webTabs.values()) {
     if (!tab.view) continue;
     const isTarget = showWeb && tab.view === activeView;
@@ -544,7 +701,6 @@ function applyViewBounds() {
 }
 
 function setupSession(ses) {
-  // Keep Electron's authentic default User-Agent so Google Sign-In never blocks authentication
   let lastStatSent = 0;
   ses.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] }, (details, callback) => {
     if (shouldBlockUrl(details.url)) {
@@ -662,7 +818,6 @@ function closeTabById(tabId) {
   webTabs.delete(tabId);
 
   if (activeTabId === tabId) {
-    // Switch to most recently active remaining tab
     let nextTab = null;
     for (const cand of webTabs.values()) {
       if (!nextTab || (cand.lastActiveAt || 0) > (nextTab.lastActiveAt || 0)) {
@@ -697,7 +852,6 @@ function attachWebTabEvents(tab) {
         }
       };
     }
-    // Open target="_blank" / Ctrl+Click / Middle-Click in a new sub-tab so the current site stays intact!
     openSubTab(url, "");
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("app:shortcut", "focus-web");
@@ -755,7 +909,6 @@ function attachGeminiViewEvents(view) {
         }
       };
     }
-    // Links clicked inside Gemini open in a fresh sub-tab so pinned sites aren't overwritten
     openSubTab(url, "");
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("app:shortcut", "focus-web");
@@ -784,7 +937,6 @@ function createWindow() {
     }
   });
 
-  // Dedicated clean session for Gemini with untouched Electron UA & zero interception
   geminiView = new WebContentsView({
     webPreferences: {
       partition: GEMINI_PARTITION,
@@ -888,6 +1040,8 @@ function findPatchRoot(dir) {
     fs.existsSync(path.join(d, "renderer", "styles.css")) ||
     fs.existsSync(path.join(d, "renderer", "wcl-analyzer.js")) ||
     fs.existsSync(path.join(d, "renderer", "addon-hub.js")) ||
+    fs.existsSync(path.join(d, "renderer", "raid-hub.js")) ||
+    fs.existsSync(path.join(d, "renderer", "raid-guides.json")) ||
     fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync.lua")) ||
     fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync.toc"));
 
@@ -986,7 +1140,44 @@ ipcMain.handle("app:relaunch", () => {
 
 ipcMain.handle("state:load", () => readSaveFile());
 ipcMain.handle("state:save", (_e, data) => ({ ok: true, savedAt: writeSaveFile(data) }));
-ipcMain.handle("items:resolve-batch", (_e, entries) => resolveItemBatch(entries));
+ipcMain.handle("items:resolve-batch", (_e, entries, forceRefresh) => resolveItemBatch(entries, !!forceRefresh));
+ipcMain.handle("items:learn-enchants", (_e, enchMap) => {
+  if (!enchMap || typeof enchMap !== "object") return { ok: false, count: 0 };
+  const cache = readItemCache();
+  let learned = 0;
+  for (const [id, name] of Object.entries(enchMap)) {
+    const cleanId = String(id || "").replace(/[^\d]/g, "");
+    const cleanName = String(name || "").trim();
+    if (cleanId && cleanName && !/^Enchant\s*#\d+$/i.test(cleanName)) {
+      if (cache.enchants[cleanId] !== cleanName) {
+        cache.enchants[cleanId] = cleanName;
+        learned++;
+      }
+    }
+  }
+  if (learned > 0) writeItemCache(cache);
+  return { ok: true, count: learned };
+});
+ipcMain.handle("items:clear-cache", () => {
+  try {
+    if (fs.existsSync(ITEM_CACHE_FILE)) fs.unlinkSync(ITEM_CACHE_FILE);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
+});
+
+// Patchless Raid Guides & Hotfix Watcher IPC (v1.14.0)
+ipcMain.handle("raid:load-guides", () => loadRaidGuidesData());
+ipcMain.handle("raid:save-guides", (_e, payload) => saveCustomRaidGuides(payload));
+ipcMain.handle("raid:reset-guides", () => {
+  try {
+    if (fs.existsSync(CUSTOM_RAID_GUIDES_FILE)) fs.unlinkSync(CUSTOM_RAID_GUIDES_FILE);
+  } catch (_) {}
+  return loadRaidGuidesData();
+});
+ipcMain.handle("raid:check-hotfixes", () => checkLatestRaidHotfixes());
+
 ipcMain.handle("items:enrich-recipes", async (_e, recipes) => {
   const cache = readItemCache();
   if (!cache.nameToId) cache.nameToId = {};
@@ -1092,7 +1283,6 @@ ipcMain.handle("web:clip-current", async () => {
   return { url, title, note: extraNote };
 });
 
-// Direct 1-Click MythicSim Droptimizer Pull (v1.6.2 — strict single-row boundary + Wowhead/name slot resolution + clean source extraction)
 function fetchTextUrl(urlStr, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
     const req = https.get(
@@ -1106,9 +1296,14 @@ function fetchTextUrl(urlStr, timeoutMs = 8000) {
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume();
-          const nextUrl = res.headers.location.startsWith("http")
-            ? res.headers.location
-            : "https://www.wowhead.com" + res.headers.location;
+          let nextUrl = res.headers.location;
+          if (!/^https?:\/\//i.test(nextUrl)) {
+            try {
+              nextUrl = new URL(nextUrl, urlStr).toString();
+            } catch (_) {
+              nextUrl = "https://www.wowhead.com" + nextUrl;
+            }
+          }
           fetchTextUrl(nextUrl, timeoutMs).then(resolve).catch(reject);
           return;
         }
@@ -1139,7 +1334,6 @@ async function searchForeverItemIdByName(itemName, cache) {
     const url = `https://www.wowhead.com/forever/search?q=${encodeURIComponent(clean)}`;
     const html = await fetchTextUrl(url, 8000);
     const targetLow = clean.toLowerCase();
-    // 1. Match JSON item entries in Wowhead Listview: "id":12345,"name":"Second Wind" or "name_enus":"Second Wind"
     const jsonMatches = [...html.matchAll(/"id"\s*:\s*(\d{2,7})[^{}\n]{0,200}?"name(?:_enus)?"\s*:\s*"([^"]+)"/gi)];
     for (const m of jsonMatches) {
       const candId = parseInt(m[1], 10);
@@ -1149,7 +1343,6 @@ async function searchForeverItemIdByName(itemName, cache) {
         return candId;
       }
     }
-    // 2. Fallback: match /forever/item=12345/slug links
     const slugTarget = targetLow.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     const linkMatches = [...html.matchAll(/\/forever\/item=(\d{2,7})(?:\/([a-z0-9-]+))?/gi)];
     for (const m of linkMatches) {
@@ -1160,7 +1353,6 @@ async function searchForeverItemIdByName(itemName, cache) {
         return candId;
       }
     }
-    // 3. Direct canonical redirect page
     const canonM = html.match(/rel="canonical"\s+href="https:\/\/www\.wowhead\.com\/forever\/item=(\d{2,7})/i);
     if (canonM) {
       const candId = parseInt(canonM[1], 10);
@@ -1188,7 +1380,6 @@ async function enrichRouteItemsForever(itemsList) {
       let resolved = null;
       let foreverId = it.itemId ? parseInt(it.itemId, 10) : null;
 
-      // If we have an ID and it's NOT flagged classicData, try direct Forever tooltip first
       if (foreverId && !it.classicData) {
         resolved = await resolveSingleItem(foreverId, "", cache);
         if (!resolved || !resolved.name) {
@@ -1197,7 +1388,6 @@ async function enrichRouteItemsForever(itemsList) {
         }
       }
 
-      // If classicData OR missing ID OR direct ID didn't resolve in dataEnv=16, search WoW: Forever by name!
       if (!resolved || it.classicData) {
         const foundId = await searchForeverItemIdByName(it.item, cache);
         if (foundId) {
@@ -1293,7 +1483,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
   const title = wc.getTitle() || "";
 
   try {
-    // Step 1: Auto-click any visible "Show X more" buttons on MythicSim so hidden upgrades are mounted in DOM
     try {
       const clickedMore = await wc.executeJavaScript(`(() => {
         const btns = [...document.querySelectorAll('button, a, [role="button"]')];
@@ -1315,7 +1504,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
 
       const fullText = (root.innerText || '').replace(/\\r/g, '');
 
-      // 1. Detect baseline Equipped HPS / DPS & Spec
       let equippedScore = '';
       let metric = 'HPS';
       const eqMatch = fullText.match(/(?:Equipped|Baseline|Current)\\s+(?:HPS|DPS)[:\\s]*(\\d{2,5}(?:\\.\\d+)?)\\s*(HPS|DPS)?/i)
@@ -1427,7 +1615,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         });
       }
 
-      // Strategy A: Scan Wowhead / item links inside Droptimizer rows/cards
       const itemLinks = [...root.querySelectorAll('a[href*="item="], a[data-wowhead*="item="]')];
       for (const a of itemLinks) {
         const itemName = (a.innerText || a.textContent || '').replace(/\\s+/g, ' ').trim();
@@ -1497,7 +1684,6 @@ ipcMain.handle("web:pull-mythicsim", async () => {
         });
       }
 
-      // Strategy B: Best Enchants detection
       const isEnchPage = /best enchants/i.test(fullText.slice(0, 1200));
       const enchantItems = [];
       if (items.length === 0 || isEnchPage) {
@@ -1802,7 +1988,7 @@ ipcMain.handle("gemini:open-url", (_e, url) => {
 
 ipcMain.handle("gemini:capture-response", async () => {
   if (!geminiView || !geminiLoaded) {
-    return { ok: false, error: "Open the Gemini AI drawer and run a review first (or use Paste AI Route)." };
+    return { ok: false, error: "Open the Gemini AI drawer and run a review first (or paste manually)." };
   }
   const wc = geminiView.webContents;
   const url = wc.getURL() || "";
@@ -1840,15 +2026,15 @@ ipcMain.handle("gemini:capture-response", async () => {
         clone.querySelectorAll('button, mat-icon, .code-block-decoration, .header-formatted').forEach(el => el.remove());
         rawText = (clone.innerText || clone.textContent || '').replace(/\\r/g, '').trim();
       } else {
-        rawText = (document.body.innerText || '').replace(/\\r/g, '').trim().slice(-12000);
+        rawText = (document.body.innerText || '').replace(/\\r/g, '').trim().slice(-24000);
       }
 
       const allPageCodeBlocks = [...document.querySelectorAll('pre, code')]
         .map(el => (el.innerText || el.textContent || '').trim())
-        .filter(txt => txt.includes('"steps"') && txt.includes('{') && txt.includes('}'));
+        .filter(txt => (txt.includes('"steps"') || txt.includes('"raids"')) && txt.includes('{') && txt.includes('}'));
 
       return {
-        rawText: rawText.slice(0, 16000),
+        rawText: rawText.slice(0, 32000),
         codeBlocks: codeBlocks.slice(-8),
         routeCodeBlocks: allPageCodeBlocks.slice(-4)
       };
@@ -2131,7 +2317,7 @@ ipcMain.handle("wow:install-addon", (_e, wowDir) => installCompanionAddonToWow(w
 ipcMain.handle("wow:sync-now", (_e, wowDir) => readWowSyncNow(wowDir));
 ipcMain.handle("wow:watch-start", (_e, wowDir) => startWowSavedVarsWatcher(wowDir));
 
-// Warcraft Logs Forever v2 API IPC (v1.11.0)
+// Warcraft Logs Forever v2 API IPC
 ipcMain.handle("wcl:test-auth", (_e, creds) => wclApi.testAuth(creds || {}));
 ipcMain.handle("wcl:report-overview", (_e, payload) => wclApi.fetchReportOverview(payload || {}));
 ipcMain.handle("wcl:fight-analysis", (_e, payload) => wclApi.fetchFightAnalysis(payload || {}));
