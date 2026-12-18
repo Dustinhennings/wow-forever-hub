@@ -1,0 +1,273 @@
+/* ==============================================================================
+   Modular Upgrade Route Hub & Alt Leveling Companion (v1.15.0)
+   ============================================================================== */
+
+/* Mode Toggle Bar inside Upgrade Route header */
+.rh-mode-toggle-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #0a0d15;
+  border: 1px solid var(--border);
+}
+.rh-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+.rh-mode-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+.rh-mode-btn.active.leveling {
+  background: rgba(52, 211, 153, 0.18);
+  color: var(--green);
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.45);
+}
+.rh-mode-btn.active.endgame {
+  background: rgba(245, 196, 81, 0.18);
+  color: var(--gold);
+  box-shadow: inset 0 0 0 1px rgba(245, 196, 81, 0.45);
+}
+.rh-mode-auto-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--accent);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rh-mode-auto-pill.pinned {
+  background: rgba(192, 132, 252, 0.14);
+  color: var(--shadow);
+  border-color: rgba(192, 132, 252, 0.35);
+}
+.rh-mode-auto-pill:hover {
+  filter: brightness(1.15);
+}
+
+/* Leveling Companion Hero Banner */
+.rh-lvl-hero {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.08), rgba(56, 189, 248, 0.06) 60%, rgba(15, 20, 32, 0.95));
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  margin-bottom: 12px;
+}
+.rh-lvl-hero-left {
+  flex: 1;
+  min-width: 240px;
+}
+.rh-lvl-hero-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #fff;
+  margin-bottom: 4px;
+}
+.rh-lvl-hero-sub {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+  margin: 0;
+}
+.rh-lvl-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.rh-budget-select {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(245, 196, 81, 0.45);
+  background: #0a0d15;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+  outline: none;
+  cursor: pointer;
+}
+
+/* Two-Column Leveling Companion Grid */
+.rh-lvl-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+@media (max-width: 1080px) {
+  .rh-lvl-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rh-panel-box {
+  background: #0c101a;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.rh-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.rh-panel-head strong {
+  color: #fff;
+  font-size: 13px;
+}
+
+/* Weak & Empty Slot Radar */
+.rh-radar-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 7px;
+}
+.rh-radar-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rh-radar-item.prio-high {
+  border-color: rgba(251, 146, 60, 0.52);
+  background: linear-gradient(180deg, rgba(251, 146, 60, 0.08), var(--surface));
+}
+.rh-radar-item.prio-empty {
+  border-color: rgba(245, 196, 81, 0.42);
+}
+.rh-radar-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.rh-radar-slot {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+}
+.rh-radar-cur {
+  font-size: 11.3px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rh-radar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+/* Suffix Cheat Sheet Chips */
+.rh-suffix-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rh-suffix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.1);
+  color: #a7f3d0;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.rh-suffix-chip:hover {
+  background: rgba(52, 211, 153, 0.22);
+  border-color: var(--green);
+}
+.rh-suffix-chip .rh-sfx-stat {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.rh-tip-box {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  line-height: 1.48;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+
+/* Dungeons in Range Strip */
+.rh-dungeon-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #0c101a;
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+.rh-dungeon-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.rh-dungeon-chip:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+.rh-dungeon-chip.forever-new {
+  border-color: rgba(192, 132, 252, 0.45);
+  background: rgba(192, 132, 252, 0.09);
+}
+
+/* Quick Browse Row */
+.rh-browse-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}

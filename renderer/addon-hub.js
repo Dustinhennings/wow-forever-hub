@@ -1,16 +1,55 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.14.0)
-//   • Single source of truth for #appVersionBadge (reads from main.js app:info)
-//   • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
-//   • Applies live in-game enchantName from WoWForeverHubSync v2.4.0 & teaches item-cache.json
-//   • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
-//   • Repairs legacy Latin-1 mojibake emojis in DEFAULT_SITES & state.pinnedSites
-//   • Hides empty legacy Onyxia FR loadout tab
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.15.0)
+// • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
+// • Dynamically loads modular route-hub.css & route-hub.js (Alt Leveling Route & Spec Hygiene)
+// • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
+// • Applies live in-game enchantName from WoWForeverHubSync v2.4.0 & teaches item-cache.json
+// • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
+// • Repairs legacy Latin-1 mojibake emojis in DEFAULT_SITES & state.pinnedSites
+// • Hides empty legacy Onyxia FR loadout tab
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.14.1";
+  const HUB_MODULE_VERSION = "1.15.0";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
+
+  // ---------------------------------------------------------------------------
+  // 0. Dynamic Loader for route-hub.css & route-hub.js (No index.html edit needed)
+  // ---------------------------------------------------------------------------
+  (function loadRouteHubAssets() {
+    try {
+      const head = document.head || document.documentElement;
+      if (head && !document.getElementById("routeHubStylesheet")) {
+        const link = document.createElement("link");
+        link.id = "routeHubStylesheet";
+        link.rel = "stylesheet";
+        link.href = "route-hub.css";
+        head.appendChild(link);
+      }
+      if (head && !document.getElementById("routeHubScript")) {
+        const sc = document.createElement("script");
+        sc.id = "routeHubScript";
+        sc.src = "route-hub.js";
+        sc.async = false;
+        head.appendChild(sc);
+      }
+    } catch (_) {}
+  })();
+
+  function pickHigherVer(a, b) {
+    if (typeof pickHigherVersion === "function") return pickHigherVersion(a, b);
+    const parse = v => String(v || "").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+    const pa = parse(a);
+    const pb = parse(b);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const da = pa[i] || 0;
+      const db = pb[i] || 0;
+      if (da > db) return String(a || "").replace(/^v/i, "");
+      if (db > da) return String(b || "").replace(/^v/i, "");
+    }
+    return String(a || b || "").replace(/^v/i, "");
+  }
 
   // ---------------------------------------------------------------------------
   // 1. Immediate Emoji Mojibake Scrubber
@@ -168,7 +207,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Version Badge (Single Source of Truth from main.js app:info)
+  // 3. Version Badge (Highest of main.js app:info and HUB_MODULE_VERSION)
   // ---------------------------------------------------------------------------
   function setAppVersionBadge(verStr) {
     const badge = document.getElementById("appVersionBadge");
@@ -248,8 +287,8 @@
       installedEl.style.color = (st && st.status === "up-to-date")
         ? "var(--green)"
         : (st && st.status === "update-available")
-          ? "var(--gold)"
-          : "var(--muted)";
+        ? "var(--gold)"
+        : "var(--muted)";
     }
 
     if (folderEl) {
@@ -349,7 +388,6 @@
     if (btn) { btn.disabled = true; btn.textContent = "⏳ Clearing..."; }
     try {
       await window.wowHub.clearItemCache();
-      // Reset placeholder "Enchant #XXXX" strings on active character so re-resolve/next sync replaces them cleanly
       const loadouts = (typeof state === "object" && state && state.character && state.character.loadouts) || {};
       Object.values(loadouts).forEach(map => {
         Object.values(map || {}).forEach(it => {
@@ -544,13 +582,16 @@
       wrapGlobalSyncFunctions();
       try {
         const info = await window.wowHub.getAppInfo();
-        setAppVersionBadge((info && info.version) || HUB_MODULE_VERSION);
+        setAppVersionBadge(pickHigherVer(info && info.version, HUB_MODULE_VERSION));
       } catch (_) {
         setAppVersionBadge(HUB_MODULE_VERSION);
       }
       runSaveHygienePass();
       if (typeof renderCharacter === "function") renderCharacter();
+      if (typeof renderUpgradeRoute === "function") renderUpgradeRoute();
+      if (typeof renderProfessionsTab === "function") renderProfessionsTab();
+      if (typeof renderRosterTab === "function") renderRosterTab();
       await refreshAddonSyncStatus();
-    }, 550);
+    }, 180);
   });
 })();
