@@ -16,7 +16,7 @@
 --     and exports resetAt timestamps on raidLockouts so weekly clears auto-reset every Tuesday.
 
 local ADDON_NAME = "WoWForeverHubSync"
-local ADDON_VERSION = "2.4.0"
+local ADDON_VERSION = "2.4.1"
 local UINT32_SEC = 4294967.296 -- 2^32 ms in seconds (guards GetTime wraparound)
 local REAL_CURRENCY_ID = 3469
 local REAL_ITEM_ID = 226404
@@ -434,6 +434,9 @@ local function cleanEnchantCandidate(text)
     local low = clean:lower()
     if low:find("^equip:") or low:find("^use:") or low:find("^chance on hit:")
         or low:find("^set:") or low:find("^%(%d+%)%s*set:")
+        or low:find("^restores%s+%+?%d+%s+mana%s+per%s+5")
+        or low:find("^increases%s+healing") or low:find("^increases%s+damage")
+        or low:find("^improves%s+your%s+chance")
         or low:find("^made by ") or low:find("^<made by")
         or low:find("^requires ") or low:find("^item level")
         or low:find("^binds ") or low:find("^unique")
@@ -465,14 +468,20 @@ local function extractEnchantFromTooltipData(data)
         end
     end
 
-    -- Pass 2: Look for green non-Equip/Use/Set tooltip line (classic/Forever style)
+    -- Pass 2: Look for green enchant line BEFORE Durability/Classes/Equip/Set section
     for i = 2, #data.lines do
         local line = data.lines[i]
-        if type(line) == "table" and type(line.leftText) == "string" and type(line.leftColor) == "table" then
-            local c = line.leftColor
-            if isGreenColor(c.r, c.g, c.b) then
-                local cand = cleanEnchantCandidate(line.leftText)
-                if cand then return cand end
+        if type(line) == "table" and type(line.leftText) == "string" then
+            local low = line.leftText:lower()
+            if low:find("^equip:") or low:find("^use:") or low:find("^%(%d+%)%s*set:") then
+                break
+            end
+            if type(line.leftColor) == "table" then
+                local c = line.leftColor
+                if isGreenColor(c.r, c.g, c.b) then
+                    local cand = cleanEnchantCandidate(line.leftText)
+                    if cand then return cand end
+                end
             end
         end
     end

@@ -15,7 +15,7 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.14.0";
+const APP_VERSION = "1.14.1";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -49,7 +49,7 @@ const KNOWN_ENCHANTS = {
   "1891": "Enchant Chest - Greater Stats (+4 All Stats)",
   "1892": "Enchant Chest - Major Health (+100 Health)",
   "1893": "Enchant Chest - Major Mana (+100 Mana)",
-  "911": "Enchant Boots - Minor Speed",
+  "911": "Enchant Boots - Minor Speed (+4% Move Speed)",
   "929": "Enchant Boots - Greater Stamina (+7 Stamina)",
   "1887": "Enchant Boots - Greater Agility",
   "1888": "Enchant Cloak - Greater Resistance (+5 All Resist)",
@@ -65,7 +65,9 @@ const KNOWN_ENCHANTS = {
   "1503": "Lesser Arcanum of Constitution (+100 HP)",
   "1504": "Lesser Arcanum of Rumination (+150 Mana)",
   "8219": "Enchant Necklace - Healing Power (Forever)",
-  "8216": "Enchant Weapon - Insight (Forever)"
+  "8216": "Enchant Weapon - Insight (Forever)",
+  "8492": "Mystic Rugged Armor Kit (+6 Spell Power & +40 Armor)",
+  "8737": "Enchant Boots - Speed (+8% Move Speed)"
 };
 
 // Network-layer ad, tracker & video-ad blocker
@@ -201,13 +203,24 @@ function writeSaveFile(data) {
   return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
 
+function isPollutedEnchantText(str) {
+  const s = String(str || "").trim();
+  if (!s || s.length < 3) return true;
+  if (/^Enchant\s*#\d+$/i.test(s)) return true;
+  if (/^(Equip|Use|Chance on hit|Set):/i.test(s)) return true;
+  if (/^Restores\s+\+?\d+\s+mana\s+per\s+5/i.test(s)) return true;
+  if (/^(Increases|Improves|Reduces)\s+(healing|damage|your\s+chance)/i.test(s)) return true;
+  if (/\(\d+\/\d+\)/.test(s) || /^Made by /i.test(s)) return true;
+  return false;
+}
+
 function readItemCache() {
   try {
     if (fs.existsSync(ITEM_CACHE_FILE)) {
       const data = JSON.parse(fs.readFileSync(ITEM_CACHE_FILE, "utf-8"));
       const cleanEnchants = {};
       for (const [k, v] of Object.entries(data.enchants || {})) {
-        if (typeof v === "string" && v.trim() && !/^Enchant\s*#\d+$/i.test(v.trim())) {
+        if (typeof v === "string" && !isPollutedEnchantText(v)) {
           cleanEnchants[k] = v.trim();
         }
       }
@@ -282,22 +295,18 @@ function parseWowheadTooltipHtml(html, expectedItemName) {
   if (!html) return { ilvl: null, slot: "", stats: [], enchantText: "" };
 
   let enchantText = "";
-  const enchMatches = [...html.matchAll(/<span class="q2">([\s\S]{3,180}?)<\/span>/gi)].map(m =>
-    decodeHtmlEntities(
-      m[1]
+  const rawQ2Matches = [...html.matchAll(/<span class="q2">([\s\S]{3,200}?)<\/span>/gi)];
+  for (const m of rawQ2Matches) {
+    const innerRaw = m[1] || "";
+    const hasExplicitMarker = /<!--\s*e\s*-->/i.test(innerRaw) || /Enchanted:/i.test(innerRaw);
+    if (!hasExplicitMarker) continue;
+    const clean = decodeHtmlEntities(
+      innerRaw
         .replace(/<!--[\s\S]*?-->/g, "")
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
-    ).trim()
-  );
-  for (const cand of enchMatches) {
-    const clean = cand.replace(/^Enchanted:\s*/i, "").trim();
-    if (
-      clean.length >= 3 &&
-      !/^(Equip|Use|Chance on hit|Set):/i.test(clean) &&
-      !/\(\d+\/\d+\)/.test(clean) &&
-      !/^Made by /i.test(clean)
-    ) {
+    ).replace(/^Enchanted:\s*/i, "").trim();
+    if (!isPollutedEnchantText(clean)) {
       enchantText = clean;
       break;
     }
@@ -352,8 +361,8 @@ async function resolveSingleItem(itemId, enchantId, cache, forceRefresh = false)
   const idKey = String(itemId);
   const enchKey = enchantId ? String(enchantId) : "";
   const cachedBase = cache.items[idKey];
-  const rawCachedEnch = enchKey ? (cache.enchants[enchKey] || KNOWN_ENCHANTS[enchKey] || "") : "";
-  const cachedEnch = (rawCachedEnch && !/^Enchant\s*#\d+$/i.test(rawCachedEnch)) ? rawCachedEnch : "";
+  const rawCachedEnch = enchKey ? (KNOWN_ENCHANTS[enchKey] || cache.enchants[enchKey] || "") : "";
+  const cachedEnch = (rawCachedEnch && !isPollutedEnchantText(rawCachedEnch)) ? rawCachedEnch : "";
 
   if (!forceRefresh && cachedBase && (!enchKey || cachedEnch)) {
     return {
@@ -1148,7 +1157,7 @@ ipcMain.handle("items:learn-enchants", (_e, enchMap) => {
   for (const [id, name] of Object.entries(enchMap)) {
     const cleanId = String(id || "").replace(/[^\d]/g, "");
     const cleanName = String(name || "").trim();
-    if (cleanId && cleanName && !/^Enchant\s*#\d+$/i.test(cleanName)) {
+    if (cleanId && cleanName && !isPollutedEnchantText(cleanName)) {
       if (cache.enchants[cleanId] !== cleanName) {
         cache.enchants[cleanId] = cleanName;
         learned++;

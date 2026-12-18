@@ -8,7 +8,7 @@
 //   • Hides empty legacy Onyxia FR loadout tab
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.14.0";
+  const HUB_MODULE_VERSION = "1.14.1";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
@@ -102,7 +102,7 @@
           if (!it || !it.enchant) return;
           const eId = String(it.enchant).replace(/[^\d]/g, "");
           const eName = typeof it.enchantName === "string" ? it.enchantName.trim() : "";
-          if (eId && eName && !/^Enchant\s*#\d+$/i.test(eName)) {
+          if (eId && eName && !/^(Enchant\s*#\d+|Restores\s+\+?\d+\s+mana\s+per\s+5|Increases\s+(healing|damage)|Equip:|Use:|Set:)/i.test(eName)) {
             learnedEnchants[eId] = eName;
             if (targetMap && it.slot != null && typeof mapSlotName === "function") {
               const slotKey = mapSlotName(it.slot);
@@ -497,6 +497,33 @@
           dirty = true;
         }
       });
+    }
+
+    // Scrub any polluted enchant strings (e.g. "Restores +2 mana per 5 sec." on enchant 8737)
+    const KNOWN_FIXES = {
+      "8737": "Enchant Boots - Speed (+8% Move Speed)",
+      "8492": "Mystic Rugged Armor Kit (+6 Spell Power & +40 Armor)"
+    };
+    const BAD_ENCH_RE = /^(Restores\s+\+?\d+\s+mana\s+per\s+5|Increases\s+(healing|damage)|Enchant\s*#\d+)/i;
+    function scrubLoadoutEnchants(charObj) {
+      if (!charObj || !charObj.loadouts) return;
+      Object.values(charObj.loadouts).forEach(map => {
+        Object.values(map || {}).forEach(it => {
+          if (!it || typeof it !== "object") return;
+          const eId = String(it.enchantId || "").replace(/[^\d]/g, "");
+          if (eId && KNOWN_FIXES[eId] && (!it.enchant || BAD_ENCH_RE.test(it.enchant))) {
+            it.enchant = KNOWN_FIXES[eId];
+            dirty = true;
+          } else if (it.enchant && BAD_ENCH_RE.test(it.enchant) && !/^Enchant\s*#\d+$/i.test(it.enchant)) {
+            it.enchant = eId ? `Enchant #${eId}` : "";
+            dirty = true;
+          }
+        });
+      });
+    }
+    scrubLoadoutEnchants(state.character);
+    if (state.characters && typeof state.characters === "object") {
+      Object.values(state.characters).forEach(rec => scrubLoadoutEnchants(rec && rec.character));
     }
 
     // Redirect legacy activeRaidTab === "prep" to "barrow"
