@@ -1,5 +1,5 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.15.0)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.15.2)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
 // • Dynamically loads modular route-hub.css & route-hub.js (Alt Leveling Route & Spec Hygiene)
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
@@ -9,7 +9,7 @@
 // • Hides empty legacy Onyxia FR loadout tab
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.15.0";
+  const HUB_MODULE_VERSION = "1.15.2";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 

@@ -1,5 +1,5 @@
 // ==============================================================================
-// Modular Upgrade Route Hub & Alt Leveling Companion (v1.15.0)
+// Modular Upgrade Route Hub & Alt Leveling Companion (v1.15.2)
 // • Eliminates all hardcoded "HOLY" / "SHADOW" Priest bleed on non-Priest alts
 // • Automatic Level-Based Mode (Lv 1–54 Leveling | Lv 55–60 Endgame) + Manual Toggle
 // • Leveling Mode: Weak/Empty Slot Radar, Class AH Suffix Cheat Sheet,
@@ -517,41 +517,254 @@
     }
   };
 
+  const RANDOM_SUFFIX_RE = /\bof\s+(?:the\s+(?:bear|tiger|monkey|eagle|owl|whale|boar|gorilla|falcon|wolf|eluding|sun|moon)|strength|agility|stamina|intellect|spirit|power|healing|shadow\s+wrath|frozen\s+wrath|fiery\s+wrath|arcane\s+wrath|nature'?s?\s+wrath)\b/gi;
+
+  const GENERIC_SLOT_PREFIX_RE = /^(?:(?:cheap|budget|any|green|blue|boe|ah|slow|fast|2h|1h|two-?hand(?:ed)?|one-?hand(?:ed)?|cloth|leather|mail|plate)\s+)*(?:helm|helmet|head|neck|amulet|necklace|shoulders?|pauldrons|spaulders|cloak|cape|back|chest|chestguard|tunic|robe|vest|bracers?|wrists?|gloves?|gauntlets?|belt|waist|girdle|sash|legs?|leggings?|pants|greaves|boots?|feet|rings?|trinkets?|weapons?|axe|sword|mace|staff|dagger|wand|bow|gun|crossbow|shield)\s+of\b/i;
+
+  function singularizeConsumableName(str) {
+    return String(str || "")
+      .replace(/\bWeightstones\b/gi, "Weightstone")
+      .replace(/\bSharpening Stones\b/gi, "Sharpening Stone")
+      .replace(/\bArmor Kits\b/gi, "Armor Kit")
+      .replace(/\bPotions\b/gi, "Potion")
+      .replace(/\bElixirs\b/gi, "Elixir")
+      .replace(/\bScrolls\b/gi, "Scroll")
+      .replace(/\bBandages\b/gi, "Bandage")
+      .replace(/\bScopes\b/gi, "Scope")
+      .replace(/\bOils\b/gi, "Oil")
+      .replace(/\bBags\b/gi, "Bag")
+      .replace(/\bBombs\b/gi, "Bomb")
+      .replace(/\bDynamites\b/gi, "Dynamite")
+      .trim();
+  }
+
+  function extractAuctionatorTermsFromStep(rawItem) {
+    let text = String(rawItem || "")
+      .replace(/\([^)]*\)/g, " ")   // strip "(x2)", "(req Lv 14)", "(~1g)"
+      .replace(/\[[^\]]*\]/g, " ")  // strip "[AH]"
+      .replace(/["^;]/g, " ")       // strip Auctionator control chars
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text) return [];
+
+    // 1. If it contains "/" (e.g. "Ring of the Bear / of Strength / of the Tiger") or is a
+    //    generic placeholder like "Mail Shoulders of the Bear", pull out any real suffixes instead!
+    const suffixMatches = text.match(RANDOM_SUFFIX_RE) || [];
+    if (text.includes("/") || (GENERIC_SLOT_PREFIX_RE.test(text) && suffixMatches.length > 0)) {
+      if (suffixMatches.length > 0) {
+        return suffixMatches.map(s => s.trim());
+      }
+      // Slash-separated real item names (e.g. "Minor Healing Potion / Lesser Healing Potion")
+      return text.split(/\s*\/\s*/).map(p => singularizeConsumableName(p)).filter(p => p.length >= 3);
+    }
+
+    // 2. Split compound craft/consumable entries like "Coarse Weightstones & Medium Armor Kits"
+    const parts = text.split(/\s*(?:&|\+|\band\b|,)\s*/i).filter(Boolean);
+    const out = [];
+    parts.forEach(part => {
+      const cleaned = singularizeConsumableName(
+        part.replace(/^(?:cheap|budget|any|buy|ah)\s+/i, "").trim()
+      );
+      if (!cleaned || cleaned.length < 3) return;
+      const partSuffixes = cleaned.match(RANDOM_SUFFIX_RE) || [];
+      if (GENERIC_SLOT_PREFIX_RE.test(cleaned) && partSuffixes.length > 0) {
+        partSuffixes.forEach(s => out.push(s.trim()));
+      } else {
+        out.push(cleaned);
+      }
+    });
+    return out;
+  }
+
+  function getAuctionatorBudgetCaps(budgetId, lvl) {
+    const level = Math.max(1, Math.min(60, Number(lvl) || 1));
+    if (budgetId === "frugal") {
+      const armor = level < 25 ? 1 : level < 40 ? 2 : 4;
+      return { armorMax: armor, weaponMax: armor * 2, includeRares: false };
+    }
+    if (budgetId === "comfortable") {
+      const armor = level < 25 ? 8 : level < 40 ? 15 : 30;
+      return { armorMax: armor, weaponMax: level < 25 ? 15 : level < 40 ? 25 : 50, includeRares: true };
+    }
+    if (budgetId === "twink") {
+      return { armorMax: 0, weaponMax: 0, includeRares: true };
+    }
+    // Default: "normal"
+    const armor = level < 25 ? 3 : level < 40 ? 6 : 12;
+    return { armorMax: armor, weaponMax: level < 25 ? 5 : level < 40 ? 10 : 20, includeRares: false };
+  }
+
+  // Exact Auctionator semicolon schema verified from WoW: Forever client export:
+  // searchTerm;itemClass;minIlvl;maxIlvl;minLevel;maxLevel;minCrafted;maxCrafted;minPriceG;maxPriceG;rarity;#;;
+  function formatAuctionatorAdvancedTerm({
+    term = "",
+    itemClass = "",
+    minLevel = 0,
+    maxLevel = 0,
+    maxPriceG = 0,
+    rarity = ""
+  }) {
+    const cleanTerm = String(term || "").replace(/["^;]/g, "").replace(/\s+/g, " ").trim();
+    return [
+      cleanTerm,
+      itemClass || "",
+      "0",
+      "0",
+      String(minLevel || 0),
+      String(maxLevel || 0),
+      "0",
+      "0",
+      "0",
+      String(maxPriceG || 0),
+      rarity === "" || rarity === null || rarity === undefined ? "" : String(rarity),
+      "#",
+      "",
+      ""
+    ].join(";");
+  }
+
+  function isRandomSuffixTerm(str) {
+    return /^of\s+(?:the\s+)?[a-z\s']+$/i.test(String(str || "").trim());
+  }
+
   window.routeHubCopyAuctionatorList = function () {
     const c = (state && state.character) || {};
     const lvl = getActiveCharLevel();
     const cls = getActiveClassTitle();
     const prof = getActiveClassProfile();
     const ur = ensureRouteHubState();
+    const budgetId = ur.levelingBudget || "normal";
+    const caps = getAuctionatorBudgetCaps(budgetId, lvl);
+
+    const minArmorLvl = Math.max(1, lvl - 4);
+    const maxArmorLvl = Math.min(60, lvl + 2);
+    const minWeapLvl = Math.max(1, lvl - 3);
+    const maxWeapLvl = Math.min(60, lvl + 2);
+
+    const rawArmor = lvl >= 40 ? prof.armor40Plus : prof.armorPre40;
+    const armorSub = rawArmor.charAt(0).toUpperCase() + rawArmor.slice(1);
+    const armorClass = `Armor/${armorSub}`;
     const listName = `${(c.name || cls).replace(/\^/g, "")} Lv${lvl} AH`;
 
-    const terms = [];
+    const entries = [];
     const seen = new Set();
-    function addTerm(t) {
-      const clean = String(t || "").replace(/["^]/g, "").trim();
-      if (!clean) return;
-      const low = clean.toLowerCase();
-      if (seen.has(low)) return;
-      seen.add(low);
-      terms.push(`"${clean}"`);
+    function addEntry(entryStr, dedupeKey) {
+      const k = String(dedupeKey || entryStr).toLowerCase();
+      if (!entryStr || seen.has(k)) return;
+      seen.add(k);
+      entries.push(entryStr);
     }
 
-    // 1. Open AH / Crafted / BoE items from the saved leveling route first
+    const suffixQueue = [];
+    const namedItems = [];
+
+    // 1. Parse open AH / Crafted / BoE items from the alt's saved leveling route
     (ur.leveling.steps || []).forEach(s => {
-      if (s && !s.done && /ah|boe|craft|vendor/i.test(String(s.category || ""))) {
-        addTerm(s.item);
+      if (!s || s.done) return;
+      if (!/ah|boe|craft|vendor/i.test(String(s.category || ""))) return;
+      extractAuctionatorTermsFromStep(s.item).forEach(term => {
+        if (isRandomSuffixTerm(term)) {
+          suffixQueue.push(term);
+        } else {
+          namedItems.push(term);
+        }
+      });
+    });
+
+    // 2. Add top class random-enchant green suffixes
+    (prof.suffixes || []).slice(0, 4).forEach(sfx => suffixQueue.push(sfx.term));
+
+    // 3. Emit exact named items / consumables first (unfiltered so consumables match cleanly)
+    namedItems.forEach(nm => {
+      const clean = String(nm || "").replace(/["^;]/g, "").trim();
+      if (clean.length >= 3) addEntry(clean, `named:${clean}`);
+    });
+
+    // 4. Emit filtered Class Armor Uncommon Green suffix searches (e.g. Armor/Mail, Lv 10-16, Uncommon, Max Gold)
+    const uniqueSuffixes = [];
+    const seenSfx = new Set();
+    suffixQueue.forEach(s => {
+      const clean = String(s || "").trim();
+      const low = clean.toLowerCase();
+      if (clean && !seenSfx.has(low)) {
+        seenSfx.add(low);
+        uniqueSuffixes.push(clean);
       }
     });
 
-    // 2. Top class random-enchant green suffixes
-    (prof.suffixes || []).slice(0, 5).forEach(sfx => addTerm(sfx.term));
+    uniqueSuffixes.slice(0, 5).forEach(sfx => {
+      addEntry(
+        formatAuctionatorAdvancedTerm({
+          term: sfx,
+          itemClass: armorClass,
+          minLevel: minArmorLvl,
+          maxLevel: maxArmorLvl,
+          maxPriceG: caps.armorMax,
+          rarity: 2 // Uncommon (Green)
+        }),
+        `armor:${sfx}`
+      );
+    });
 
-    const importStr = `${listName}^${terms.join("^")}`;
+    // 5. Weapons in level bracket (Uncommon, plus Rare on Funded/Twink budgets)
+    addEntry(
+      formatAuctionatorAdvancedTerm({
+        term: "",
+        itemClass: "Weapon",
+        minLevel: minWeapLvl,
+        maxLevel: maxWeapLvl,
+        maxPriceG: caps.weaponMax,
+        rarity: 2
+      }),
+      "weapon:uncommon"
+    );
+    if (caps.includeRares) {
+      addEntry(
+        formatAuctionatorAdvancedTerm({
+          term: "",
+          itemClass: "Weapon",
+          minLevel: minWeapLvl,
+          maxLevel: maxWeapLvl,
+          maxPriceG: caps.weaponMax,
+          rarity: 3 // Rare (Blue)
+        }),
+        "weapon:rare"
+      );
+      addEntry(
+        formatAuctionatorAdvancedTerm({
+          term: "",
+          itemClass: armorClass,
+          minLevel: minArmorLvl,
+          maxLevel: maxArmorLvl,
+          maxPriceG: caps.armorMax,
+          rarity: 3
+        }),
+        "armor:rare"
+      );
+    }
+
+    // 6. Rings / Necks / Trinkets (Armor/Miscellaneous) once alt is Lv 12+
+    if (lvl >= 12) {
+      addEntry(
+        formatAuctionatorAdvancedTerm({
+          term: "",
+          itemClass: "Armor/Miscellaneous",
+          minLevel: minArmorLvl,
+          maxLevel: maxArmorLvl,
+          maxPriceG: caps.armorMax,
+          rarity: 2
+        }),
+        "misc:uncommon"
+      );
+    }
+
+    const importStr = `${listName}^${entries.join("^")}`;
     if (window.wowHub && window.wowHub.copyText) {
       window.wowHub.copyText(importStr);
     }
+    const priceNote = caps.armorMax > 0 ? `≤${caps.armorMax}g armor / ≤${caps.weaponMax}g weap` : "no price cap";
     if (typeof showToast === "function") {
-      showToast(`📋 Copied Auctionator Shopping List (${terms.length} terms) — paste in Auctionator → Shopping → Import!`);
+      showToast(`📋 Copied Filtered Auctionator List (${armorClass} · Lv ${minArmorLvl}–${maxArmorLvl} · Uncommon · ${priceNote})!`);
     }
   };
 
@@ -739,7 +952,7 @@
       `  ]`,
       `}`,
       "```",
-      `Valid category values: "AH Green / BoE", "Quest", "Dungeon", "Crafted / Vendor", "Enchant". Output valid JSON with no comments or trailing commas.`
+      `Valid category values: "AH Green / BoE", "Quest", "Dungeon", "Crafted / Vendor", "Enchant". Put ONE clean singular item per step (do not combine items with "&", "/", or "(x2)" in the "item" field so Auctionator imports cleanly). Output valid JSON with no comments or trailing commas.`
     ].filter(x => x !== "").join("\n");
   }
 
@@ -1508,7 +1721,7 @@
         <div class="rh-panel-box">
           <div class="rh-panel-head">
             <strong>🏷️ Cheap AH Suffixes (${esc(cls)})</strong>
-            <button type="button" class="mini-btn gold" onclick="routeHubCopyAuctionatorList()" title="Copies a ready-to-import Auctionator Shopping List (open AH targets + top suffixes)">📋 Copy Auctionator List</button>
+            <button type="button" class="mini-btn gold" onclick="routeHubCopyAuctionatorList()" title="Copies a level-, armor-, weapon-, Uncommon-, and budget-filtered Auctionator Shopping List (Import in Auctionator → Shopping)">📋 Copy Auctionator List</button>
           </div>
           <div style="font-size:11.3px;color:var(--muted);">Click any suffix to copy it straight for the AH search bar (filter to <strong>Uncommon</strong> &amp; <strong>Lv ${minReq}–${maxReq}</strong>):</div>
           <div class="rh-suffix-chips">${suffixChipsHtml}</div>
