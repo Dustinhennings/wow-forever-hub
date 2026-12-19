@@ -1,7 +1,7 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.15.2)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.16.0)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
-// • Dynamically loads modular route-hub.css & route-hub.js (Alt Leveling Route & Spec Hygiene)
+// • Dynamically loads modular route-hub.css/js & gear-lists.css/js (No index.html edit needed)
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
 // • Applies live in-game enchantName from WoWForeverHubSync v2.4.0 & teaches item-cache.json
 // • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
@@ -9,30 +9,43 @@
 // • Hides empty legacy Onyxia FR loadout tab
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.15.2";
+  const HUB_MODULE_VERSION = "1.16.0";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
   // ---------------------------------------------------------------------------
-  // 0. Dynamic Loader for route-hub.css & route-hub.js (No index.html edit needed)
+  // 0. Dynamic Loader for Modular Assets (route-hub + gear-lists)
   // ---------------------------------------------------------------------------
-  (function loadRouteHubAssets() {
+  (function loadModularAssets() {
     try {
       const head = document.head || document.documentElement;
-      if (head && !document.getElementById("routeHubStylesheet")) {
-        const link = document.createElement("link");
-        link.id = "routeHubStylesheet";
-        link.rel = "stylesheet";
-        link.href = "route-hub.css";
-        head.appendChild(link);
-      }
-      if (head && !document.getElementById("routeHubScript")) {
-        const sc = document.createElement("script");
-        sc.id = "routeHubScript";
-        sc.src = "route-hub.js";
-        sc.async = false;
-        head.appendChild(sc);
-      }
+      if (!head) return;
+      const styles = [
+        { id: "routeHubStylesheet", href: "route-hub.css" },
+        { id: "gearListsStylesheet", href: "gear-lists.css" }
+      ];
+      styles.forEach(s => {
+        if (!document.getElementById(s.id)) {
+          const link = document.createElement("link");
+          link.id = s.id;
+          link.rel = "stylesheet";
+          link.href = s.href;
+          head.appendChild(link);
+        }
+      });
+      const scripts = [
+        { id: "routeHubScript", src: "route-hub.js" },
+        { id: "gearListsScript", src: "gear-lists.js" }
+      ];
+      scripts.forEach(s => {
+        if (!document.getElementById(s.id)) {
+          const sc = document.createElement("script");
+          sc.id = s.id;
+          sc.src = s.src;
+          sc.async = false;
+          head.appendChild(sc);
+        }
+      });
     } catch (_) {}
   })();
 
@@ -105,7 +118,6 @@
   // ---------------------------------------------------------------------------
   // 2. Synchronous Overrides (run BEFORE app.js init() completes!)
   // ---------------------------------------------------------------------------
-  // Drop legacy empty "fr" loadout tab (keep only if user actually has items in loadouts.fr)
   window.getAllLoadoutKeysForCharacter = function (c) {
     const ch = c || (typeof state === "object" && state && state.character) || {};
     const setMeta = ch.setMeta || {};
@@ -287,8 +299,8 @@
       installedEl.style.color = (st && st.status === "up-to-date")
         ? "var(--green)"
         : (st && st.status === "update-available")
-        ? "var(--gold)"
-        : "var(--muted)";
+          ? "var(--gold)"
+          : "var(--muted)";
     }
 
     if (folderEl) {
@@ -381,7 +393,6 @@
     }
   };
 
-  // Clear Item Cache & Re-Resolve (picks up Dec 14 loot buffs + clears stale Enchant #XXXX placeholders)
   window.clearItemCacheAndResolveUI = async function () {
     if (!window.wowHub || typeof window.wowHub.clearItemCache !== "function") return;
     const btn = document.getElementById("addonModalClearCacheBtn");
@@ -454,6 +465,7 @@
         const out = await origSync.apply(this, arguments);
         lastSyncTimestampMs = Date.now();
         await refreshAddonSyncStatus();
+        if (typeof renderGearListsTab === "function") renderGearListsTab();
         return out;
       };
       wrappedSync._addonHubWrapped = true;
@@ -468,6 +480,7 @@
         }
         const out = origApply.apply(this, arguments);
         refreshAddonSyncStatus();
+        if (typeof renderGearListsTab === "function") renderGearListsTab();
         return out;
       };
       wrappedApply._addonHubWrapped = true;
@@ -490,19 +503,17 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. One-Time Silent save.json Hygiene Migration (Mojibake, Alt Specs & Recipes)
+  // 5. One-Time Silent save.json Hygiene Migration
   // ---------------------------------------------------------------------------
   function runSaveHygienePass() {
     if (typeof state !== "object" || !state) return;
     let dirty = false;
 
-    // 1. Repair mojibake emoji icons in saved pinnedSites
     if (scrubSitesIcons(state.pinnedSites)) {
       dirty = true;
       if (typeof renderPinnedSites === "function") renderPinnedSites();
     }
 
-    // 2. Clean legacy v2.2.4 artifacts in state.characters (non-Priest "Holy" spec & leaked recipes)
     if (state.characters && typeof state.characters === "object") {
       Object.entries(state.characters).forEach(([_k, rec]) => {
         if (!rec || typeof rec !== "object") return;
@@ -515,7 +526,6 @@
             }
           });
         }
-        // Scrub leaked 40+ Alchemy recipes on low-level / non-Alchemist alts
         const lvl = Number(rec.altMeta && rec.altMeta.level) || 60;
         const profs = String((rec.character && rec.character.profs) || "").toLowerCase();
         const knownCount = rec.professions && rec.professions.known ? Object.keys(rec.professions.known).length : 0;
@@ -526,7 +536,6 @@
       });
     }
 
-    // Also clean active mirror if active char is a non-Priest/Paladin
     const activeCls = String((state.altMeta && state.altMeta.className) || "").toLowerCase();
     if (activeCls && activeCls !== "priest" && activeCls !== "paladin" && state.character && Array.isArray(state.character.talentSpecs)) {
       state.character.talentSpecs.forEach((sp, idx) => {
@@ -537,7 +546,6 @@
       });
     }
 
-    // Scrub any polluted enchant strings (e.g. "Restores +2 mana per 5 sec." on enchant 8737)
     const KNOWN_FIXES = {
       "8737": "Enchant Boots - Speed (+8% Move Speed)",
       "8492": "Mystic Rugged Armor Kit (+6 Spell Power & +40 Armor)"
@@ -564,7 +572,6 @@
       Object.values(state.characters).forEach(rec => scrubLoadoutEnchants(rec && rec.character));
     }
 
-    // Redirect legacy activeRaidTab === "prep" to "barrow"
     if (state.activeRaidTab === "prep") {
       state.activeRaidTab = "barrow";
       dirty = true;
@@ -591,7 +598,8 @@
       if (typeof renderUpgradeRoute === "function") renderUpgradeRoute();
       if (typeof renderProfessionsTab === "function") renderProfessionsTab();
       if (typeof renderRosterTab === "function") renderRosterTab();
+      if (typeof renderGearListsTab === "function") renderGearListsTab();
       await refreshAddonSyncStatus();
-    }, 180);
+    }, 400);
   });
 })();

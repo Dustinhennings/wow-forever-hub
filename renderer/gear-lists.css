@@ -1,0 +1,365 @@
+/* ==============================================================================
+   Custom Gear Lists & BiS Planner Tab (v1.16.0)
+   ============================================================================== */
+
+.gl-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.gl-set-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.gl-set-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #0c101a;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.gl-set-tab:hover {
+  border-color: #46557d;
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.gl-set-tab.active {
+  background: rgba(245, 196, 81, 0.14);
+  border-color: rgba(245, 196, 81, 0.55);
+  color: var(--gold);
+}
+.gl-set-tab.active.spec-holy {
+  background: var(--holy-bg);
+  border-color: rgba(255, 217, 125, 0.55);
+  color: var(--holy);
+}
+.gl-set-tab.active.spec-shadow {
+  background: var(--shadow-bg);
+  border-color: rgba(192, 132, 252, 0.55);
+  color: var(--shadow);
+}
+.gl-set-tab.active.spec-utility {
+  background: var(--accent-bg);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: var(--accent);
+}
+.gl-set-tab-count {
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.gl-hero {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(245, 196, 81, 0.07), rgba(56, 189, 248, 0.05) 55%, rgba(12, 16, 26, 0.96));
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+.gl-hero-left {
+  flex: 1;
+  min-width: 240px;
+}
+.gl-hero-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #fff;
+  margin-bottom: 4px;
+}
+.gl-hero-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.gl-hero-progress {
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.gl-prog-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.gl-prog-row strong {
+  color: var(--green);
+  font-size: 13.5px;
+}
+.gl-prog-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #0a0d15;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.gl-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--green));
+  transition: width 0.2s ease;
+}
+
+.gl-source-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.gl-src-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #0b0f19;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.gl-src-chip strong {
+  color: var(--text);
+}
+
+.gl-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.gl-search {
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #0a0d15;
+  color: var(--text);
+  font-size: 12px;
+  width: 210px;
+  outline: none;
+}
+.gl-search:focus {
+  border-color: var(--accent);
+}
+
+/* Gear List Table */
+.gl-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.gl-table th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: #0c101a;
+  text-align: left;
+}
+.gl-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(42, 51, 77, 0.55);
+  vertical-align: middle;
+  font-size: 12.5px;
+}
+.gl-table tr:hover td {
+  background: rgba(255, 255, 255, 0.025);
+}
+.gl-table tr.gl-row-obtained td {
+  background: rgba(52, 211, 153, 0.045);
+}
+.gl-table tr.gl-row-obtained:hover td {
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.gl-slot-name {
+  font-weight: 700;
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.gl-slot-cur {
+  font-size: 10.8px;
+  color: var(--muted);
+  margin-top: 2px;
+  max-width: 170px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gl-item-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gl-item-link {
+  color: #a855f7;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.gl-item-link.q-epic { color: #c084fc; }
+.gl-item-link.q-rare { color: #60a5fa; }
+.gl-item-link.q-uncommon { color: #4ade80; }
+.gl-item-link.q-legendary { color: #fb923c; }
+.gl-item-link.q-default { color: #e6ebf5; }
+.gl-item-link:hover {
+  text-decoration: underline;
+}
+
+.gl-ilvl-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+}
+
+.gl-item-stats {
+  font-size: 11px;
+  color: #86efac;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+.gl-alt-line {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.gl-alt-line strong {
+  color: #cbd5e1;
+}
+.gl-note-line {
+  font-size: 11px;
+  color: #93c5fd;
+  margin-top: 2px;
+}
+
+.gl-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.gl-status-pill.equipped {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+}
+.gl-status-pill.bags {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+}
+.gl-status-pill.manual {
+  background: rgba(52, 211, 153, 0.12);
+  color: #a7f3d0;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+.gl-status-pill.alt-owned {
+  background: rgba(245, 196, 81, 0.14);
+  color: var(--gold);
+  border: 1px solid rgba(245, 196, 81, 0.4);
+}
+.gl-status-pill.missing {
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--muted);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.gl-cat-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-bottom: 2px;
+}
+.gl-cat-badge.cat-raid { background: rgba(251, 146, 60, 0.16); color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.35); }
+.gl-cat-badge.cat-dungeon { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+.gl-cat-badge.cat-pix { background: rgba(245, 196, 81, 0.15); color: var(--gold); border: 1px solid rgba(245, 196, 81, 0.38); }
+.gl-cat-badge.cat-quest { background: rgba(52, 211, 153, 0.14); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.35); }
+.gl-cat-badge.cat-crafted { background: rgba(192, 132, 252, 0.14); color: #d8b4fe; border: 1px solid rgba(192, 132, 252, 0.35); }
+.gl-cat-badge.cat-rep { background: rgba(244, 114, 182, 0.14); color: #f9a8d4; border: 1px solid rgba(244, 114, 182, 0.35); }
+.gl-cat-badge.cat-other { background: rgba(148, 163, 184, 0.12); color: var(--muted); border: 1px solid var(--border); }
+
+.gl-enchant-target {
+  font-size: 11.5px;
+  color: #a7f3d0;
+}
+.gl-enchant-cur {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.gl-enchant-missing {
+  font-size: 10.5px;
+  color: var(--fire);
+  margin-top: 2px;
+}
+
+.gl-actions-cell {
+  white-space: nowrap;
+  text-align: right;
+}
+.gl-actions-cell .mini-btn {
+  margin-left: 3px;
+}
+
+.gl-import-preview {
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+.gl-import-preview.ok {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+.gl-import-preview.warn {
+  border-color: rgba(245, 196, 81, 0.45);
+  color: #fde68a;
+}
+
+.gl-empty-slot {
+  color: var(--muted);
+  font-style: italic;
+  font-size: 12px;
+}
