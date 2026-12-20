@@ -1,15 +1,16 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.16.0)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.16.1)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
 // • Dynamically loads modular route-hub.css/js & gear-lists.css/js (No index.html edit needed)
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
 // • Applies live in-game enchantName from WoWForeverHubSync v2.4.0 & teaches item-cache.json
+// • Fixes stale legacy loadout reads in Current Equipped Enchants Audit & Gear Review prompts
 // • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
 // • Repairs legacy Latin-1 mojibake emojis in DEFAULT_SITES & state.pinnedSites
 // • Hides empty legacy Onyxia FR loadout tab
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.16.0";
+  const HUB_MODULE_VERSION = "1.16.1";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
@@ -134,6 +135,170 @@
       if (!fallback.includes(k)) fallback.push(k);
     });
     return fallback;
+  };
+
+  function resolveLiveLoadoutMapForSpec(specHint, c) {
+    const ch = c || (typeof state === "object" && state && state.character) || {};
+    const loadouts = ch.loadouts || {};
+    const sp = specHint === "shadow" ? "shadow" : "holy";
+
+    if (typeof getLoadoutKeyForRouteRole === "function") {
+      const roleKey = getLoadoutKeyForRouteRole(sp, ch);
+      if (roleKey && loadouts[roleKey] && Object.keys(loadouts[roleKey]).length > 0) {
+        return loadouts[roleKey];
+      }
+    }
+    if (ch.activeLoadout && loadouts[ch.activeLoadout] && Object.keys(loadouts[ch.activeLoadout]).length > 0) {
+      return loadouts[ch.activeLoadout];
+    }
+    if (loadouts[sp] && Object.keys(loadouts[sp]).length > 0) {
+      return loadouts[sp];
+    }
+    return loadouts.holy || {};
+  }
+
+  // Fix: Use live Equipment Manager loadouts (eqset_*) in Current Equipped Enchants Audit
+  window.buildCurrentEnchantsAuditBlock = function (specHint) {
+    const sp = specHint === "shadow" ? "shadow" : "holy";
+    const c = (typeof state === "object" && state && state.character) || {};
+    const map = resolveLiveLoadoutMapForSpec(sp, c);
+    const has2H = (typeof isTwoHandMainHand === "function") && isTwoHandMainHand(map);
+
+    const lines = [];
+    let missingCount = 0;
+    let filledSlots = 0;
+
+    (typeof GEAR_SLOTS !== "undefined" ? GEAR_SLOTS : []).filter(s => s.enchantable).forEach(s => {
+      const it = map[s.id];
+      if (!it || (!it.name && !it.id)) {
+        if (s.id === "offhand" && has2H) {
+          lines.push(`- ${s.label}: (empty slot — 2H weapon equipped)`);
+        } else {
+          lines.push(`- ${s.label}: (empty slot)`);
+        }
+        return;
+      }
+      filledSlots++;
+      const nm = it.name || `Item #${it.id}`;
+      const ilvl = it.ilvl ? ` (ilvl ${it.ilvl})` : "";
+      if (it.enchant && String(it.enchant).trim()) {
+        lines.push(`- ${s.label}: ${nm}${ilvl} [Current Enchant: ${it.enchant}]`);
+      } else {
+        missingCount++;
+        lines.push(`- ${s.label}: ${nm}${ilvl} [NO ENCHANT]`);
+      }
+    });
+
+    if (!filledSlots) return "";
+    return [
+      `=== CURRENT EQUIPPED ENCHANTS AUDIT (${sp.toUpperCase()} — ${missingCount} SLOT${missingCount === 1 ? "" : "S"} MISSING ENCHANT) ===`,
+      ...lines,
+      `Note: MythicSim Droptimizer evaluates item drops, NOT enchants. Review the slots above alongside the Droptimizer upgrades—recommend immediate WoW: Forever Phase 1 enchants for keeper/long-term slots and flag slots where I should hold off until a top Droptimizer upgrade drops.`,
+      `=======================================================================================`
+    ].join("\n");
+  };
+
+  // Fix: Include all dynamic Equipment Manager sets (eqset_*) in ALREADY OWNED / EQUIPPED
+  window.collectOwnedCharacterItems = function () {
+    const c = (typeof state === "object" && state && state.character) || {};
+    const loadouts = c.loadouts || {};
+    const ownedIds = new Set();
+    const ownedLowerNames = new Set();
+    const orderedNames = [];
+    const pixList = (typeof PIX_XIZZIX_CASTER_ITEMS !== "undefined" && Array.isArray(PIX_XIZZIX_CASTER_ITEMS))
+      ? PIX_XIZZIX_CASTER_ITEMS
+      : [];
+
+    function addItem(it) {
+      if (!it) return;
+      if (it.id) ownedIds.add(Number(it.id));
+      const nm = (it.name || "").trim();
+      if (nm && !/^Item #\d+$/i.test(nm)) {
+        const low = nm.toLowerCase();
+        if (!ownedLowerNames.has(low)) {
+          ownedLowerNames.add(low);
+          orderedNames.push(nm);
+        }
+      } else if (it.id) {
+        const pix = pixList.find(p => p.id === Number(it.id));
+        if (pix && !ownedLowerNames.has(pix.name.toLowerCase())) {
+          ownedLowerNames.add(pix.name.toLowerCase());
+          orderedNames.push(pix.name);
+        }
+      }
+    }
+
+    const allKeys = window.getAllLoadoutKeysForCharacter(c);
+    const activeKey = c.activeLoadout || allKeys[0] || "holy";
+    const order = [activeKey, ...allKeys.filter(k => k !== activeKey)];
+    order.forEach(lk => {
+      const map = loadouts[lk] || {};
+      (typeof GEAR_SLOTS !== "undefined" ? GEAR_SLOTS : []).forEach(s => addItem(map[s.id]));
+    });
+    (c.bagItems || []).forEach(addItem);
+
+    return { ownedIds, ownedLowerNames, orderedNames };
+  };
+
+  // Fix: Use live Equipment Manager loadouts in AI Gear Review modal prompt
+  window.submitGearReviewPrompt = async function () {
+    if (typeof closeAllModals === "function") closeAllModals();
+
+    const c = (typeof state === "object" && state && state.character) || {};
+    const allKeys = window.getAllLoadoutKeysForCharacter(c);
+    const needsResolve = allKeys.some(lk =>
+      Object.values((c.loadouts && c.loadouts[lk]) || {}).some(it =>
+        it && it.id && (!it.name || /^Item #\d+$/i.test(it.name) || !it.stats || !it.stats.length)
+      )
+    );
+    if (needsResolve && typeof resolveAllCharacterItems === "function") {
+      await resolveAllCharacterItems(true);
+    }
+
+    const holyMap = resolveLiveLoadoutMapForSpec("holy", c);
+    const shadowKey = (typeof getLoadoutKeyForRouteRole === "function") ? getLoadoutKeyForRouteRole("shadow", c) : "shadow";
+    const shadowMap = (shadowKey && c.loadouts && c.loadouts[shadowKey]) || (c.loadouts && c.loadouts.shadow) || {};
+    const uniqueBags = (typeof getDeduplicatedBagItems === "function" ? getDeduplicatedBagItems() : []).map(b => {
+      const nm = b.name || `Item #${b.id}`;
+      return b.ilvl ? `${nm} (ilvl ${b.ilvl})` : nm;
+    });
+
+    const customEl = document.getElementById("reviewCustomQuestion");
+    const customQ = customEl ? customEl.value.trim() : "";
+    const preset = (typeof selectedReviewPreset !== "undefined" && selectedReviewPreset) ? selectedReviewPreset : "roadmap";
+
+    const presetInstructions = {
+      roadmap: `Give me a prioritized upgrade roadmap: (1) my top 5 highest-impact Holy upgrades right now across dungeons, quests, Pix Xizzix, and Phase 1 raids, (2) what to spend my Undermine Reals on next, and (3) any missing enchants or profession fixes.`,
+      reals: `Focus strictly on my Tarnished Undermine Reals (${c.reals || 0} held, 250 cap). Based on my exact current Holy gear, what should I buy from Pix Xizzix next—or should I hold Reals—and why?`,
+      enchants: `Audit every slot marked [NO ENCHANT] or weak enchant on my Holy set using ONLY WoW: Forever Phase 1 available enchants (Neck Healing Power, Weapon Insight, Off-Hand Wisdom, Boots Speed, Gloves Minor Haste/Mystic Rugged Kit, Bracer Healing, Chest Greater Stats, Libram of Voracity). Flag any quick profession or raid-prep fixes too.`,
+      shadow: `Review my Shadow off-spec loadout specifically: calculate my current Spell Hit Rating toward the 70 Hit Rating (7%) gear cap, highlight the easiest/cheapest Shadow upgrades, and note crossover pieces I can share with Holy.`
+    };
+
+    const activeRole = (c.setMeta && c.setMeta[c.activeLoadout] && c.setMeta[c.activeLoadout].role) || c.activeLoadout;
+    const routeSpec = preset === "shadow" ? "shadow" : (activeRole === "shadow" ? "shadow" : "holy");
+
+    const prompt = [
+      typeof buildForeverRulesAnchor === "function" ? buildForeverRulesAnchor() : "",
+      ``,
+      `**Character:** ${c.name || "Alliance Priest"} | ${c.raceClass || "Gnome Priest (Level 60)"}`,
+      `**Professions:** ${c.profs || "300 Herbalism / 299 Alchemy"}`,
+      `**Currencies:** ${c.reals || 0} Tarnished Undermine Reals | ${c.gold || 0}g available`,
+      `**Talents / Spec:** ${c.talents || "Holy Main Spec / Shadow Off-Spec"}`,
+      ``,
+      typeof formatLoadoutRich === "function" ? formatLoadoutRich("Holy (Main Spec)", holyMap) : "",
+      (preset === "shadow" || Object.keys(shadowMap).length > 0) && typeof formatLoadoutRich === "function"
+        ? `\n${formatLoadoutRich("Shadow (Off-Spec)", shadowMap)}`
+        : "",
+      uniqueBags.length ? `\n**Unique Bag Swaps (excluding Shadow set):** ${uniqueBags.join(", ")}` : "",
+      ``,
+      `**Task:** ${presetInstructions[preset] || presetInstructions.roadmap}`,
+      customQ ? `**Extra Constraint / Question:** ${customQ}` : "",
+      typeof buildRouteJsonInstruction === "function" ? buildRouteJsonInstruction(routeSpec) : ""
+    ].filter(Boolean).join("\n");
+
+    if (typeof sendContextToGemini === "function") {
+      sendContextToGemini(prompt, "Resolved Gear Review");
+    }
   };
 
   // Wrap mergeSingleSyncCharIntoRecord to ingest live enchantName, real alt spec labels,
@@ -299,8 +464,8 @@
       installedEl.style.color = (st && st.status === "up-to-date")
         ? "var(--green)"
         : (st && st.status === "update-available")
-          ? "var(--gold)"
-          : "var(--muted)";
+        ? "var(--gold)"
+        : "var(--muted)";
     }
 
     if (folderEl) {
@@ -600,6 +765,6 @@
       if (typeof renderRosterTab === "function") renderRosterTab();
       if (typeof renderGearListsTab === "function") renderGearListsTab();
       await refreshAddonSyncStatus();
-    }, 400);
+    }, 350);
   });
 })();
