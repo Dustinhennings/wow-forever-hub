@@ -1,16 +1,18 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.16.1)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.16.2)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
 // • Dynamically loads modular route-hub.css/js & gear-lists.css/js (No index.html edit needed)
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
 // • Applies live in-game enchantName from WoWForeverHubSync v2.4.0 & teaches item-cache.json
 // • Fixes stale legacy loadout reads in Current Equipped Enchants Audit & Gear Review prompts
+// • Fixes Phase 1 Enchants: removes AQ/non-P1 enchants (Gloves Healing/Shadow Power,
+//   Cloak Subtlety, Chest Major Mana) from Gemini prompt anchor, auto-audit & saved routes
 // • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
 // • Repairs legacy Latin-1 mojibake emojis in DEFAULT_SITES & state.pinnedSites
 // • Hides empty legacy Onyxia FR loadout tab
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.16.1";
+  const HUB_MODULE_VERSION = "1.16.2";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
@@ -157,6 +159,99 @@
     return loadouts.holy || {};
   }
 
+  // Fix (v1.16.2): Verified WoW: Forever Phase 1 Caster/Healer Enchants ONLY
+  // Removes AQ-locked enchants (Gloves Healing/Shadow Power, Cloak Subtlety) & Major Mana
+  const VERIFIED_P1_CASTER_ENCHANTS = {
+    holy: {
+      head: { name: "Lesser Arcanum of Rumination (+150 Mana) / Voracity (+8 Stat)", gain: "+150 Mana / +8 Stat", notes: "Apply on keeper helm (or Arcanum of Focus +8 Heal/SP)" },
+      neck: { name: "Enchant Necklace - Healing Power (+11 Heal / +4 SP)", gain: "+11 Healing", notes: "WoW: Forever exclusive — apply on keeper neck" },
+      back: { name: "Enchant Cloak - Greater Resistance (+5 All Resist)", gain: "+5 All Resist", notes: "Phase 1 raid survival (or Superior Defense +70 Armor / +15 FR swap)" },
+      chest: { name: "Enchant Chest - Greater Stats (+4 All Stats)", gain: "+4 All Stats", notes: "Phase 1 BiS chest enchant (or Major Intellect +10 Int)" },
+      wrist: { name: "Enchant Bracer - Healing Power (+24 Healing)", gain: "+24 Healing", notes: "Or Mana Regen (+4 MP5) for long endurance fights" },
+      hands: { name: "Enchant Gloves - Minor Haste (+1% Haste)", gain: "+1% Haste", notes: "Phase 1 BiS gloves enchant (or Mystic Rugged Armor Kit +6 SP / +40 Armor)" },
+      legs: { name: "Lesser Arcanum of Rumination (+150 Mana) / Voracity (+8 Stat)", gain: "+150 Mana / +8 Stat", notes: "Apply on keeper legs (or Mystic Rugged Armor Kit +6 SP / +40 Armor)" },
+      feet: { name: "Enchant Boots - Speed (+8% Move Speed)", gain: "+8% Run Speed", notes: "Mandatory cheap raid survival enchant — apply now" },
+      mainhand: { name: "Enchant Weapon - Insight (or +55 Healing)", gain: "Forever BiS", notes: "Apply on keeper weapon; +55 Healing is pure throughput alternative" },
+      offhand: { name: "Enchant Off-Hand - Wisdom", gain: "Forever BiS", notes: "WoW: Forever exclusive off-hand enchant" }
+    },
+    shadow: {
+      head: { name: "Arcanum of Focus (+8 Spell Power)", gain: "+8 SP", notes: "Hold if upgrading Head soon (or Lesser Arcanum of Voracity)" },
+      neck: { name: "Enchant Necklace - Spell Power (+6 SP)", gain: "+6 SP", notes: "WoW: Forever exclusive — apply on keeper neck" },
+      back: { name: "Enchant Cloak - Greater Resistance (+5 All Resist)", gain: "+5 All Resist", notes: "Phase 1 raid survival (Cloak Subtlety is AQ-locked)" },
+      chest: { name: "Enchant Chest - Greater Stats (+4 All Stats)", gain: "+4 All Stats", notes: "Phase 1 BiS chest enchant (or Major Intellect +10 Int)" },
+      wrist: { name: "Enchant Bracer - Mana Regeneration (+4 MP5)", gain: "+4 MP5", notes: "Or +7 Intellect" },
+      hands: { name: "Enchant Gloves - Minor Haste (+1% Haste)", gain: "+1% Haste", notes: "Phase 1 BiS caster gloves (Shadow Power +20 is AQ-locked; or Mystic Rugged Armor Kit)" },
+      legs: { name: "Arcanum of Focus (+8 Spell Power)", gain: "+8 SP", notes: "Hold if upgrading Legs soon (or Mystic Rugged Armor Kit +6 SP / +40 Armor)" },
+      feet: { name: "Enchant Boots - Speed (+8% Move Speed)", gain: "+8% Run Speed", notes: "Mandatory cheap raid survival enchant — apply now" },
+      mainhand: { name: "Enchant Weapon - Spell Power (+30 SP)", gain: "+30 SP", notes: "Apply on keeper Shadow weapon" },
+      offhand: { name: "Enchant Off-Hand - Wisdom", gain: "Forever BiS", notes: "WoW: Forever exclusive off-hand enchant" }
+    }
+  };
+
+  window.buildAutoEnchantStepsForSpec = function (spec) {
+    const sp = spec === "shadow" ? "shadow" : "holy";
+    const recs = VERIFIED_P1_CASTER_ENCHANTS[sp];
+    const c = (typeof state === "object" && state && state.character) || {};
+    const gearMap = resolveLiveLoadoutMapForSpec(sp, c);
+    const has2H = (typeof isTwoHandMainHand === "function") && isTwoHandMainHand(gearMap);
+    const out = [];
+    let idx = 0;
+
+    (typeof GEAR_SLOTS !== "undefined" ? GEAR_SLOTS : []).filter(s => s.enchantable && recs[s.id]).forEach(slotDef => {
+      if (slotDef.id === "offhand" && has2H) return;
+      const eq = gearMap[slotDef.id];
+      if (!eq || (!eq.name && !eq.id)) return;
+      if (eq.enchant && String(eq.enchant).trim()) return;
+      const rec = recs[slotDef.id];
+      out.push({
+        id: "rs_ench_" + Date.now() + "_" + (idx++),
+        priority: 90 + idx,
+        item: rec.name,
+        slot: slotDef.label,
+        source: `Enchanter / AH (for ${eq.name || slotDef.label})`,
+        category: "Enchant",
+        gain: rec.gain,
+        gainNum: 0,
+        notes: rec.notes,
+        classicData: false,
+        done: false,
+        ownedStatus: ""
+      });
+    });
+    return out;
+  };
+
+  // Fix (v1.16.2): Override Phase 1 Ground-Truth Rules anchor so Gemini never suggests AQ enchants or Major Mana
+  window.buildForeverRulesAnchor = function () {
+    const { ownedIds, ownedLowerNames, orderedNames } = window.collectOwnedCharacterItems();
+
+    function pixLabel(itemId, fallbackName, role) {
+      const isOwned = ownedIds.has(itemId) || ownedLowerNames.has(fallbackName.toLowerCase());
+      return `${fallbackName} (${role}${isOwned ? " — ALREADY OWNED" : ""})`;
+    }
+
+    const lines = [
+      `=== WOW: FOREVER PHASE 1 GROUND-TRUTH RULES (DO NOT HALLUCINATE CLASSIC/SoD/AQ ITEMS) ===`,
+      `- Current Phase (Dec 2026): Phase 1 raids ONLY — Barrow Deeps (10p, 8 bosses; 3 behind Watchers rep), Hyjal Summit (20p, 13 bosses), and Onyxia's Lair (40p). Molten Core, ZG, AQ, and AV Exalted (e.g., Lei of the Lifegiver) are NOT available unless explicitly verified in Forever Phase 1.`,
+      `- Pix Xizzix (Booty Bay, 250 Real Cap) DOES NOT sell SoD Tier 1 or T0.5 tokens. Exact caster/healer items:`,
+      `  • Trinkets (125 Reals, ilvl 65, Unique-Equipped 1): ${pixLabel(272439, "Serenity Field", "Holy BiS")} | ${pixLabel(272438, "Weakness Analyzer", "Shadow/Dual")}`,
+      `  • Rings (75 Reals, ilvl 65): ${pixLabel(272407, "Blessed Band of Light", "Holy BiS")} | ${pixLabel(272406, "Channeler's Ring", "Shadow")}`,
+      `  • Cloaks (75 Reals, ilvl 65): ${pixLabel(272413, "Drape of Recovery", "Holy")} | ${pixLabel(272411, "Arcanoweave Cloak", "Shadow")}`,
+      `  • Belts (100 Reals, ilvl 60): ${pixLabel(272394, "Penitent's Cinch", "Holy BiS")} | ${pixLabel(272393, "Magician's Cord", "Shadow")}`,
+      `  • Post-Gear Real Sink (Dec 11 Hotfix): Damaged Undermine Supply Crates now drop Dark Runes, Death Lotus, and boosted raiding herbs.`,
+      `- Unified Ratings: 10 Hit = 1%, 14 Crit = 1%, 10 Haste = 1%. +Healing converts ~35% to Spell Damage. Shadow Hit cap = 70 Hit Rating on gear (+5/5 Shadow Focus).`,
+      `- Verified WoW: Forever Phase 1 Caster/Healer Enchants (DO NOT recommend AQ-locked Gloves Healing Power, Gloves Shadow Power, Cloak Subtlety, or Chest Major Mana): Neck (Healing Power +11 Heal/+4 SP | Spell Power +6 SP), Weapon (Insight | Recovery | Revelation | Healing Power +55 | Spell Power +30), Off-Hand (Wisdom), Chest (Greater Stats +4 All | Major Intellect +10 Int), Bracer (Healing Power +24 | Mana Regen +4 MP5), Gloves (Minor Haste +1% | Mystic Rugged Armor Kit +6 SP/+40 Armor), Boots (Minor Speed / Speed +8%), Back (Greater Resistance +5 All | Superior Defense +70 Armor | Greater Fire Resistance +15 FR), Head/Legs (Arcanum of Focus +8 Heal/SP | Lesser Arcanum of Voracity +8 Stat | Lesser Arcanum of Rumination +150 Mana | Mystic Rugged Armor Kit).`,
+      `- World buffs & Darkmoon Faire buffs drop on raid entry. Drakefire Amulet only needs to be in bags for Onyxia.`
+    ];
+
+    if (orderedNames.length) {
+      lines.push(`- ALREADY OWNED / EQUIPPED (DO NOT RECOMMEND): ${orderedNames.join(", ")}.`);
+    }
+    lines.push(`- DUPLICATE GUARDRAIL: Never recommend any Pix Xizzix item or drop listed in ALREADY OWNED. If a vendor item does not appear as a positive upgrade in the Droptimizer, assume I already own it or it is not an upgrade.`);
+    lines.push(`=======================================================================================`);
+    return lines.join("\n");
+  };
+
   // Fix: Use live Equipment Manager loadouts (eqset_*) in Current Equipped Enchants Audit
   window.buildCurrentEnchantsAuditBlock = function (specHint) {
     const sp = specHint === "shadow" ? "shadow" : "holy";
@@ -270,7 +365,7 @@
     const presetInstructions = {
       roadmap: `Give me a prioritized upgrade roadmap: (1) my top 5 highest-impact Holy upgrades right now across dungeons, quests, Pix Xizzix, and Phase 1 raids, (2) what to spend my Undermine Reals on next, and (3) any missing enchants or profession fixes.`,
       reals: `Focus strictly on my Tarnished Undermine Reals (${c.reals || 0} held, 250 cap). Based on my exact current Holy gear, what should I buy from Pix Xizzix next—or should I hold Reals—and why?`,
-      enchants: `Audit every slot marked [NO ENCHANT] or weak enchant on my Holy set using ONLY WoW: Forever Phase 1 available enchants (Neck Healing Power, Weapon Insight, Off-Hand Wisdom, Boots Speed, Gloves Minor Haste/Mystic Rugged Kit, Bracer Healing, Chest Greater Stats, Libram of Voracity). Flag any quick profession or raid-prep fixes too.`,
+      enchants: `Audit every slot marked [NO ENCHANT] or weak enchant on my Holy set using ONLY WoW: Forever Phase 1 available enchants (Neck Healing Power, Weapon Insight, Off-Hand Wisdom, Boots Speed, Gloves Minor Haste/Mystic Rugged Kit, Bracer Healing, Chest Greater Stats/Major Intellect, Cloak Greater Resistance, Arcanum of Rumination/Voracity). Flag any quick profession or raid-prep fixes too.`,
       shadow: `Review my Shadow off-spec loadout specifically: calculate my current Spell Hit Rating toward the 70 Hit Rating (7%) gear cap, highlight the easiest/cheapest Shadow upgrades, and note crossover pieces I can share with Holy.`
     };
 
@@ -464,8 +559,8 @@
       installedEl.style.color = (st && st.status === "up-to-date")
         ? "var(--green)"
         : (st && st.status === "update-available")
-        ? "var(--gold)"
-        : "var(--muted)";
+          ? "var(--gold)"
+          : "var(--muted)";
     }
 
     if (folderEl) {
@@ -670,6 +765,57 @@
   // ---------------------------------------------------------------------------
   // 5. One-Time Silent save.json Hygiene Migration
   // ---------------------------------------------------------------------------
+  function scrubInvalidPhase1RouteEnchants(upgradeRoutesObj) {
+    if (!upgradeRoutesObj || typeof upgradeRoutesObj !== "object") return false;
+    let changed = false;
+
+    ["holy", "shadow"].forEach(sp => {
+      const bucket = upgradeRoutesObj[sp];
+      if (!bucket || !Array.isArray(bucket.steps)) return;
+      const seenSlots = new Set();
+      const nextSteps = [];
+
+      bucket.steps.forEach(step => {
+        if (!step || typeof step !== "object") return;
+        if (step.category === "Enchant") {
+          const nm = String(step.item || "");
+          if (/gloves?\s*[-—:]\s*(healing|shadow)\s+power/i.test(nm)) {
+            step.item = "Enchant Gloves - Minor Haste (+1% Haste)";
+            step.gain = "+1% Haste";
+            step.notes = "Replaced AQ-locked gloves enchant — Minor Haste is Phase 1 BiS";
+            changed = true;
+          } else if (/cloak\s*[-—:]\s*subtlety/i.test(nm)) {
+            step.item = "Enchant Cloak - Greater Resistance (+5 All Resist)";
+            step.gain = "+5 All Resist";
+            step.notes = "Replaced AQ-locked Cloak Subtlety — hold for Hide of the Wild / Shroud of Vitality";
+            changed = true;
+          } else if (/chest\s*[-—:]\s*major\s+mana/i.test(nm)) {
+            step.item = "Enchant Chest - Greater Stats (+4 All Stats)";
+            step.gain = "+4 All Stats";
+            step.notes = "Phase 1 BiS chest enchant (or Major Intellect +10 Int)";
+            changed = true;
+          }
+
+          // Deduplicate if scrubbing caused two identical slot enchants
+          const dedupeKey = `${String(step.slot || "").toLowerCase()}::${String(step.item || "").toLowerCase()}`;
+          if (seenSlots.has(dedupeKey)) {
+            changed = true;
+            return;
+          }
+          seenSlots.add(dedupeKey);
+        }
+        nextSteps.push(step);
+      });
+
+      if (nextSteps.length !== bucket.steps.length) {
+        bucket.steps = nextSteps;
+        changed = true;
+      }
+    });
+
+    return changed;
+  }
+
   function runSaveHygienePass() {
     if (typeof state !== "object" || !state) return;
     let dirty = false;
@@ -679,9 +825,16 @@
       if (typeof renderPinnedSites === "function") renderPinnedSites();
     }
 
+    if (scrubInvalidPhase1RouteEnchants(state.upgradeRoutes)) {
+      dirty = true;
+    }
+
     if (state.characters && typeof state.characters === "object") {
       Object.entries(state.characters).forEach(([_k, rec]) => {
         if (!rec || typeof rec !== "object") return;
+        if (scrubInvalidPhase1RouteEnchants(rec.upgradeRoutes)) {
+          dirty = true;
+        }
         const cls = String((rec.altMeta && rec.altMeta.className) || "").toLowerCase();
         if (cls && cls !== "priest" && cls !== "paladin" && rec.character && Array.isArray(rec.character.talentSpecs)) {
           rec.character.talentSpecs.forEach((sp, idx) => {
@@ -742,8 +895,13 @@
       dirty = true;
     }
 
-    if (dirty && typeof scheduleSave === "function") {
-      scheduleSave();
+    if (dirty) {
+      if (typeof syncUpgradeRouteWithOwnedGear === "function") {
+        syncUpgradeRouteWithOwnedGear(false);
+      }
+      if (typeof scheduleSave === "function") {
+        scheduleSave();
+      }
     }
   }
 
