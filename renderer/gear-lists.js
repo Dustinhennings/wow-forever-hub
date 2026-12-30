@@ -1,14 +1,16 @@
 // ==============================================================================
-// Gear Lists & Multi-Source BiS Engine (v1.18.0)
-// • Wowhead-style ranked candidate ladders (#1 BiS, #2 Alt, #3 Pre-Raid/Budget)
-// • Pluggable BiS Source Registry (MythicSim, Zockify, Mobalytics + Custom URL/Sheet/JSON)
-// • Live Fetch & Update Checker with Upstream Slot Diff Modal
-// • 3 Views: By Slot (Ranked Ladder) | By Boss (Raid Drop Matrix) | Consensus Diff
+// Gear Lists & Multi-Source BiS Engine (v1.18.1)
+// • Heavy-hitter live sources: Wowhead, Icy Veins, wowtbc.gg, MythicSim, Zockify, Mobalytics
+// • Scraps stale pre-v1.18.1 hardcoded starter BiS presets (keeps user-made sets!)
+// • Pre-Raid Anti-Downgrade check: detects owned Raid BiS items, 2H OH coverage & higher iLvl
+// • 1-click "Pull All" + Live Sources spec filter (All / Holy / Shadow)
+// • Wowhead-style ranked ladders (#1 BiS, #2 Alt, #3 Budget) + By Boss + Consensus Diff
 // • Full Equipped / In Bags / 🏦 In Bank auto-detection + ForeverChanges Δ FC links
-// • 100% backward-compatible with existing save.json gearListsByChar schema
 // • Strictly uses HTML modals + setViewsSuspended(true/false) — zero native dialogs
 // ==============================================================================
 (function () {
+  const SOURCES_SCHEMA_VERSION = 2;
+
   const SLOTS = [
     { id: "head", label: "Head", enchantable: true },
     { id: "neck", label: "Neck", enchantable: true },
@@ -34,44 +36,67 @@
   let glViewMode = "slot"; // slot | boss | diff
   let glStatusFilter = "all"; // all | missing | obtained
   let glCategoryFilter = "all";
+  let glSourceRoleFilter = "primary"; // primary | shadow | all
   let glSearchText = "";
   let glEditingSlotId = null;
   let glEditingCandidates = [];
   let glSetModalMode = "create"; // create | edit
   let glLastParsedImport = null;
-  let glLastDiffState = null; // { sourceId, oldNameMap, newSnapshot }
+  let glLastDiffState = null;
   let glIsFetchingSourceId = "";
+  let glIsPullingAll = false;
 
-  // Verified live WoW: Forever BiS source templates (Dec 2026)
+  // Verified live WoW: Forever heavy-hitter BiS source templates (Dec 2026)
   function getDefaultSourcesForClass(classNameRaw) {
     const cls = String(classNameRaw || "priest").toLowerCase();
     if (cls.includes("priest")) {
       return [
-        { id: "src_ms_holy_pre", name: "MythicSim (Holy Pre-Raid)", shortName: "MythicSim", provider: "mythicsim", specRole: "holy", phase: "preraid", url: "https://mythicsim.com/wow-forever/bis/holy-priest", specLabel: "Holy", notes: "Simmed pre-raid HPS baseline (healer Tier 1 raid sim provisional)" },
-        { id: "src_zk_holy", name: "Zockify (Holy BiS)", shortName: "Zockify", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/priest/holy/", specLabel: "Holy", notes: "Alliance/Horde curated Raid & Pre-Raid Holy list w/ enchants" },
-        { id: "src_mb_holy", name: "Mobalytics (Holy BiS)", shortName: "Mobalytics", provider: "mobalytics", specRole: "holy", phase: "raid", url: "https://mobalytics.gg/wow-forever/bis-lists/holy-priest", specLabel: "Holy", notes: "Community/creator Holy Priest BiS tracker" },
-        { id: "src_ms_shadow", name: "MythicSim (Shadow T1)", shortName: "MythicSim", provider: "mythicsim", specRole: "shadow", phase: "raid", url: "https://mythicsim.com/wow-forever/bis/shadow-priest", specLabel: "Shadow", notes: "10,000-iteration Rust sim (Tier 1 & Pre-Raid)" },
-        { id: "src_mb_shadow", name: "Mobalytics (Shadow BiS)", shortName: "Mobalytics", provider: "mobalytics", specRole: "shadow", phase: "raid", url: "https://mobalytics.gg/wow-forever/bis-lists/shadow-priest", specLabel: "Shadow", notes: "Shadow Priest Phase 1 & Pre-Raid guide list" }
+        // Holy (Primary)
+        { id: "src_wh_holy_raid", name: "Wowhead (Holy T1)", shortName: "Wowhead T1", provider: "wowhead", specRole: "holy", phase: "raid", url: "https://www.wowhead.com/forever/guide/classes/priest/holy/bis-gear", specLabel: "Holy", notes: "Wowhead Forever Phase 1 Raid BiS guide" },
+        { id: "src_wh_holy_pre", name: "Wowhead (Holy Pre-Raid)", shortName: "Wowhead Pre", provider: "wowhead", specRole: "holy", phase: "preraid", url: "https://www.wowhead.com/forever/guide/classes/priest/holy/bis-gear", specLabel: "Holy", notes: "Wowhead Forever Pre-Raid BiS guide" },
+        { id: "src_iv_holy_raid", name: "Icy Veins (Holy T1)", shortName: "Icy Veins T1", provider: "icyveins", specRole: "holy", phase: "raid", url: "https://www.icy-veins.com/wow-forever/holy-priest-healer-pve-gear-best-in-slot", specLabel: "Holy", notes: "Full Raid BiS + per-slot alts & enchants" },
+        { id: "src_iv_holy_pre", name: "Icy Veins (Holy Pre-Raid)", shortName: "Icy Veins Pre", provider: "icyveins", specRole: "holy", phase: "preraid", url: "https://www.icy-veins.com/wow-forever/holy-priest-healer-pve-gear-best-in-slot", specLabel: "Holy", notes: "Complete & Affordable Pre-Raid BiS" },
+        { id: "src_wt_holy", name: "wowtbc.gg (Holy T1)", shortName: "wowtbc.gg T1", provider: "wowtbc", specRole: "holy", phase: "raid", url: "https://wowtbc.gg/warcraftforever/bis-list/holy-priest/", specLabel: "Holy", notes: "Updated with Barrow Deeps & latest item buffs" },
+        { id: "src_ms_holy_pre", name: "MythicSim (Holy Pre-Raid)", shortName: "MythicSim Pre", provider: "mythicsim", specRole: "holy", phase: "preraid", url: "https://mythicsim.com/wow-forever/bis/holy-priest", specLabel: "Holy", notes: "Simmed pre-raid HPS baseline" },
+        { id: "src_zk_holy", name: "Zockify (Holy BiS)", shortName: "Zockify T1", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/priest/holy/", specLabel: "Holy", notes: "Curated Raid & Pre-Raid Holy list w/ enchants" },
+        { id: "src_mb_holy", name: "Mobalytics (Holy Pre-Raid)", shortName: "Mobalytics Pre", provider: "mobalytics", specRole: "holy", phase: "preraid", url: "https://mobalytics.gg/wow-forever/bis-lists/holy-priest", specLabel: "Holy", notes: "Creator Pre-Raid Holy Priest paperdoll" },
+        // Shadow (Off-Spec)
+        { id: "src_wh_shadow_raid", name: "Wowhead (Shadow T1)", shortName: "Wowhead T1", provider: "wowhead", specRole: "shadow", phase: "raid", url: "https://www.wowhead.com/forever/guide/classes/priest/shadow/bis-gear", specLabel: "Shadow", notes: "Wowhead Forever Shadow Phase 1 Raid BiS" },
+        { id: "src_iv_shadow_raid", name: "Icy Veins (Shadow T1)", shortName: "Icy Veins T1", provider: "icyveins", specRole: "shadow", phase: "raid", url: "https://www.icy-veins.com/wow-forever/shadow-priest-ranged-dps-pve-gear-best-in-slot", specLabel: "Shadow", notes: "Full Raid Shadow BiS + alts & enchants" },
+        { id: "src_iv_shadow_pre", name: "Icy Veins (Shadow Pre-Raid)", shortName: "Icy Veins Pre", provider: "icyveins", specRole: "shadow", phase: "preraid", url: "https://www.icy-veins.com/wow-forever/shadow-priest-ranged-dps-pve-gear-best-in-slot", specLabel: "Shadow", notes: "Complete & Affordable Shadow Pre-Raid" },
+        { id: "src_wt_shadow", name: "wowtbc.gg (Shadow T1)", shortName: "wowtbc.gg T1", provider: "wowtbc", specRole: "shadow", phase: "raid", url: "https://wowtbc.gg/warcraftforever/bis-list/shadow-priest/", specLabel: "Shadow", notes: "Updated with Barrow Deeps & latest buffs" },
+        { id: "src_ms_shadow", name: "MythicSim (Shadow T1)", shortName: "MythicSim T1", provider: "mythicsim", specRole: "shadow", phase: "raid", url: "https://mythicsim.com/wow-forever/bis/shadow-priest", specLabel: "Shadow", notes: "10,000-iteration Rust sim (Tier 1 & Pre-Raid)" },
+        { id: "src_mb_shadow", name: "Mobalytics (Shadow Pre-Raid)", shortName: "Mobalytics Pre", provider: "mobalytics", specRole: "shadow", phase: "preraid", url: "https://mobalytics.gg/wow-forever/bis-lists/shadow-priest", specLabel: "Shadow", notes: "Creator Pre-Raid Shadow Priest paperdoll" }
       ];
     }
     if (cls.includes("warrior")) {
       return [
-        { id: "src_ms_arms", name: "MythicSim (Arms T1)", shortName: "MythicSim", provider: "mythicsim", specRole: "holy", phase: "raid", url: "https://mythicsim.com/wow-forever/bis/arms-warrior", specLabel: "Arms", notes: "10,000-iteration Rust sim (Tier 1 & Pre-Raid)" },
-        { id: "src_zk_warr", name: "Zockify (Warrior BiS)", shortName: "Zockify", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/warrior/bis/", specLabel: "Arms", notes: "Arms, Fury & Protection Raid/Pre-Raid lists" },
-        { id: "src_mb_arms", name: "Mobalytics (Arms BiS)", shortName: "Mobalytics", provider: "mobalytics", specRole: "holy", phase: "raid", url: "https://mobalytics.gg/wow-forever/bis-lists/arms-warrior", specLabel: "Arms", notes: "Arms Warrior Phase 1 & Pre-Raid" },
-        { id: "src_mb_fury", name: "Mobalytics (Fury BiS)", shortName: "Mobalytics", provider: "mobalytics", specRole: "shadow", phase: "raid", url: "https://mobalytics.gg/wow-forever/bis-lists/fury-warrior", specLabel: "Fury", notes: "Fury Warrior Phase 1 & Pre-Raid" },
-        { id: "src_mb_prot", name: "Mobalytics (Prot BiS)", shortName: "Mobalytics", provider: "mobalytics", specRole: "utility", phase: "raid", url: "https://mobalytics.gg/wow-forever/bis-lists/protection-warrior", specLabel: "Protection", notes: "Protection Tank BiS list" }
+        { id: "src_wh_arms", name: "Wowhead (Arms T1)", shortName: "Wowhead Arms", provider: "wowhead", specRole: "holy", phase: "raid", url: "https://www.wowhead.com/forever/guide/classes/warrior/arms/bis-gear", specLabel: "Arms", notes: "Wowhead Forever Arms Warrior BiS" },
+        { id: "src_iv_arms", name: "Icy Veins (Arms T1)", shortName: "Icy Veins Arms", provider: "icyveins", specRole: "holy", phase: "raid", url: "https://www.icy-veins.com/wow-forever/arms-warrior-melee-dps-pve-gear-best-in-slot", specLabel: "Arms", notes: "Full Raid Arms BiS + Pre-Raid alts" },
+        { id: "src_iv_arms_pre", name: "Icy Veins (Arms Pre-Raid)", shortName: "IV Arms Pre", provider: "icyveins", specRole: "holy", phase: "preraid", url: "https://www.icy-veins.com/wow-forever/arms-warrior-melee-dps-pve-gear-best-in-slot", specLabel: "Arms", notes: "Complete & Affordable Arms Pre-Raid" },
+        { id: "src_ms_arms", name: "MythicSim (Arms T1)", shortName: "MythicSim Arms", provider: "mythicsim", specRole: "holy", phase: "raid", url: "https://mythicsim.com/wow-forever/bis/arms-warrior", specLabel: "Arms", notes: "10,000-iteration Rust sim" },
+        { id: "src_zk_warr", name: "Zockify (Warrior BiS)", shortName: "Zockify", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/warrior/bis/", specLabel: "Arms", notes: "Arms, Fury & Protection Raid/Pre-Raid" },
+        { id: "src_wh_fury", name: "Wowhead (Fury T1)", shortName: "Wowhead Fury", provider: "wowhead", specRole: "shadow", phase: "raid", url: "https://www.wowhead.com/forever/guide/classes/warrior/fury/bis-gear", specLabel: "Fury", notes: "Wowhead Forever Fury Warrior BiS" },
+        { id: "src_iv_fury", name: "Icy Veins (Fury T1)", shortName: "Icy Veins Fury", provider: "icyveins", specRole: "shadow", phase: "raid", url: "https://www.icy-veins.com/wow-forever/fury-warrior-melee-dps-pve-gear-best-in-slot", specLabel: "Fury", notes: "Full Raid Fury BiS + Pre-Raid alts" },
+        { id: "src_wh_prot", name: "Wowhead (Prot T1)", shortName: "Wowhead Prot", provider: "wowhead", specRole: "utility", phase: "raid", url: "https://www.wowhead.com/forever/guide/classes/warrior/protection/bis-gear", specLabel: "Protection", notes: "Wowhead Forever Protection Tank BiS" },
+        { id: "src_iv_prot", name: "Icy Veins (Prot T1)", shortName: "Icy Veins Prot", provider: "icyveins", specRole: "utility", phase: "raid", url: "https://www.icy-veins.com/wow-forever/protection-warrior-tank-pve-gear-best-in-slot", specLabel: "Protection", notes: "Full Raid Protection Tank BiS" }
       ];
     }
     if (cls.includes("rogue")) {
       return [
-        { id: "src_zk_rogue", name: "Zockify (Rogue BiS)", shortName: "Zockify", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/rogue/bis/", specLabel: "Combat", notes: "Assassination, Combat & Subtlety Raid/Pre-Raid" },
-        { id: "src_mb_combat", name: "Mobalytics (Combat BiS)", shortName: "Mobalytics", provider: "mobalytics", specRole: "holy", phase: "raid", url: "https://mobalytics.gg/wow-forever/bis-lists/combat-rogue", specLabel: "Combat", notes: "Combat Rogue Phase 1 BiS" },
-        { id: "src_mb_sub", name: "Mobalytics (Subtlety BiS)", shortName: "Mobalytics", provider: "mobalytics", specRole: "shadow", phase: "raid", url: "https://mobalytics.gg/wow-forever/bis-lists/subtlety-rogue", specLabel: "Subtlety", notes: "Subtlety Rogue Phase 1 BiS" }
+        { id: "src_iv_combat", name: "Icy Veins (Combat T1)", shortName: "Icy Veins Combat", provider: "icyveins", specRole: "holy", phase: "raid", url: "https://www.icy-veins.com/wow-forever/combat-rogue-melee-dps-pve-gear-best-in-slot", specLabel: "Combat", notes: "Full Raid Combat Rogue BiS" },
+        { id: "src_iv_combat_pre", name: "Icy Veins (Combat Pre-Raid)", shortName: "IV Combat Pre", provider: "icyveins", specRole: "holy", phase: "preraid", url: "https://www.icy-veins.com/wow-forever/combat-rogue-melee-dps-pve-gear-best-in-slot", specLabel: "Combat", notes: "Complete & Affordable Combat Pre-Raid" },
+        { id: "src_wt_combat", name: "wowtbc.gg (Combat T1)", shortName: "wowtbc.gg", provider: "wowtbc", specRole: "holy", phase: "raid", url: "https://wowtbc.gg/warcraftforever/bis-list/combat-rogue/", specLabel: "Combat", notes: "Updated with Barrow Deeps & latest buffs" },
+        { id: "src_zk_rogue", name: "Zockify (Rogue BiS)", shortName: "Zockify", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/rogue/bis/", specLabel: "Combat", notes: "Assassination, Combat & Subtlety" },
+        { id: "src_iv_assn", name: "Icy Veins (Assassination T1)", shortName: "Icy Veins Assn", provider: "icyveins", specRole: "shadow", phase: "raid", url: "https://www.icy-veins.com/wow-forever/assassination-rogue-melee-dps-pve-gear-best-in-slot", specLabel: "Assassination", notes: "Full Raid Assassination BiS" },
+        { id: "src_iv_sub", name: "Icy Veins (Subtlety T1)", shortName: "Icy Veins Sub", provider: "icyveins", specRole: "utility", phase: "raid", url: "https://www.icy-veins.com/wow-forever/subtlety-rogue-melee-dps-pve-gear-best-in-slot", specLabel: "Subtlety", notes: "Full Raid Subtlety BiS" }
       ];
     }
     return [
-      { id: "src_ms_hub", name: "MythicSim BiS Hub", shortName: "MythicSim", provider: "mythicsim", specRole: "holy", phase: "raid", url: "https://mythicsim.com/wow-forever/bis", specLabel: "", notes: "Pick your spec page URL and edit this source" },
+      { id: "src_wh_hub", name: "Wowhead Forever", shortName: "Wowhead", provider: "wowhead", specRole: "holy", phase: "raid", url: "https://www.wowhead.com/forever/guides", specLabel: "", notes: "Paste your class/spec bis-gear URL" },
+      { id: "src_iv_hub", name: "Icy Veins Forever", shortName: "Icy Veins", provider: "icyveins", specRole: "holy", phase: "raid", url: "https://www.icy-veins.com/wow-forever/", specLabel: "", notes: "Paste your class/spec best-in-slot URL" },
+      { id: "src_wt_hub", name: "wowtbc.gg BiS Hub", shortName: "wowtbc.gg", provider: "wowtbc", specRole: "holy", phase: "raid", url: "https://wowtbc.gg/warcraftforever/bis-list/", specLabel: "", notes: "Pick your class/spec BiS URL" },
+      { id: "src_ms_hub", name: "MythicSim BiS Hub", shortName: "MythicSim", provider: "mythicsim", specRole: "holy", phase: "raid", url: "https://mythicsim.com/wow-forever/bis", specLabel: "", notes: "Pick your spec page URL" },
       { id: "src_zk_hub", name: "Zockify BiS Hub", shortName: "Zockify", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/bis/", specLabel: "", notes: "Pick your class/spec BiS URL" },
       { id: "src_mb_hub", name: "Mobalytics BiS Hub", shortName: "Mobalytics", provider: "mobalytics", specRole: "holy", phase: "raid", url: "https://mobalytics.gg/wow-forever/bis-lists", specLabel: "", notes: "Pick your class/spec BiS URL" }
     ];
@@ -103,12 +128,12 @@
 
   function guessCategoryFromSource(src, itemName = "") {
     const s = `${src || ""} ${itemName || ""}`.toLowerCase();
-    if (/hyjal|barrow|onyxia|raid|t1\b|conviction|wild king|kathris|gloomlurker|gharalis|anara|minderel|stillwind|nythus|bandalar|chillhowl|tangleclaw|khalith|well of sorrow|amethrax|umbrinoth|darkhallow/.test(s)) return "Raid";
+    if (/hyjal|barrow|onyxia|raid|t1\b|conviction|wild king|kathris|gloomlurker|gharalis|anara|minderel|stillwind|nythus|bandalar|chillhowl|tangleclaw|khalith|well of sorrow|amethrax|umbrinoth|darkhallow|ravus|darlissa|del'lynar|vaelorian/.test(s)) return "Raid";
     if (/pix|xizzix|real|serenity field|weakness analyzer|blessed band of light|channeler's ring|drape of recovery|arcanoweave cloak|penitent's cinch|magician's cord/.test(s)) return "Pix Xizzix";
-    if (/quest|t0\.5|0\.5|virtuous|in dreams/.test(s)) return "Quest";
-    if (/craft|tailor|leatherwork|blacksmith|boe|ah\b|auction|world drop|darkmoon/.test(s)) return "Crafted / AH";
-    if (/rep|watcher|revered|exalted|honored|argent|thorium|cenarion|pvp|marshal|warlord/.test(s)) return "Reputation";
-    if (/scholo|strat|dire maul|dm[ewn]?|brd|ubrs|lbrs|sunken|blackmaw|shaper|dungeon/.test(s)) return "Dungeon";
+    if (/quest|t0\.5|0\.5|virtuous|darkmantle|heroism|in dreams|saving the best|earnest proposition|holy bologna/.test(s)) return "Quest";
+    if (/craft|tailor|leatherwork|blacksmith|boe|ah\b|auction|world drop|darkmoon|torch of light/.test(s)) return "Crafted / AH";
+    if (/rep|watcher|revered|exalted|honored|argent|thorium|cenarion|stormpike|frostwolf|alterac valley|pvp|marshal|warlord/.test(s)) return "Reputation";
+    if (/scholo|strat|dire maul|dm[ewn]?|brd|ubrs|lbrs|sunken|blackmaw|shaper|maraudon|dungeon/.test(s)) return "Dungeon";
     return "PvP / Other";
   }
 
@@ -131,7 +156,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Slot Entry Normalizer (Upgrades Legacy Single-Item to Ranked Ladder!)
+  // Slot Entry Normalizer (Ranked Candidate Ladder)
   // ---------------------------------------------------------------------------
   function parseAltStringToCandidates(altStr, fallbackCat) {
     const raw = String(altStr || "").trim();
@@ -214,7 +239,6 @@
   }
 
   function writeBackLegacyMirror(entryObj) {
-    // Keep top-level name/id/source/alt synced with #1/#2+ for backward compatibility
     const norm = normalizeSlotEntry(entryObj);
     const primary = norm.candidates[0] || null;
     const alts = norm.candidates.slice(1).map(c => c.source ? `${c.name} (${c.source})` : c.name).join(" / ");
@@ -234,73 +258,7 @@
     };
   }
 
-  // ---------------------------------------------------------------------------
-  // Starter Presets (WoW: Forever Phase 1 Verified IDs Only)
-  // ---------------------------------------------------------------------------
-  function buildPresetSlots(templateKey) {
-    if (templateKey === "holy_p1_raid") {
-      return {
-        head: { name: "Halo of Conviction", source: "Onyxia's Lair — Onyxia (T1 Token)", category: "Raid", enchant: "Arcanum of Focus (+8 Healing/SP)", alt: "Virtuous Crown (T0.5)", notes: "5pc T1 bonus (-1s PoM & Penance CD)" },
-        neck: { name: "Whisperchain Amulet", source: "Hyjal Summit — Kathris", category: "Raid", enchant: "Enchant Necklace - Healing Power", alt: "Shockseed Amulet (Hyjal) / Animated Chain Necklace (Strat UD)", notes: "Compare against Shockseed in MythicSim" },
-        shoulder: { name: "Pauldrons of Conviction", source: "Hyjal Summit — Kathris (T1 / Tailoring)", category: "Raid", enchant: "", alt: "Spritewing Mantle / Shoulders of the First Priestess", notes: "5pc T1 core slot" },
-        back: { name: "Shroud of Vitality", source: "Hyjal Summit — Elder Minderel", category: "Raid", enchant: "Enchant Cloak - Superior Defense (+70 Armor)", alt: "Hide of the Wild (BoE LW)", notes: "Strongest Phase 1 healer cloak" },
-        chest: { name: "Robes of Conviction", source: "Hyjal Summit — Old Gloomlurker / Wild King (T1)", category: "Raid", enchant: "Enchant Chest - Greater Stats (+4 All) / Major Int", alt: "Robe of Unseen Whispers (Hyjal)", notes: "Locks 5pc T1 cleanly" },
-        wrist: { name: "Shackles of Lost Sisters", source: "Hyjal Summit — Kathris", category: "Raid", enchant: "Enchant Bracer - Healing Power (+24)", alt: "Specterskin Bracers (Hyjal — Gharalis)", notes: "High throughput + regen bracers" },
-        hands: { name: "Handguards of Conviction", source: "Barrow Deeps / Hyjal (T1 / Tailoring)", category: "Raid", enchant: "Enchant Gloves - Minor Haste (+1%)", alt: "Last Seer's Handwraps (Hyjal)", notes: "5pc T1 core slot" },
-        waist: { name: "Belt of Restorative Gales", source: "Hyjal Summit — Sylvestris Dusksong", category: "Raid", enchant: "", alt: "Stagspeaker Sash (Hyjal) / Penitent's Cinch (Pix Xizzix)", notes: "Upgrade over Pix belt" },
-        legs: { name: "Lucid Slumber Leggings", source: "Hyjal Summit — Nythus", category: "Raid", enchant: "Arcanum of Focus (+8 Healing/SP)", alt: "Leggings of Conviction (T1) / Moonwoven Leggings", notes: "Swap to T1 Legs if using Blackthorne Boots" },
-        feet: { name: "Boots of Conviction", source: "Hyjal Summit — Tracker Stillwind (T1 / Tailoring)", category: "Raid", enchant: "Enchant Boots - Speed (+8% Move Speed)", alt: "Blackthorne Boots / Moonstep Slippers (Hyjal)", notes: "Completes 5pc T1 while keeping Lucid Slumber Legs" },
-        ring1: { name: "Astraea's Promise", source: "Hyjal Summit — Time-Lost Battalion (ilvl 75)", category: "Raid", enchant: "", alt: "Warden's Signet of Resolve (The Watchers)", notes: "Top Phase 1 healer ring" },
-        ring2: { name: "Votive Ring", source: "Hyjal Summit — Bandalar", category: "Raid", enchant: "", alt: "Blessed Band of Light (Pix Xizzix — 75 Reals)", notes: "Pairs with Astraea's Promise" },
-        trinket1: { id: 272439, name: "Serenity Field", source: "Pix Xizzix (Booty Bay — 125 Reals)", category: "Pix Xizzix", enchant: "", alt: "Royal Seal of Eldre'Thalas (Dire Maul)", notes: "True Phase 1 BiS (Unique-Equipped)" },
-        trinket2: { name: "Shard of the Scale", source: "Onyxia's Lair — Onyxia", category: "Raid", enchant: "", alt: "Mindtap Talisman (Dire Maul West) / Darkmoon Card: Blue Dragon", notes: "Swap Mindtap/Royal Seal for shorter fights" },
-        mainhand: { name: "Gallowsbough", source: "Barrow Deeps — Khalith the Dreadspinner (2H Staff)", category: "Raid", enchant: "Enchant Weapon - Healing Power (+55)", alt: "Matron's Call (Onyxia)", notes: "2H Staff; clear OH unless running 1H + OH" },
-        offhand: { name: "(2H Staff Equipped — Gallowsbough)", source: "Only needed if swapping to 1H Matron's Call", category: "Raid", enchant: "", alt: "Despair's End (Hyjal — Nythus) / Penelope's Rose", notes: "Keep clear unless running 1H + OH combo" },
-        ranged: { name: "Sorrow's Reflection", source: "Barrow Deeps — Well of Sorrow", category: "Raid", enchant: "", alt: "Wand of Pale Light (Hyjal — Anara) / Torch of Light (Crafted)", notes: "Check Zockify vs Wand of Forgotten Wails" }
-      };
-    }
-    if (templateKey === "holy_p1_preraid") {
-      return {
-        head: { name: "Virtuous Crown", source: "Tier 0.5 Questline", category: "Quest", enchant: "Arcanum of Focus (+8 Healing/SP)", alt: "Cassandra's Grace (AH / World Drop)", notes: "Huge pre-raid HPS upgrade" },
-        neck: { name: "Jeweled Amulet of Cainwyn", source: "World Drop / AH (BoE)", category: "Crafted / AH", enchant: "Enchant Necklace - Healing Power", alt: "Animated Chain Necklace (Strat UD)", notes: "Verify Forever stats before buying" },
-        shoulder: { name: "Virtuous Mantle", source: "Tier 0.5 Questline", category: "Quest", enchant: "", alt: "Mooncloth Shoulders (Tailoring BoE)", notes: "Solid T0.5 piece" },
-        back: { name: "Hide of the Wild", source: "Leatherworking (BoE / Commission)", category: "Crafted / AH", enchant: "Enchant Cloak - Superior Defense", alt: "Drape of Recovery (Pix Xizzix — 75 Reals)", notes: "Strong HPS cloak — save Reals for trinket/belt" },
-        chest: { name: "Virtuous Robe", source: "Tier 0.5 Questline", category: "Quest", enchant: "Enchant Chest - Greater Stats (+4 All)", alt: "Robes of the Exalted (Strat UD)", notes: "Best non-Tailor pre-raid chest" },
-        wrist: { name: "Virtuous Bracers", source: "Tier 0.5 Questline", category: "Quest", enchant: "Enchant Bracer - Healing Power (+24)", alt: "Loomguard Armbraces", notes: "Easy early T0.5 step" },
-        hands: { name: "Virtuous Mitts", source: "Tier 0.5 Questline", category: "Quest", enchant: "Enchant Gloves - Minor Haste (+1%)", alt: "Hands of the Exalted Herald (BRD)", notes: "T0.5 core" },
-        waist: { id: 272394, name: "Penitent's Cinch", source: "Pix Xizzix (Booty Bay — 100 Reals)", category: "Pix Xizzix", enchant: "", alt: "Whipvine Cord (Dire Maul East)", notes: "Best pre-raid waist" },
-        legs: { name: "Virtuous Skirt", source: "Tier 0.5 Questline", category: "Quest", enchant: "Arcanum of Focus (+8 Healing/SP)", alt: "Devout Skirt (Scholo) / Senior Designer's Pantaloons", notes: "Hold expensive arcanum until keeper legs" },
-        feet: { name: "Virtuous Sandals", source: "Tier 0.5 Questline", category: "Quest", enchant: "Enchant Boots - Speed (+8% Move Speed)", alt: "Omnicast Boots (BRD)", notes: "T0.5 core" },
-        ring1: { name: "Warden's Signet of Resolve", source: "The Watchers Reputation", category: "Reputation", enchant: "", alt: "Blessed Band of Light (Pix Xizzix — 75 Reals)", notes: "Huge pre-raid ring" },
-        ring2: { name: "Fordring's Seal", source: "Quest: In Dreams (EPL)", category: "Quest", enchant: "", alt: "Band of Mending (Strat Live)", notes: "Guaranteed quest reward" },
-        trinket1: { id: 272439, name: "Serenity Field", source: "Pix Xizzix (Booty Bay — 125 Reals)", category: "Pix Xizzix", enchant: "", alt: "Burst of Knowledge (BRD)", notes: "Priority #1 Pix purchase" },
-        trinket2: { name: "Mindtap Talisman", source: "Dire Maul West — Magister Kalendris", category: "Dungeon", enchant: "", alt: "Royal Seal of Eldre'Thalas / Darkmoon Card: Blue Dragon", notes: "Great pre-raid mana trinket" },
-        mainhand: { name: "Gallowsbough", source: "Barrow Deeps — Khalith", category: "Raid", enchant: "Enchant Weapon - Healing Power (+55)", alt: "Glowing Brightwood Staff (BoE) / The Hammer of Grace", notes: "2H BiS bridge" },
-        offhand: { name: "(2H Staff Equipped)", source: "Skip while using Gallowsbough", category: "Dungeon", enchant: "", alt: "Brightly Glowing Stone / Penelope's Rose", notes: "" },
-        ranged: { name: "Lunar Wand of the Prophet", source: "Dungeon / AH", category: "Dungeon", enchant: "", alt: "Banshee Finger (Strat UD) / Mana Channeling Wand", notes: "Until Sorrow's Reflection drops" }
-      };
-    }
-    if (templateKey === "shadow_p1_raid") {
-      return {
-        head: { name: "Crown of the Shadowed Mind", source: "Phase 1 Raid (Verify T1 Shadow / Onyxia)", category: "Raid", enchant: "Arcanum of Focus (+8 SP)", alt: "Virtuous Shadow Crown (T0.5)", notes: "Target 17% spell hit (170 rating w/ talents)" },
-        neck: { name: "Choker of the Fire Lord / Hyjal Shadow Neck", source: "Hyjal Summit / Barrow Deeps", category: "Raid", enchant: "", alt: "Star of Mystaria (Hit)", notes: "Verify live MythicSim Shadow BiS" },
-        shoulder: { name: "Virtuous Shadow Mantle", source: "Tier 0.5 Questline / Hyjal T1", category: "Quest", enchant: "", alt: "Burial Shawl (Scholo)", notes: "" },
-        back: { id: 272411, name: "Arcanoweave Cloak", source: "Pix Xizzix (Booty Bay — 75 Reals)", category: "Pix Xizzix", enchant: "Enchant Cloak - Greater Resistance (+5 All)", alt: "Amplifying Cloak (DMW)", notes: "" },
-        chest: { name: "Tier 1 Shadow Chest / Hyjal Drop", source: "Hyjal Summit", category: "Raid", enchant: "Enchant Chest - Greater Stats (+4 All)", alt: "Robe of Winter Night (Tailoring BoE)", notes: "" },
-        wrist: { name: "Hyjal Caster Bracers", source: "Hyjal Summit / Barrow Deeps", category: "Raid", enchant: "Enchant Bracer - Mana Regen (+4 MP5)", alt: "Dryad's Wrist Bindings (WSG)", notes: "" },
-        hands: { name: "Felcloth Gloves", source: "Tailoring (BoE / AH)", category: "Crafted / AH", enchant: "Enchant Gloves - Minor Haste (+1%)", alt: "T1 Shadow Hands", notes: "" },
-        waist: { id: 272393, name: "Magician's Cord", source: "Pix Xizzix (Booty Bay — 100 Reals)", category: "Pix Xizzix", enchant: "", alt: "Ban'thok Sash (BRD — Hit)", notes: "" },
-        legs: { name: "Hyjal Shadow Leggings / T1 Shadow", source: "Hyjal Summit / Barrow Deeps", category: "Raid", enchant: "Arcanum of Focus (+8 SP)", alt: "Skyshroud Leggings (LBRS)", notes: "" },
-        feet: { name: "T1 Shadow Boots / Hyjal Drop", source: "Hyjal Summit", category: "Raid", enchant: "Enchant Boots - Speed (+8% Move Speed)", alt: "Maleki's Footwraps (Strat UD)", notes: "" },
-        ring1: { id: 272406, name: "Channeler's Ring", source: "Pix Xizzix (Booty Bay — 75 Reals)", category: "Pix Xizzix", enchant: "", alt: "Maiden's Circle", notes: "" },
-        ring2: { name: "Hyjal Caster Ring", source: "Hyjal Summit", category: "Raid", enchant: "", alt: "Songstone of Ironforge", notes: "" },
-        trinket1: { id: 272438, name: "Weakness Analyzer", source: "Pix Xizzix (Booty Bay — 125 Reals)", category: "Pix Xizzix", enchant: "", alt: "Briarwood Reed (UBRS)", notes: "" },
-        trinket2: { name: "Cleansed Vilebranch Icon", source: "Phase 1 / Raid Trinket", category: "Raid", enchant: "", alt: "Burst of Knowledge (BRD) / Eye of the Beast", notes: "Verify via MythicSim Shadow BiS" },
-        mainhand: { name: "Phase 1 Raid Caster Staff / Dagger", source: "Hyjal Summit / Barrow Deeps", category: "Raid", enchant: "Enchant Weapon - Spell Power (+30 SP)", alt: "Rod of the Ogre Magi (DMN)", notes: "" },
-        offhand: { name: "Raid Caster Off-Hand (if 1H)", source: "Hyjal Summit / Barrow Deeps", category: "Raid", enchant: "", alt: "Tome of Shadow Force", notes: "" },
-        ranged: { name: "Skul's Ghastly Touch / Raid Shadow Wand", source: "Stratholme / Barrow Deeps", category: "Dungeon", enchant: "", alt: "Bonecreeper Stylus (Scholo)", notes: "" }
-      };
-    }
+  function buildTemplateSlots(templateKey) {
     if (templateKey === "from_equipped") {
       const out = {};
       const ch = (typeof state === "object" && state && state.character) || {};
@@ -309,18 +267,17 @@
       SLOTS.forEach(s => {
         const it = eqMap[s.id];
         if (it && (it.name || it.id)) {
-          out[s.id] = {
+          out[s.id] = writeBackLegacyMirror({
             id: it.id ? Number(it.id) : null,
             name: it.name || (it.id ? `Item #${it.id}` : ""),
             ilvl: it.ilvl || null,
             quality: it.quality || null,
             stats: formatStatsText(it.stats),
-            source: "Copied from Equipped Gear",
+            source: "Snapshotted from Equipped Gear",
             category: "PvP / Other",
             enchant: it.enchant || "",
-            alt: "",
             notes: ""
-          };
+          });
         }
       });
       return out;
@@ -329,7 +286,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Per-Character State Storage (Backward-Compatible + Source Registry)
+  // Per-Character State Storage + One-Time Legacy Stale List Cleanup (v1.18.1)
   // ---------------------------------------------------------------------------
   function getActiveCharKey() {
     if (typeof state !== "object" || !state) return "default";
@@ -344,8 +301,87 @@
     return String(am.className || c.raceClass || "Priest").trim();
   }
 
-  function isActiveCharPriest() {
-    return getActiveClassName().toLowerCase().includes("priest");
+  const LEGACY_PRESET_IDS = new Set(["gl_holy_p1_raid", "gl_holy_p1_preraid", "gl_shadow_p1_raid"]);
+  const LEGACY_DEFAULT_NAMES = new Set([
+    "holy — phase 1 raid bis",
+    "holy — pre-raid / t0.5",
+    "my holy raid plan"
+  ]);
+
+  function upgradeBucketToV1181(bucket) {
+    let dirty = false;
+    if (!Array.isArray(bucket.sets)) { bucket.sets = []; dirty = true; }
+    if (!Array.isArray(bucket.sources)) { bucket.sources = []; dirty = true; }
+
+    // 1. One-time purge of old stale hardcoded starter BiS sets (never touches user-imported/custom sets!)
+    if (!bucket.bisMigrationV1181) {
+      const before = bucket.sets.length;
+      bucket.sets = bucket.sets.filter(s => {
+        if (!s || !s.id) return false;
+        if (LEGACY_PRESET_IDS.has(s.id)) return false;
+        const lowName = String(s.name || "").trim().toLowerCase();
+        const descLow = String(s.description || "").toLowerCase();
+        if (LEGACY_DEFAULT_NAMES.has(lowName) && (descLow.includes("non-tailor 5pc tier 1") || descLow.includes("realistic phase 1 stepping stones"))) {
+          return false;
+        }
+        return true;
+      });
+      bucket.bisMigrationV1181 = true;
+      if (bucket.sets.length !== before) dirty = true;
+    }
+
+    // 2. Upgrade default source registry to include Wowhead, Icy Veins, wowtbc.gg + preserve custom URLs!
+    if ((Number(bucket.sourcesVersion) || 0) < SOURCES_SCHEMA_VERSION || bucket.sources.length === 0) {
+      const freshDefaults = getDefaultSourcesForClass(getActiveClassName());
+      const existingById = new Map();
+      const existingByUrlPhase = new Map();
+      bucket.sources.forEach(s => {
+        if (!s || !s.url) return;
+        existingById.set(s.id, s);
+        existingByUrlPhase.set(`${s.url.toLowerCase()}|${s.phase || "raid"}`, s);
+      });
+
+      const merged = freshDefaults.map(def => {
+        const old = existingById.get(def.id) || existingByUrlPhase.get(`${def.url.toLowerCase()}|${def.phase || "raid"}`);
+        if (old && old.snapshot) {
+          return { ...def, snapshot: old.snapshot, lastFetchedAt: old.lastFetchedAt || 0, remoteCheckStamp: old.remoteCheckStamp || "", hasUpstreamUpdate: !!old.hasUpstreamUpdate };
+        }
+        return def;
+      });
+
+      // Keep any custom user-added sources not covered by the new defaults
+      const mergedKeys = new Set(merged.map(m => `${m.url.toLowerCase()}|${m.phase || "raid"}`));
+      const mergedIds = new Set(merged.map(m => m.id));
+      bucket.sources.forEach(s => {
+        if (!s || !s.url) return;
+        const k = `${s.url.toLowerCase()}|${s.phase || "raid"}`;
+        if (mergedIds.has(s.id) || mergedKeys.has(k)) return;
+        if (s.id.startsWith("src_cust_") || !s.id.startsWith("src_")) {
+          merged.push(s);
+        }
+      });
+
+      bucket.sources = merged;
+      bucket.sourcesVersion = SOURCES_SCHEMA_VERSION;
+      dirty = true;
+    }
+
+    // Ensure activeSetId points somewhere valid
+    const allIds = new Set([
+      ...bucket.sets.map(s => s.id),
+      ...bucket.sources.filter(src => src.snapshot && src.snapshot.slots).map(src => `srcview:${src.id}`)
+    ]);
+    if (bucket.activeSetId && !allIds.has(bucket.activeSetId)) {
+      const firstLoaded = bucket.sources.find(src => src.snapshot && src.snapshot.slots);
+      bucket.activeSetId = bucket.sets[0] ? bucket.sets[0].id : (firstLoaded ? `srcview:${firstLoaded.id}` : null);
+      dirty = true;
+    } else if (!bucket.activeSetId) {
+      const firstLoaded = bucket.sources.find(src => src.snapshot && src.snapshot.slots);
+      if (bucket.sets[0]) { bucket.activeSetId = bucket.sets[0].id; dirty = true; }
+      else if (firstLoaded) { bucket.activeSetId = `srcview:${firstLoaded.id}`; dirty = true; }
+    }
+
+    return dirty;
   }
 
   function getCharBucket() {
@@ -355,47 +391,17 @@
     }
     const key = getActiveCharKey();
     if (!state.gearListsByChar[key]) {
-      const sets = [];
-      if (isActiveCharPriest()) {
-        sets.push({
-          id: "gl_holy_p1_raid",
-          name: "My Holy Raid Plan",
-          specRole: "holy",
-          description: "Non-Tailor 5pc Tier 1 (Vestments of Conviction: -1s PoM & Penance CD) + Gallowsbough + Serenity Field. Compare against MythicSim, Zockify & Mobalytics anytime.",
-          updatedAt: Date.now(),
-          slots: buildPresetSlots("holy_p1_raid")
-        });
-        sets.push({
-          id: "gl_holy_p1_preraid",
-          name: "Holy — Pre-Raid / T0.5",
-          specRole: "holy",
-          description: "Phase 1 stepping stones (T0.5 Virtuous core, Hide of the Wild, Pix Xizzix Serenity Field & Penitent's Cinch, Watchers rep ring).",
-          updatedAt: Date.now(),
-          slots: buildPresetSlots("holy_p1_preraid")
-        });
-      }
       state.gearListsByChar[key] = {
-        activeSetId: sets[0] ? sets[0].id : null,
-        sets,
-        sources: getDefaultSourcesForClass(getActiveClassName())
+        activeSetId: null,
+        sets: [],
+        sources: getDefaultSourcesForClass(getActiveClassName()),
+        sourcesVersion: SOURCES_SCHEMA_VERSION,
+        bisMigrationV1181: true
       };
       persist();
     }
     const bucket = state.gearListsByChar[key];
-    if (!Array.isArray(bucket.sets)) bucket.sets = [];
-    if (!Array.isArray(bucket.sources) || bucket.sources.length === 0) {
-      bucket.sources = getDefaultSourcesForClass(getActiveClassName());
-      persist();
-    }
-    // Check if activeSetId references either a custom set or a loaded source
-    const allIds = new Set([
-      ...bucket.sets.map(s => s.id),
-      ...bucket.sources.filter(src => src.snapshot && src.snapshot.slots).map(src => `srcview:${src.id}`)
-    ]);
-    if (bucket.activeSetId && !allIds.has(bucket.activeSetId)) {
-      bucket.activeSetId = bucket.sets[0] ? bucket.sets[0].id : (bucket.sources[0] ? `srcview:${bucket.sources[0].id}` : null);
-    }
-    if (!bucket.activeSetId && bucket.sets[0]) bucket.activeSetId = bucket.sets[0].id;
+    if (upgradeBucketToV1181(bucket)) persist();
     return bucket;
   }
 
@@ -410,33 +416,36 @@
     const bucket = getCharBucket();
     const id = String(bucket.activeSetId || "");
     if (!id.startsWith("srcview:")) return null;
-    const rawId = id.slice(8);
-    return bucket.sources.find(s => s.id === rawId) || null;
+    return bucket.sources.find(s => s.id === id.slice(8)) || null;
+  }
+
+  function isViewPreRaid(setObj, sourceObj) {
+    if (sourceObj && sourceObj.phase === "preraid") return true;
+    if (sourceObj && sourceObj.snapshot && sourceObj.snapshot.preRaidOnly) return true;
+    const nm = String((setObj && setObj.name) || "").toLowerCase();
+    return /pre[- ]?raid|pre[- ]?bis|t0\.5|dungeon set/.test(nm);
   }
 
   function getActiveViewSet() {
     const custom = getActiveCustomSet();
-    if (custom) return { isUpstream: false, setObj: custom, sourceObj: null };
+    if (custom) return { isUpstream: false, setObj: custom, sourceObj: null, isPreRaid: isViewPreRaid(custom, null) };
     const src = getActiveSourceObj();
     if (src && src.snapshot && src.snapshot.slots) {
-      return {
-        isUpstream: true,
-        sourceObj: src,
-        setObj: {
-          id: `srcview:${src.id}`,
-          name: src.name,
-          specRole: src.specRole || "holy",
-          description: `${src.notes || ""}${src.snapshot.preRaidOnly ? " · Note: Upstream currently lists Pre-Raid only for this spec." : ""}`,
-          updatedAt: src.lastFetchedAt || 0,
-          slots: src.snapshot.slots
-        }
+      const obj = {
+        id: `srcview:${src.id}`,
+        name: src.name,
+        specRole: src.specRole || "holy",
+        description: `${src.notes || ""}${src.snapshot.preRaidOnly ? " · Note: Upstream lists Pre-Raid only for this spec." : ""}`,
+        updatedAt: src.lastFetchedAt || 0,
+        slots: src.snapshot.slots
       };
+      return { isUpstream: true, sourceObj: src, setObj: obj, isPreRaid: isViewPreRaid(obj, src) };
     }
-    if (getCharBucket().sets[0]) return { isUpstream: false, setObj: getCharBucket().sets[0], sourceObj: null };
-    return { isUpstream: false, setObj: null, sourceObj: null };
+    const bucket = getCharBucket();
+    if (bucket.sets[0]) return { isUpstream: false, setObj: bucket.sets[0], sourceObj: null, isPreRaid: isViewPreRaid(bucket.sets[0], null) };
+    return { isUpstream: false, setObj: null, sourceObj: null, isPreRaid: false };
   }
 
-  // Expose tracked sources to Update Center (updates-hub.js)
   window.glGetTrackedSourcesForCheck = function () {
     try {
       const bucket = getCharBucket();
@@ -455,7 +464,7 @@
   };
 
   // ---------------------------------------------------------------------------
-  // Owned / Equipped / Bags / Bank Auto-Detection
+  // Owned / Equipped / Bags / Bank + Anti-Downgrade Engine (v1.18.1!)
   // ---------------------------------------------------------------------------
   function buildOwnedIndex() {
     const equippedIds = new Set();
@@ -465,35 +474,41 @@
     const bankNames = new Set();
     const allOwnedIds = new Set();
     const allOwnedNames = new Set();
+    const allOwnedMetaByName = new Map(); // normName -> { id, name, ilvl, where }
 
     const ch = (typeof state === "object" && state && state.character) || {};
     const loadouts = ch.loadouts || {};
     const activeLk = ch.activeLoadout || "holy";
     const activeMap = loadouts[activeLk] || {};
 
-    function addToSet(it, idSet, nameSet) {
+    function record(it, idSet, nameSet, whereLabel) {
       if (!it) return;
       if (it.id) idSet.add(Number(it.id));
       const nm = normName(it.name);
-      if (nm && !/^item \d+$/.test(nm)) nameSet.add(nm);
+      if (nm && !/^item \d+$/.test(nm)) {
+        nameSet.add(nm);
+        if (!allOwnedMetaByName.has(nm) || (it.ilvl && !allOwnedMetaByName.get(nm).ilvl)) {
+          allOwnedMetaByName.set(nm, { id: it.id ? Number(it.id) : null, name: it.name, ilvl: Number(it.ilvl) || null, where: whereLabel });
+        }
+      }
     }
 
     SLOTS.forEach(s => {
       const eq = activeMap[s.id];
       if (eq) {
         equippedBySlot[s.id] = eq;
-        addToSet(eq, equippedIds, equippedNames);
-        addToSet(eq, allOwnedIds, allOwnedNames);
+        record(eq, equippedIds, equippedNames, "Equipped");
+        record(eq, allOwnedIds, allOwnedNames, "Equipped");
       }
     });
 
     Object.values(loadouts).forEach(map => {
       if (!map || typeof map !== "object") return;
-      Object.values(map).forEach(it => addToSet(it, allOwnedIds, allOwnedNames));
+      Object.values(map).forEach(it => record(it, allOwnedIds, allOwnedNames, "Other Set"));
     });
 
-    (ch.bagItems || []).forEach(it => addToSet(it, allOwnedIds, allOwnedNames));
-    (ch.bankItems || []).forEach(it => addToSet(it, bankIds, bankNames));
+    (ch.bagItems || []).forEach(it => record(it, allOwnedIds, allOwnedNames, "Bags"));
+    (ch.bankItems || []).forEach(it => record(it, bankIds, bankNames, "Bank"));
 
     if (typeof PIX_XIZZIX_CASTER_ITEMS !== "undefined" && Array.isArray(PIX_XIZZIX_CASTER_ITEMS)) {
       PIX_XIZZIX_CASTER_ITEMS.forEach(p => {
@@ -503,7 +518,105 @@
       });
     }
 
-    return { equippedIds, equippedNames, equippedBySlot, bankIds, bankNames, allOwnedIds, allOwnedNames };
+    return { equippedIds, equippedNames, equippedBySlot, bankIds, bankNames, allOwnedIds, allOwnedNames, allOwnedMetaByName };
+  }
+
+  function isLikelyTwoHandEquipped(owned) {
+    const mh = owned.equippedBySlot && owned.equippedBySlot.mainhand;
+    if (!mh) return false;
+    const nm = String(mh.name || "").toLowerCase();
+    return /\b(staff|stave|spire|gallowsbough|benediction|anathema|taldramir|soulrip|polearm|greatsword|greataxe|maul|halberd|spear|quarterstaff|warstaff)\b/i.test(nm);
+  }
+
+  // Collect all items listed in Raid / Tier 1 BiS lists for the same specRole
+  function buildRaidBisIndexForRole(specRole) {
+    const bucket = getCharBucket();
+    const role = specRole || "holy";
+    const bySlot = {}; // slotId -> [{ normName, name, id, rank, sourceLabel }]
+
+    function addFromSet(slotsObj, sourceLabel) {
+      if (!slotsObj) return;
+      SLOTS.forEach(s => {
+        const entry = normalizeSlotEntry(slotsObj[s.id]);
+        entry.candidates.slice(0, 3).forEach((cand, idx) => {
+          if (!cand || !cand.name) return;
+          const nn = normName(cand.name);
+          if (!nn) return;
+          if (!bySlot[s.id]) bySlot[s.id] = [];
+          if (!bySlot[s.id].some(x => x.normName === nn)) {
+            bySlot[s.id].push({ normName: nn, name: cand.name, id: cand.id ? Number(cand.id) : null, rank: idx + 1, sourceLabel });
+          }
+        });
+      });
+    }
+
+    (bucket.sources || []).forEach(src => {
+      if ((src.specRole || "holy") !== role) return;
+      if (src.phase === "preraid" || (src.snapshot && src.snapshot.preRaidOnly)) return;
+      if (src.snapshot && src.snapshot.slots) addFromSet(src.snapshot.slots, src.shortName || src.name);
+    });
+    (bucket.sets || []).forEach(setObj => {
+      if ((setObj.specRole || "holy") !== role) return;
+      if (isViewPreRaid(setObj, null)) return;
+      addFromSet(setObj.slots, setObj.name);
+    });
+    return bySlot;
+  }
+
+  function evaluateBetterOwnedForPreRaid(slotId, primaryCand, owned, raidBisBySlot) {
+    if (!primaryCand || !primaryCand.name) return null;
+    const targetNorm = normName(primaryCand.name);
+    const raidList = (raidBisBySlot && raidBisBySlot[slotId]) || [];
+    const targetInRaid = raidList.some(r => r.normName === targetNorm || (primaryCand.id && r.id && Number(primaryCand.id) === r.id));
+
+    // Rule 1: User OWNS (equipped, bags, other set, or bank) a Raid/T1 BiS item for this slot!
+    if (!targetInRaid && raidList.length > 0) {
+      for (const r of raidList) {
+        const isOwned = (r.id && (owned.equippedIds.has(r.id) || owned.allOwnedIds.has(r.id) || owned.bankIds.has(r.id)))
+          || owned.equippedNames.has(r.normName) || owned.allOwnedNames.has(r.normName) || owned.bankNames.has(r.normName);
+        if (isOwned) {
+          const meta = owned.allOwnedMetaByName.get(r.normName) || {};
+          return {
+            kind: "better-owned",
+            label: "Better Owned",
+            obtained: true,
+            itemName: meta.name || r.name,
+            ilvl: meta.ilvl || null,
+            reason: `${r.sourceLabel} #${r.rank} Raid BiS`
+          };
+        }
+      }
+    }
+
+    // Rule 2: 2H Staff covering Off-Hand
+    if (slotId === "offhand" && isLikelyTwoHandEquipped(owned)) {
+      const mh = owned.equippedBySlot.mainhand;
+      return {
+        kind: "better-owned",
+        label: "2H Covered",
+        obtained: true,
+        itemName: (mh && mh.name) || "2H Weapon",
+        ilvl: (mh && mh.ilvl) || null,
+        reason: "2H weapon equipped"
+      };
+    }
+
+    // Rule 3: Direct iLvl check fallback (equipped item >= +3 iLvl above Pre-Raid target)
+    const eq = owned.equippedBySlot[slotId];
+    const eqIlvl = eq && Number(eq.ilvl) ? Number(eq.ilvl) : 0;
+    const tgtIlvl = primaryCand && Number(primaryCand.ilvl) ? Number(primaryCand.ilvl) : 0;
+    if (eq && eqIlvl > 0 && tgtIlvl > 0 && eqIlvl >= tgtIlvl + 3) {
+      return {
+        kind: "higher-ilvl",
+        label: "Higher iLvl",
+        obtained: true,
+        itemName: eq.name || `Item #${eq.id}`,
+        ilvl: eqIlvl,
+        reason: `iLvl ${eqIlvl} vs Pre-Raid iLvl ${tgtIlvl} — likely skip`
+      };
+    }
+
+    return null;
   }
 
   function evaluateCandidateOwnership(cand, owned) {
@@ -527,48 +640,64 @@
     return { state: "missing", label: "Missing", obtained: false };
   }
 
-  function evaluateSlotStatus(slotId, rawEntry, owned) {
+  function evaluateSlotStatus(slotId, rawEntry, owned, ctx = null) {
     const entry = normalizeSlotEntry(rawEntry);
     if (!entry.candidates.length) {
-      return { state: "empty", label: "Empty", obtained: false, equippedItem: owned.equippedBySlot[slotId] || null, entry };
+      return { state: "empty", label: "Empty", obtained: false, equippedItem: owned.equippedBySlot[slotId] || null, entry, betterOwned: null };
     }
     const primary = entry.candidates[0];
     const pStatus = evaluateCandidateOwnership(primary, owned);
     if (pStatus.obtained) {
-      return { ...pStatus, equippedItem: owned.equippedBySlot[slotId] || null, entry };
+      return { ...pStatus, equippedItem: owned.equippedBySlot[slotId] || null, entry, betterOwned: null };
     }
+
+    // Check Pre-Raid Anti-Downgrade Protection BEFORE flagging Missing!
+    if (ctx && ctx.isPreRaid) {
+      const better = evaluateBetterOwnedForPreRaid(slotId, primary, owned, ctx.raidBisBySlot);
+      if (better) {
+        return {
+          state: better.kind,
+          label: better.label,
+          obtained: true,
+          equippedItem: owned.equippedBySlot[slotId] || null,
+          entry,
+          betterOwned: better
+        };
+      }
+    }
+
     if (entry.manualObtained) {
-      return { state: "manual", label: "Obtained", obtained: true, equippedItem: owned.equippedBySlot[slotId] || null, entry };
+      return { state: "manual", label: "Obtained", obtained: true, equippedItem: owned.equippedBySlot[slotId] || null, entry, betterOwned: null };
     }
-    // Check #2+ alts
     for (let i = 1; i < entry.candidates.length; i++) {
       const altSt = evaluateCandidateOwnership(entry.candidates[i], owned);
       if (altSt.obtained) {
-        return { state: "alt-owned", label: `#${i + 1} Alt Owned`, obtained: false, altIdx: i, equippedItem: owned.equippedBySlot[slotId] || null, entry };
+        return { state: "alt-owned", label: `#${i + 1} Alt Owned`, obtained: false, altIdx: i, equippedItem: owned.equippedBySlot[slotId] || null, entry, betterOwned: null };
       }
     }
-    return { state: "missing", label: "Missing", obtained: false, equippedItem: owned.equippedBySlot[slotId] || null, entry };
+    return { state: "missing", label: "Missing", obtained: false, equippedItem: owned.equippedBySlot[slotId] || null, entry, betterOwned: null };
   }
 
-  function computeSetProgress(setObj, owned) {
-    if (!setObj || !setObj.slots) return { obtained: 0, total: 0, missingByCat: {} };
-    let obtained = 0;
-    let total = 0;
+  function computeSetProgress(setObj, owned, isPreRaidFlag = false) {
+    if (!setObj || !setObj.slots) return { obtained: 0, total: 0, betterCount: 0, missingByCat: {} };
+    let obtained = 0, total = 0, betterCount = 0;
     const missingByCat = {};
+    const ctx = { isPreRaid: !!isPreRaidFlag, raidBisBySlot: isPreRaidFlag ? buildRaidBisIndexForRole(setObj.specRole || "holy") : {} };
     SLOTS.forEach(s => {
       const entry = normalizeSlotEntry(setObj.slots[s.id]);
       if (!entry.candidates.length) return;
       if (/^\(2h staff/i.test(String(entry.candidates[0].name || "").trim())) return;
       total += 1;
-      const st = evaluateSlotStatus(s.id, entry, owned);
+      const st = evaluateSlotStatus(s.id, entry, owned, ctx);
       if (st.obtained) {
         obtained += 1;
+        if (st.betterOwned) betterCount += 1;
       } else {
         const cat = entry.candidates[0].category || "PvP / Other";
         missingByCat[cat] = (missingByCat[cat] || 0) + 1;
       }
     });
-    return { obtained, total, missingByCat };
+    return { obtained, total, betterCount, missingByCat };
   }
 
   function catBadgeClass(cat) {
@@ -592,67 +721,23 @@
   }
 
   function showGlModal(id) {
-    if (typeof openModal === "function") {
-      openModal(id);
-      return;
-    }
-    if (window.wowHub && typeof window.wowHub.setViewsSuspended === "function") {
-      window.wowHub.setViewsSuspended(true);
-    }
+    if (typeof openModal === "function") { openModal(id); return; }
+    if (window.wowHub && typeof window.wowHub.setViewsSuspended === "function") window.wowHub.setViewsSuspended(true);
     const el = document.getElementById(id);
     if (el) el.classList.add("open");
   }
 
   function hideGlModals() {
-    if (typeof closeAllModals === "function") {
-      closeAllModals();
-      return;
-    }
+    if (typeof closeAllModals === "function") { closeAllModals(); return; }
     document.querySelectorAll(".modal-backdrop.open").forEach(m => m.classList.remove("open"));
-    if (window.wowHub && typeof window.wowHub.setViewsSuspended === "function") {
-      window.wowHub.setViewsSuspended(false);
-    }
+    if (window.wowHub && typeof window.wowHub.setViewsSuspended === "function") window.wowHub.setViewsSuspended(false);
     if (typeof pushLayoutBounds === "function") pushLayoutBounds();
   }
 
-  // ---------------------------------------------------------------------------
-  // DOM Mounting (Respects Gear Planner Host When Present!)
-  // ---------------------------------------------------------------------------
   function ensureDomMounted() {
-    const plannerMounted = !!document.getElementById("gp-pane-bis");
-    if (!plannerMounted) {
-      if (!document.getElementById("nav-gearlists")) {
-        const navRoute = document.getElementById("nav-route");
-        if (navRoute && navRoute.parentNode) {
-          const btn = document.createElement("button");
-          btn.className = "side-item";
-          btn.id = "nav-gearlists";
-          btn.setAttribute("onclick", "switchMode('gearlists')");
-          btn.innerHTML = `<span class="side-item-left"><span>🎯</span><span class="side-item-label">Gear Lists</span></span><span class="side-badge" id="badge-gearlists">0/17</span>`;
-          navRoute.parentNode.insertBefore(btn, navRoute.nextSibling);
-        }
-      }
-      if (!document.getElementById("panel-gearlists")) {
-        const panelRoute = document.getElementById("panel-route");
-        const mainStage = document.querySelector("main.main-stage");
-        if (mainStage) {
-          const sec = document.createElement("section");
-          sec.className = "local-panel";
-          sec.id = "panel-gearlists";
-          sec.innerHTML = `<div class="panel-inner" id="gearListsPanelMount"></div>`;
-          if (panelRoute && panelRoute.parentNode === mainStage) {
-            mainStage.insertBefore(sec, panelRoute.nextSibling);
-          } else {
-            mainStage.appendChild(sec);
-          }
-        }
-      }
-    }
-
     if (!document.getElementById("glSlotModal")) {
       const wrap = document.createElement("div");
       wrap.innerHTML = `
-        <!-- MODAL: RANKED SLOT LADDER EDITOR -->
         <div class="modal-backdrop" id="glSlotModal">
           <div class="modal wide">
             <div class="modal-head">
@@ -662,7 +747,7 @@
             <form onsubmit="glSaveSlotForm(event)">
               <div class="modal-body">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span style="font-size:12px;color:var(--muted);">Rank your <strong>#1 BiS</strong>, <strong>#2 Raid Alt</strong>, and <strong>#3 Pre-Raid / Budget</strong> options — top item tracks progress.</span>
+                  <span style="font-size:12px;color:var(--muted);">Rank your <strong>#1 BiS</strong>, <strong>#2 Raid Alt</strong>, and <strong>#3 Pre-Raid / Budget</strong> options.</span>
                   <button type="button" class="mini-btn green" onclick="glAddLadderRow()">+ Add Candidate</button>
                 </div>
                 <div id="glLadderEditorMount" class="gl-ladder-editor"></div>
@@ -677,7 +762,7 @@
                   </div>
                 </div>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-                  <input type="checkbox" id="glSlotManualObtained" /> Mark slot as Obtained (manual override — e.g. held on another character)
+                  <input type="checkbox" id="glSlotManualObtained" /> Mark slot as Obtained (manual override)
                 </label>
               </div>
               <div class="modal-foot">
@@ -689,7 +774,6 @@
           </div>
         </div>
 
-        <!-- MODAL: CREATE / EDIT GEAR SET -->
         <div class="modal-backdrop" id="glSetModal">
           <div class="modal">
             <div class="modal-head">
@@ -717,14 +801,11 @@
                   <select id="glSetTemplateInput">
                     <option value="blank">Blank 17-Slot BiS List</option>
                     <option value="from_equipped">Snapshot My Currently Equipped Gear</option>
-                    <option value="holy_p1_raid">Priest Preset: Holy Phase 1 Raid BiS (5pc T1)</option>
-                    <option value="holy_p1_preraid">Priest Preset: Holy Pre-Raid / T0.5</option>
-                    <option value="shadow_p1_raid">Priest Preset: Shadow Phase 1 Raid BiS</option>
                   </select>
                 </div>
                 <div class="field">
                   <label>Description / Notes</label>
-                  <textarea id="glSetDescInput" rows="3" placeholder="e.g. 5pc Vestments of Conviction + Serenity Field + Shard of the Scale..."></textarea>
+                  <textarea id="glSetDescInput" rows="3" placeholder="Tip: You can also pull Wowhead, Icy Veins, wowtbc.gg, or MythicSim above and click Clone to My Plan!"></textarea>
                 </div>
               </div>
               <div class="modal-foot">
@@ -735,7 +816,6 @@
           </div>
         </div>
 
-        <!-- MODAL: ADD / MANAGE PLUGGABLE BIS SOURCES -->
         <div class="modal-backdrop" id="glSourceModal">
           <div class="modal wide">
             <div class="modal-head">
@@ -743,12 +823,12 @@
               <button type="button" class="mini-btn danger" onclick="glCloseModals()">✕</button>
             </div>
             <div class="modal-body">
-              <div style="font-size:12px;color:var(--muted);">Plug in any WoW: Forever BiS page (<strong>MythicSim</strong>, <strong>Zockify</strong>, <strong>Mobalytics</strong>, Wowhead guide, Timesaver, or future community site). Every fetched source appears in your toggle bar and feeds the <strong>Consensus Diff</strong> view!</div>
+              <div style="font-size:12px;color:var(--muted);">Built-in heavy hitters: <strong>Wowhead</strong>, <strong>Icy Veins</strong>, <strong>wowtbc.gg</strong>, <strong>MythicSim</strong>, <strong>Zockify</strong>, and <strong>Mobalytics</strong>. Add any extra guide URL below!</div>
               <form onsubmit="glAddCustomSourceForm(event)" class="gl-add-source-box">
                 <div class="form-grid">
                   <div class="field">
                     <label>Source Name *</label>
-                    <input type="text" id="glSrcNameInput" required placeholder="e.g. Wowhead Holy BiS" />
+                    <input type="text" id="glSrcNameInput" required placeholder="e.g. Guild Discord BiS Guide" />
                   </div>
                   <div class="field">
                     <label>Spec Role</label>
@@ -769,7 +849,7 @@
                 <div style="display:flex;gap:7px;align-items:flex-end;margin-top:7px;">
                   <div class="field" style="flex:1;">
                     <label>BiS Page URL *</label>
-                    <input type="url" id="glSrcUrlInput" required placeholder="https://www.zockify.com/forever/priest/holy/" />
+                    <input type="url" id="glSrcUrlInput" required placeholder="https://www.wowhead.com/forever/guide/classes/..." />
                   </div>
                   <button type="submit" class="bar-btn green">+ Add Source</button>
                 </div>
@@ -777,12 +857,12 @@
               <div id="glSourcesManageList" class="gl-sources-manage-list"></div>
             </div>
             <div class="modal-foot">
+              <button type="button" class="bar-btn" style="margin-right:auto;" onclick="glResetSourcesToDefaults()">↺ Reset Default Sources</button>
               <button type="button" class="bar-btn" onclick="glCloseModals()">Close</button>
             </div>
           </div>
         </div>
 
-        <!-- MODAL: UPSTREAM BIS DIFF VIEWER -->
         <div class="modal-backdrop" id="glDiffModal">
           <div class="modal wide">
             <div class="modal-head">
@@ -792,12 +872,11 @@
             <div class="modal-body" id="glDiffModalBody"></div>
             <div class="modal-foot">
               <button type="button" class="bar-btn" onclick="glCloseModals()">Close</button>
-              <button type="button" class="bar-btn green" id="glDiffApplyBtn" onclick="glApplyPendingDiff()">Apply Updated Snapshot</button>
+              <button type="button" class="bar-btn green" onclick="glApplyPendingDiff()">Apply Updated Snapshot</button>
             </div>
           </div>
         </div>
 
-        <!-- MODAL: IMPORT / PASTE FROM GOOGLE SHEETS OR JSON -->
         <div class="modal-backdrop" id="glImportModal">
           <div class="modal wide">
             <div class="modal-head">
@@ -836,15 +915,10 @@
           </div>
         </div>
       `;
-      while (wrap.firstElementChild) {
-        document.body.appendChild(wrap.firstElementChild);
-      }
+      while (wrap.firstElementChild) document.body.appendChild(wrap.firstElementChild);
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Smart Import Parser (Google Sheets TSV/CSV & wowhub-gearlist JSON)
-  // ---------------------------------------------------------------------------
   function mapSlotToken(raw, usedSlots) {
     const s = String(raw || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").trim();
     if (!s) return null;
@@ -873,7 +947,6 @@
   function parseGearListImport(raw) {
     const text = String(raw || "").trim();
     if (!text) return null;
-
     const fenced = text.match(/```(?:wowhub-gearlist|json)?\s*([\s\S]*?)```/i);
     const jsonCandidate = fenced ? fenced[1].trim() : (text.startsWith("{") ? text : "");
     if (jsonCandidate) {
@@ -887,11 +960,7 @@
               const sk = mapSlotToken(k, used) || (SLOTS.some(x => x.id === k) ? k : null);
               if (!sk || !v) return;
               used.add(sk);
-              if (typeof v === "string") {
-                slots[sk] = normalizeSlotEntry({ name: v.trim() });
-              } else {
-                slots[sk] = normalizeSlotEntry(v);
-              }
+              slots[sk] = typeof v === "string" ? normalizeSlotEntry({ name: v.trim() }) : normalizeSlotEntry(v);
             });
           } else if (Array.isArray(obj.items)) {
             obj.items.forEach(v => {
@@ -902,13 +971,7 @@
             });
           }
           if (Object.keys(slots).length > 0) {
-            return {
-              format: "JSON",
-              name: String(obj.name || obj.title || "").trim(),
-              specRole: obj.specRole || "holy",
-              description: String(obj.description || "").trim(),
-              slots
-            };
+            return { format: "JSON", name: String(obj.name || obj.title || "").trim(), specRole: obj.specRole || "holy", description: String(obj.description || "").trim(), slots };
           }
         }
       } catch (_) {}
@@ -917,7 +980,6 @@
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const slots = {};
     const used = new Set();
-
     lines.forEach(line => {
       let clean = line.replace(/^[\-\*\•]\s*/, "").trim();
       if (/^\|?[\s\-:]+\|/.test(clean)) return;
@@ -936,40 +998,24 @@
       if (!sk) return;
       const rawItem = cols[1] || "";
       if (!rawItem || /^(item|name|bis|gear)$/i.test(rawItem)) return;
-      let itemName = rawItem;
-      let itemId = null;
+      let itemName = rawItem, itemId = null;
       const mdLink = rawItem.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      if (mdLink) {
-        itemName = mdLink[1].trim();
-        itemId = extractWowheadId(mdLink[2]);
-      } else {
-        itemId = extractWowheadId(rawItem);
-      }
-      const source = cols[2] || "";
-      const col3 = cols[3] || "";
-      const col4 = cols[4] || "";
+      if (mdLink) { itemName = mdLink[1].trim(); itemId = extractWowheadId(mdLink[2]); }
+      else itemId = extractWowheadId(rawItem);
+      const source = cols[2] || "", col3 = cols[3] || "", col4 = cols[4] || "";
       let enchant = "", alt = "", notes = "";
       if (/enchant|arcanum|libram|kit|oil|signet/i.test(col3)) { enchant = col3; alt = col4; }
       else if (/enchant|arcanum|libram|kit|oil|signet/i.test(col4)) { alt = col3; enchant = col4; }
       else { alt = col3; notes = col4; }
       used.add(sk);
-      slots[sk] = normalizeSlotEntry({
-        id: itemId, name: itemName, source, category: guessCategoryFromSource(source, itemName), enchant, alt, notes
-      });
+      slots[sk] = normalizeSlotEntry({ id: itemId, name: itemName, source, category: guessCategoryFromSource(source, itemName), enchant, alt, notes });
     });
-
     if (Object.keys(slots).length === 0) return null;
-    return {
-      format: "Spreadsheet / Text",
-      name: "",
-      specRole: "holy",
-      description: `Imported ${Object.keys(slots).length} slots on ${new Date().toLocaleDateString()}`,
-      slots
-    };
+    return { format: "Spreadsheet / Text", name: "", specRole: "holy", description: `Imported ${Object.keys(slots).length} slots on ${new Date().toLocaleDateString()}`, slots };
   }
 
   // ---------------------------------------------------------------------------
-  // Consensus Diff & By-Boss Builders
+  // Render Helpers (By Slot, By Boss, Consensus Diff)
   // ---------------------------------------------------------------------------
   function buildComparisonSourcesForRole(specRole) {
     const bucket = getCharBucket();
@@ -986,25 +1032,17 @@
 
   function renderCandidatePillHtml(cand, rankIdx, owned, slotId, isUpstream, showPromote) {
     const ow = evaluateCandidateOwnership(cand, owned);
-    const whUrl = cand.id
-      ? `https://www.wowhead.com/forever/item=${cand.id}`
-      : `https://www.wowhead.com/forever/search?q=${encodeURIComponent(cand.name)}`;
+    const whUrl = cand.id ? `https://www.wowhead.com/forever/item=${cand.id}` : `https://www.wowhead.com/forever/search?q=${encodeURIComponent(cand.name)}`;
     const whData = cand.id ? `data-wowhead="item=${cand.id}&domain=forever"` : "";
     const qCls = qualityClass(cand.quality);
     const rankLbl = rankIdx === 0 ? "#1 BiS" : `#${rankIdx + 1}`;
     const rankCls = rankIdx === 0 ? "bis" : (rankIdx === 1 ? "alt" : "budget");
     const statusIcon = ow.state === "equipped" ? "✓" : ow.state === "bank" ? "🏦" : ow.state === "bags" ? "🎒" : "";
-    const statusMini = ow.obtained
-      ? `<span class="gl-own-mini ${ow.state}" title="${escHtml(ow.label)}">${statusIcon} ${escHtml(ow.label)}</span>`
-      : "";
+    const statusMini = ow.obtained ? `<span class="gl-own-mini ${ow.state}" title="${escHtml(ow.label)}">${statusIcon} ${escHtml(ow.label)}</span>` : "";
     const ilvlMini = cand.ilvl ? `<span class="gl-ilvl-pill">i${escHtml(cand.ilvl)}</span>` : "";
     const deltaMini = cand.delta ? `<span class="gl-delta-pill">${escHtml(cand.delta)}</span>` : "";
-    const fcBtn = cand.id
-      ? `<button type="button" class="gl-fc-btn" onclick="event.stopPropagation(); openSite('https://foreverchanges.pro/item/${cand.id}')" title="Check ForeverChanges item diffs">Δ FC</button>`
-      : "";
-    const promoteBtn = (!isUpstream && showPromote && rankIdx > 0)
-      ? `<button type="button" class="gl-promote-btn" onclick="event.stopPropagation(); glPromoteCandidate('${slotId}', ${rankIdx})" title="Promote this item to #1 BiS">↑ #1</button>`
-      : "";
+    const fcBtn = cand.id ? `<button type="button" class="gl-fc-btn" onclick="event.stopPropagation(); openSite('https://foreverchanges.pro/item/${cand.id}')" title="Check ForeverChanges item diffs">Δ FC</button>` : "";
+    const promoteBtn = (!isUpstream && showPromote && rankIdx > 0) ? `<button type="button" class="gl-promote-btn" onclick="event.stopPropagation(); glPromoteCandidate('${slotId}', ${rankIdx})" title="Promote to #1 BiS">↑ #1</button>` : "";
     const srcMini = cand.source ? `<span class="gl-cand-src">${escHtml(cand.source)}</span>` : "";
     const statsMini = (rankIdx === 0 && cand.stats) ? `<div class="gl-item-stats">${escHtml(cand.stats)}</div>` : "";
 
@@ -1022,25 +1060,19 @@
     `;
   }
 
-  function renderBySlotTable(activeSet, isUpstream, owned) {
+  function renderBySlotTable(activeSet, isUpstream, isPreRaid, owned) {
     const q = glSearchText.trim().toLowerCase();
+    const ctx = { isPreRaid, raidBisBySlot: isPreRaid ? buildRaidBisIndexForRole(activeSet.specRole || "holy") : {} };
+
     const rowsHtml = SLOTS.map(slot => {
-      const st = evaluateSlotStatus(slot.id, activeSet.slots && activeSet.slots[slot.id], owned);
+      const st = evaluateSlotStatus(slot.id, activeSet.slots && activeSet.slots[slot.id], owned, ctx);
       const entry = st.entry;
 
       if (glStatusFilter === "missing" && (st.obtained || st.state === "empty")) return "";
       if (glStatusFilter === "obtained" && !st.obtained) return "";
-      if (glCategoryFilter !== "all") {
-        const matchCat = entry.candidates.some(c => (c.category || "") === glCategoryFilter);
-        if (!matchCat) return "";
-      }
+      if (glCategoryFilter !== "all" && !entry.candidates.some(c => (c.category || "") === glCategoryFilter)) return "";
       if (q) {
-        const hay = [
-          slot.label,
-          entry.enchant,
-          entry.notes,
-          ...entry.candidates.map(c => `${c.name} ${c.source} ${c.stats}`)
-        ].join(" ").toLowerCase();
+        const hay = [slot.label, entry.enchant, entry.notes, st.betterOwned && st.betterOwned.itemName, ...entry.candidates.map(c => `${c.name} ${c.source} ${c.stats}`)].filter(Boolean).join(" ").toLowerCase();
         if (!hay.includes(q)) return "";
       }
 
@@ -1050,51 +1082,52 @@
 
       let ladderHtml = `<span class="gl-empty-slot">Unassigned — click ✏️ to add #1 BiS &amp; alts</span>`;
       if (entry.candidates.length > 0) {
-        ladderHtml = `<div class="gl-cand-ladder">${entry.candidates.slice(0, 4).map((c, idx) =>
+        const betterBanner = st.betterOwned
+          ? `<div class="gl-better-banner ${st.betterOwned.kind}">
+              <strong>⬆ Keeping ${escHtml(st.betterOwned.itemName)}${st.betterOwned.ilvl ? ` (i${st.betterOwned.ilvl})` : ""}</strong>
+              <span>— ${escHtml(st.betterOwned.reason)} (skipping Pre-Raid downgrade)</span>
+            </div>`
+          : "";
+        ladderHtml = betterBanner + `<div class="gl-cand-ladder">${entry.candidates.slice(0, 4).map((c, idx) =>
           renderCandidatePillHtml(c, idx, owned, slot.id, isUpstream, entry.candidates.length > 1)
         ).join("")}</div>`;
-        if (entry.notes) {
-          ladderHtml += `<div class="gl-note-line">💡 ${escHtml(entry.notes)}</div>`;
-        }
+        if (entry.notes) ladderHtml += `<div class="gl-note-line">💡 ${escHtml(entry.notes)}</div>`;
       }
 
       let enchantCellHtml = `<span style="color:var(--muted);font-size:11px;">—</span>`;
       if (slot.enchantable) {
-        const tgtEnch = entry.enchant
-          ? `<div class="gl-enchant-target">${escHtml(entry.enchant)}</div>`
-          : `<div style="color:var(--muted);font-size:11px;">No target enchant</div>`;
+        const tgtEnch = entry.enchant ? `<div class="gl-enchant-target">${escHtml(entry.enchant)}</div>` : `<div style="color:var(--muted);font-size:11px;">No target enchant</div>`;
         let curEnchHtml = "";
-        if (st.state === "equipped" && eqCur) {
-          curEnchHtml = eqCur.enchant
-            ? `<div class="gl-enchant-cur">Now: ${escHtml(eqCur.enchant)}</div>`
-            : `<div class="gl-enchant-missing">⚠ Equipped unenchanted</div>`;
+        if ((st.state === "equipped" || st.betterOwned) && eqCur) {
+          curEnchHtml = eqCur.enchant ? `<div class="gl-enchant-cur">Now: ${escHtml(eqCur.enchant)}</div>` : `<div class="gl-enchant-missing">⚠ Equipped unenchanted</div>`;
         }
         enchantCellHtml = tgtEnch + curEnchHtml;
       }
 
       const primary = entry.candidates[0];
       const canPush = primary && primary.name && !st.obtained && !/^\(2h staff/i.test(primary.name);
-      const statusIcon = st.state === "equipped" ? "✓ " : st.state === "bank" ? "🏦 " : st.state === "bags" ? "🎒 " : st.state === "manual" ? "☑ " : st.state === "alt-owned" ? "★ " : "";
+      const statusIcon = st.state === "better-owned" || st.state === "higher-ilvl" ? "⬆ " : st.state === "equipped" ? "✓ " : st.state === "bank" ? "🏦 " : st.state === "bags" ? "🎒 " : st.state === "manual" ? "☑ " : st.state === "alt-owned" ? "★ " : "";
+      const pillCls = st.state === "bank" ? "bags" : st.state;
 
       return `
         <tr class="${rowCls}">
           <td style="width:36px;text-align:center;">
             ${isUpstream
               ? `<span style="color:${st.obtained ? "var(--green)" : "var(--muted)"};">${st.obtained ? "✓" : "○"}</span>`
-              : `<input type="checkbox" ${st.obtained ? "checked" : ""} onchange="glToggleManualObtained('${slot.id}', this.checked)" title="Auto-detected from gear/bags/bank (click for manual override)" />`}
+              : `<input type="checkbox" ${st.obtained ? "checked" : ""} onchange="glToggleManualObtained('${slot.id}', this.checked)" />`}
           </td>
           <td style="width:142px;">
             <div class="gl-slot-name">${escHtml(slot.label)}</div>
             <div class="gl-slot-cur" title="Equipped: ${escHtml(curName)}">Now: ${escHtml(curName)}</div>
           </td>
-          <td style="width:108px;">
-            <span class="gl-status-pill ${st.state === "bank" ? "bags" : st.state}">${statusIcon}${escHtml(st.label)}</span>
+          <td style="width:118px;">
+            <span class="gl-status-pill ${pillCls}">${statusIcon}${escHtml(st.label)}</span>
           </td>
           <td>${ladderHtml}</td>
-          <td style="width:195px;">${enchantCellHtml}</td>
-          <td class="gl-actions-cell" style="width:110px;">
-            ${!isUpstream ? `<button type="button" class="mini-btn accent" onclick="glOpenSlotModal('${slot.id}')" title="Edit #1/#2/#3 ranked ladder &amp; enchant">✏️</button>` : ""}
-            ${isUpstream && primary ? `<button type="button" class="mini-btn gold" onclick="glCopyItemToActivePlan('${slot.id}', 0)" title="Copy #1 BiS to My Plan">→ Plan</button>` : ""}
+          <td style="width:190px;">${enchantCellHtml}</td>
+          <td class="gl-actions-cell" style="width:108px;">
+            ${!isUpstream ? `<button type="button" class="mini-btn accent" onclick="glOpenSlotModal('${slot.id}')" title="Edit #1/#2/#3 ladder &amp; enchant">✏️</button>` : ""}
+            ${isUpstream && primary && !st.betterOwned ? `<button type="button" class="mini-btn gold" onclick="glCopyItemToActivePlan('${slot.id}', 0)" title="Copy #1 to My Plan">→ Plan</button>` : ""}
             ${canPush ? `<button type="button" class="mini-btn green" onclick="glPushSlotToRoute('${slot.id}')" title="Add missing #1 item to Pre-BiS &amp; Route">🗺️</button>` : ""}
           </td>
         </tr>
@@ -1107,10 +1140,10 @@
           <tr>
             <th style="width:36px;text-align:center;">Got</th>
             <th style="width:142px;">Slot &amp; Current</th>
-            <th style="width:108px;">Status</th>
+            <th style="width:118px;">Status</th>
             <th>Ranked BiS Ladder (#1 BiS → Alts &amp; Source)</th>
-            <th style="width:195px;">Target Enchant</th>
-            <th style="width:110px;text-align:right;">Actions</th>
+            <th style="width:190px;">Target Enchant</th>
+            <th style="width:108px;text-align:right;">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -1120,58 +1153,56 @@
     `;
   }
 
-  function renderByBossMatrix(activeSet, owned) {
+  function renderByBossMatrix(activeSet, isPreRaid, owned) {
     const groups = new Map();
+    const ctx = { isPreRaid, raidBisBySlot: isPreRaid ? buildRaidBisIndexForRole(activeSet.specRole || "holy") : {} };
+
     SLOTS.forEach(slot => {
-      const entry = normalizeSlotEntry(activeSet.slots && activeSet.slots[slot.id]);
-      entry.candidates.slice(0, 3).forEach((cand, idx) => {
+      const st = evaluateSlotStatus(slot.id, activeSet.slots && activeSet.slots[slot.id], owned, ctx);
+      st.entry.candidates.slice(0, 3).forEach((cand, idx) => {
         if (!cand || !cand.name || /^\(2h staff/i.test(cand.name)) return;
         const ow = evaluateCandidateOwnership(cand, owned);
-        if (glStatusFilter === "missing" && ow.obtained) return;
-        if (glStatusFilter === "obtained" && !ow.obtained) return;
+        const isCoveredBetter = idx === 0 && !!st.betterOwned;
+        const effObtained = ow.obtained || isCoveredBetter;
+        if (glStatusFilter === "missing" && effObtained) return;
+        if (glStatusFilter === "obtained" && !effObtained) return;
         if (glCategoryFilter !== "all" && (cand.category || "") !== glCategoryFilter) return;
         const srcKey = (cand.source || cand.category || "Unspecified Source").replace(/\s*\(T1.*?\)/i, "").trim();
-        if (glSearchText.trim()) {
-          const hay = `${srcKey} ${cand.name} ${slot.label}`.toLowerCase();
-          if (!hay.includes(glSearchText.trim().toLowerCase())) return;
-        }
+        if (glSearchText.trim() && !`${srcKey} ${cand.name} ${slot.label}`.toLowerCase().includes(glSearchText.trim().toLowerCase())) return;
         if (!groups.has(srcKey)) groups.set(srcKey, { source: srcKey, category: cand.category || "Raid", items: [] });
-        groups.get(srcKey).items.push({ slotLabel: slot.label, slotId: slot.id, rank: idx + 1, cand, ow });
+        groups.get(srcKey).items.push({ slotLabel: slot.label, rank: idx + 1, cand, ow, isCoveredBetter, betterLabel: st.betterOwned ? st.betterOwned.label : "" });
       });
     });
 
     const sorted = [...groups.values()].sort((a, b) => {
-      const aMiss = a.items.filter(x => !x.ow.obtained && x.rank === 1).length;
-      const bMiss = b.items.filter(x => !x.ow.obtained && x.rank === 1).length;
+      const aMiss = a.items.filter(x => !x.ow.obtained && !x.isCoveredBetter && x.rank === 1).length;
+      const bMiss = b.items.filter(x => !x.ow.obtained && !x.isCoveredBetter && x.rank === 1).length;
       return bMiss - aMiss || b.items.length - a.items.length;
     });
 
-    if (!sorted.length) {
-      return `<div class="gl-empty-state">No raid/boss drops match your current filter.</div>`;
-    }
+    if (!sorted.length) return `<div class="gl-empty-state">No raid/boss drops match your current filter.</div>`;
 
     return `<div class="gl-boss-grid">${sorted.map(g => {
-      const needed = g.items.filter(x => !x.ow.obtained).length;
-      const bisNeeded = g.items.filter(x => !x.ow.obtained && x.rank === 1).length;
+      const needed = g.items.filter(x => !x.ow.obtained && !x.isCoveredBetter).length;
+      const bisNeeded = g.items.filter(x => !x.ow.obtained && !x.isCoveredBetter && x.rank === 1).length;
       return `
         <div class="gl-boss-card ${bisNeeded > 0 ? "has-bis" : ""}">
           <div class="gl-boss-head">
-            <div>
-              <span class="gl-cat-badge ${catBadgeClass(g.category)}" style="margin-right:6px;">${escHtml(g.category)}</span>
-              <strong>${escHtml(g.source)}</strong>
-            </div>
+            <div><span class="gl-cat-badge ${catBadgeClass(g.category)}" style="margin-right:6px;">${escHtml(g.category)}</span><strong>${escHtml(g.source)}</strong></div>
             <span class="tag ${bisNeeded > 0 ? "holy" : (needed > 0 ? "accent" : "green")}">${bisNeeded > 0 ? `${bisNeeded} #1 BiS Needed` : (needed > 0 ? `${needed} Alt Needed` : "Cleared ✓")}</span>
           </div>
           <div class="gl-boss-items">
             ${g.items.map(it => {
               const whUrl = it.cand.id ? `https://www.wowhead.com/forever/item=${it.cand.id}` : `https://www.wowhead.com/forever/search?q=${encodeURIComponent(it.cand.name)}`;
               const whData = it.cand.id ? `data-wowhead="item=${it.cand.id}&domain=forever"` : "";
+              const lbl = it.isCoveredBetter ? `⬆ ${it.betterLabel}` : it.ow.label;
+              const cls = it.isCoveredBetter ? "equipped" : it.ow.state;
               return `
-                <div class="gl-boss-item-row ${it.ow.obtained ? "owned" : ""}">
+                <div class="gl-boss-item-row ${it.ow.obtained || it.isCoveredBetter ? "owned" : ""}">
                   <span class="gl-rank-badge ${it.rank === 1 ? "bis" : "alt"}">#${it.rank}</span>
                   <span class="tag muted">${escHtml(it.slotLabel)}</span>
                   <a class="gl-item-link ${qualityClass(it.cand.quality)}" href="${escHtml(whUrl)}" ${whData} onclick="event.preventDefault(); openSite('${escHtml(whUrl)}')">${escHtml(it.cand.name)}</a>
-                  <span class="gl-own-mini ${it.ow.state}" style="margin-left:auto;">${escHtml(it.ow.label)}</span>
+                  <span class="gl-own-mini ${cls}" style="margin-left:auto;">${escHtml(lbl)}</span>
                 </div>
               `;
             }).join("")}
@@ -1188,18 +1219,14 @@
       return `
         <div class="gl-empty-state">
           <strong>Need at least 2 loaded sources for "${escHtml(role.toUpperCase())}" to run Consensus Diff.</strong>
-          <div style="margin-top:6px;color:var(--muted);">Click <strong>↻ Fetch</strong> on <strong>Zockify</strong>, <strong>MythicSim</strong>, or <strong>Mobalytics</strong> in the BiS Source strip above to compare picks side-by-side!</div>
+          <div style="margin-top:6px;color:var(--muted);">Click <strong>↻ Pull All</strong> above (or pull individual chips like Wowhead, Icy Veins, wowtbc.gg &amp; Zockify) to compare every #1 pick side-by-side!</div>
         </div>
       `;
     }
 
-    let agreedCount = 0;
-    let contestedCount = 0;
+    let agreedCount = 0, contestedCount = 0;
     const rowsHtml = SLOTS.map(slot => {
-      const picks = sources.map(src => {
-        const entry = normalizeSlotEntry(src.slots && src.slots[slot.id]);
-        return { src, top: entry.candidates[0] || null };
-      });
+      const picks = sources.map(src => ({ src, top: normalizeSlotEntry(src.slots && src.slots[slot.id]).candidates[0] || null }));
       const nonEmpty = picks.filter(p => p.top && p.top.name);
       const uniqueNames = [...new Set(nonEmpty.map(p => normName(p.top.name)))];
       const isAgreed = nonEmpty.length >= 2 && uniqueNames.length === 1;
@@ -1207,12 +1234,7 @@
       if (isAgreed) agreedCount++;
       if (isContested) contestedCount++;
 
-      const statusBadge = isAgreed
-        ? `<span class="tag green">✓ Agreed (${nonEmpty.length}/${nonEmpty.length})</span>`
-        : isContested
-          ? `<span class="tag holy">⚡ Contested</span>`
-          : `<span class="tag muted">Partial</span>`;
-
+      const statusBadge = isAgreed ? `<span class="tag green">✓ Agreed (${nonEmpty.length}/${nonEmpty.length})</span>` : isContested ? `<span class="tag holy">⚡ Contested</span>` : `<span class="tag muted">Partial</span>`;
       const colsHtml = picks.map(({ src, top }) => {
         if (!top) return `<td style="color:var(--muted);font-size:11.5px;">—</td>`;
         const ow = evaluateCandidateOwnership(top, owned);
@@ -1223,37 +1245,25 @@
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
               <a class="gl-item-link ${qualityClass(top.quality)}" href="${escHtml(whUrl)}" ${whData} onclick="event.preventDefault(); openSite('${escHtml(whUrl)}')">${escHtml(top.name)}</a>
               ${ow.obtained ? `<span class="gl-own-mini ${ow.state}">✓</span>` : ""}
-              ${!src.isCustom ? `<button type="button" class="gl-promote-btn" onclick="glCopyNamedToMyPlan('${slot.id}', '${escHtml(src.id)}')" title="Use this pick as #1 in My Plan">Use</button>` : ""}
+              ${!src.isCustom ? `<button type="button" class="gl-promote-btn" onclick="glCopyNamedToMyPlan('${slot.id}', '${escHtml(src.id)}')" title="Use as #1 in My Plan">Use</button>` : ""}
             </div>
             ${top.source ? `<div style="font-size:10.5px;color:var(--muted);">${escHtml(top.source)}</div>` : ""}
           </td>
         `;
       }).join("");
 
-      return `
-        <tr>
-          <td style="font-weight:700;color:#fff;white-space:nowrap;">${escHtml(slot.label)}</td>
-          <td style="white-space:nowrap;">${statusBadge}</td>
-          ${colsHtml}
-        </tr>
-      `;
+      return `<tr><td style="font-weight:700;color:#fff;white-space:nowrap;">${escHtml(slot.label)}</td><td style="white-space:nowrap;">${statusBadge}</td>${colsHtml}</tr>`;
     }).join("");
 
     return `
       <div class="gl-consensus-summary">
-        <span class="tag green">✓ ${agreedCount} Agreed Slots</span>
-        <span class="tag holy">⚡ ${contestedCount} Contested Slots (prime candidates to sim!)</span>
+        <span class="tag green">✓ ${agreedCount} Agreed</span>
+        <span class="tag holy">⚡ ${contestedCount} Contested (sim candidates!)</span>
         <span style="font-size:11.5px;color:var(--muted);margin-left:auto;">Comparing ${sources.length} sources for <strong>${escHtml(role.toUpperCase())}</strong></span>
       </div>
       <div style="overflow-x:auto;">
         <table class="gl-table">
-          <thead>
-            <tr>
-              <th style="width:110px;">Slot</th>
-              <th style="width:130px;">Consensus</th>
-              ${sources.map(s => `<th>${escHtml(s.name)} ${s.isCustom ? `<span class="tag gold" style="margin-left:3px;">MINE</span>` : ""}</th>`).join("")}
-            </tr>
-          </thead>
+          <thead><tr><th style="width:105px;">Slot</th><th style="width:125px;">Consensus</th>${sources.map(s => `<th>${escHtml(s.name)} ${s.isCustom ? `<span class="tag gold" style="margin-left:3px;">MINE</span>` : ""}</th>`).join("")}</tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>
       </div>
@@ -1266,34 +1276,30 @@
   function renderGearListsTab() {
     ensureDomMounted();
     const bucket = getCharBucket();
-    const { isUpstream, setObj: activeSet, sourceObj } = getActiveViewSet();
+    const { isUpstream, setObj: activeSet, sourceObj, isPreRaid } = getActiveViewSet();
     const owned = buildOwnedIndex();
 
-    // Update legacy badge if still present
-    const prog = activeSet ? computeSetProgress(activeSet, owned) : { obtained: 0, total: 0, missingByCat: {} };
+    const prog = activeSet ? computeSetProgress(activeSet, owned, isPreRaid) : { obtained: 0, total: 0, betterCount: 0, missingByCat: {} };
     const badge = document.getElementById("badge-gearlists");
     if (badge) badge.textContent = `${prog.obtained}/${prog.total || 17}`;
     if (typeof window.gpUpdateSidebarBadge === "function") window.gpUpdateSidebarBadge();
 
     const mount = document.getElementById("gearListsPanelMount");
     if (!mount) return;
-
     const pct = prog.total > 0 ? Math.round((prog.obtained / prog.total) * 100) : 0;
 
-    // 1. Custom Set Pills
-    const customTabsHtml = bucket.sets.map(s => {
-      const p = computeSetProgress(s, owned);
-      const isAct = activeSet && !isUpstream && s.id === activeSet.id;
-      return `
-        <button type="button" class="gl-set-tab ${isAct ? "active spec-" + (s.specRole || "holy") : ""}" onclick="glSelectSet('${escHtml(s.id)}')">
-          <span>📋 ${escHtml(s.name)}</span>
-          <span class="gl-set-tab-count">${p.obtained}/${p.total || 17}</span>
-        </button>
-      `;
-    }).join("");
+    // Group labels cleanly for active character class
+    const clsLow = getActiveClassName().toLowerCase();
+    const primaryLbl = clsLow.includes("priest") ? "Holy" : clsLow.includes("warrior") ? "Arms" : clsLow.includes("rogue") ? "Combat" : "Primary";
+    const secLbl = clsLow.includes("priest") ? "Shadow" : clsLow.includes("warrior") ? "Fury" : clsLow.includes("rogue") ? "Assn" : "Off-Spec";
 
-    // 2. Upstream Pluggable Source Strip
-    const sourceChipsHtml = (bucket.sources || []).map(src => {
+    const filteredSources = (bucket.sources || []).filter(s => {
+      if (glSourceRoleFilter === "all") return true;
+      if (glSourceRoleFilter === "shadow") return s.specRole === "shadow";
+      return s.specRole === "holy" || s.specRole === "utility";
+    });
+
+    const sourceChipsHtml = filteredSources.map(src => {
       const hasSnap = !!(src.snapshot && src.snapshot.slots);
       const isAct = isUpstream && sourceObj && sourceObj.id === src.id;
       const fetching = glIsFetchingSourceId === src.id;
@@ -1303,13 +1309,25 @@
         <div class="gl-source-chip-wrap ${isAct ? "active" : ""} ${src.hasUpstreamUpdate ? "has-update" : ""}">
           <button type="button" class="gl-src-main-btn" onclick="${hasSnap ? `glSelectSet('srcview:${escHtml(src.id)}')` : `glFetchSource('${escHtml(src.id)}')`}" title="${escHtml(src.url)}">
             ${staleDot}
-            <span>${escHtml(src.name)}</span>
-            <span class="gl-phase-mini">${phaseTag}</span>
+            <span>${escHtml(src.shortName || src.name)}</span>
+            <span class="gl-phase-mini ${src.phase === "preraid" ? "pre" : "t1"}">${phaseTag}</span>
             ${hasSnap ? `<span class="gl-src-cnt">${Object.keys(src.snapshot.slots).length}</span>` : `<span class="gl-src-cnt fetch">Pull</span>`}
           </button>
-          <button type="button" class="gl-src-fetch-btn" onclick="glFetchSource('${escHtml(src.id)}')" ${fetching ? "disabled" : ""} title="Fetch latest live snapshot from ${escHtml(src.name)}">${fetching ? "⏳" : "↻"}</button>
-          <button type="button" class="gl-src-fetch-btn" onclick="openSite('${escHtml(src.url)}')" title="Open ${escHtml(src.name)} in browser tab">↗</button>
+          <button type="button" class="gl-src-fetch-btn" onclick="glFetchSource('${escHtml(src.id)}')" ${fetching || glIsPullingAll ? "disabled" : ""} title="Fetch live snapshot from ${escHtml(src.name)}">${fetching ? "⏳" : "↻"}</button>
+          <button type="button" class="gl-src-fetch-btn" onclick="openSite('${escHtml(src.url)}')" title="Open ${escHtml(src.name)} in browser">↗</button>
         </div>
+      `;
+    }).join("");
+
+    const customTabsHtml = bucket.sets.map(s => {
+      const pre = isViewPreRaid(s, null);
+      const p = computeSetProgress(s, owned, pre);
+      const isAct = activeSet && !isUpstream && s.id === activeSet.id;
+      return `
+        <button type="button" class="gl-set-tab ${isAct ? "active spec-" + (s.specRole || "holy") : ""}" onclick="glSelectSet('${escHtml(s.id)}')">
+          <span>📋 ${escHtml(s.name)}</span>
+          <span class="gl-set-tab-count">${p.obtained}/${p.total || 17}</span>
+        </button>
       `;
     }).join("");
 
@@ -1320,13 +1338,19 @@
 
     let contentHtml = "";
     if (!activeSet) {
-      contentHtml = `<div class="gl-empty-state">Create a custom set (+ New Set) or click any upstream BiS source above to pull live recommendations!</div>`;
+      contentHtml = `
+        <div class="gl-empty-state">
+          <div style="font-size:14px;color:#fff;font-weight:800;margin-bottom:6px;">Clean slate — old placeholder BiS lists cleared!</div>
+          <div style="color:var(--muted);max-width:540px;margin:0 auto 12px;line-height:1.5;">Click <strong>↻ Pull All</strong> (or any source chip like <strong>Wowhead T1</strong>, <strong>Icy Veins T1</strong>, <strong>wowtbc.gg</strong>, <strong>Zockify</strong>, or <strong>Mobalytics</strong>) to load fresh live WoW: Forever lists — then click <strong>Consensus Diff</strong> to compare or <strong>Clone to My Plan</strong> to customize.</div>
+          <button type="button" class="bar-btn green" onclick="glPullAllVisibleSources()">↻ Pull All ${escHtml(glSourceRoleFilter === "shadow" ? secLbl : primaryLbl)} Sources</button>
+        </div>
+      `;
     } else if (glViewMode === "boss") {
-      contentHtml = renderByBossMatrix(activeSet, owned);
+      contentHtml = renderByBossMatrix(activeSet, isPreRaid, owned);
     } else if (glViewMode === "diff") {
       contentHtml = renderConsensusDiffView(activeSet, owned);
     } else {
-      contentHtml = renderBySlotTable(activeSet, isUpstream, owned);
+      contentHtml = renderBySlotTable(activeSet, isUpstream, isPreRaid, owned);
     }
 
     mount.innerHTML = `
@@ -1344,26 +1368,39 @@
           </div>
         </div>
         <div class="card-body">
-          <!-- Custom Sets Row -->
-          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-            <div class="gl-set-tabs">${customTabsHtml || `<span style="font-size:12px;color:var(--muted);">No custom sets yet — click <strong>+ New Set</strong> or clone a fetched source!</span>`}</div>
-            ${activeSet ? `
-              <div style="display:flex;flex-wrap:wrap;gap:5px;">
-                ${!isUpstream ? `<button type="button" class="mini-btn" onclick="glOpenEditSetModal()">✏️ Rename</button>` : `<button type="button" class="mini-btn green" onclick="glCloneSourceToCustomSet()">📋 Clone to My Plan</button>`}
-                <button type="button" class="mini-btn" onclick="glDuplicateActiveSet()">Duplicate</button>
-                <button type="button" class="mini-btn gold" onclick="glPushAllMissingToRoute()">🗺️ Missing → Route</button>
-                <button type="button" class="mini-btn accent" onclick="glExportActiveSet('discord')">📤 Discord</button>
-                <button type="button" class="mini-btn" onclick="glExportActiveSet('json')">{} JSON</button>
-                ${!isUpstream ? `<button type="button" class="mini-btn danger" onclick="glDeleteActiveSet()">🗑️</button>` : ""}
-              </div>
-            ` : ""}
-          </div>
+          ${bucket.sets.length > 0 || activeSet ? `
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+              <div class="gl-set-tabs">${customTabsHtml || `<span style="font-size:11.5px;color:var(--muted);">No saved custom plans yet — click <strong>📋 Clone to My Plan</strong> on any live source below to customize!</span>`}</div>
+              ${activeSet ? `
+                <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                  ${!isUpstream ? `<button type="button" class="mini-btn" onclick="glOpenEditSetModal()">✏️ Rename</button>` : `<button type="button" class="mini-btn green" onclick="glCloneSourceToCustomSet()">📋 Clone to My Plan</button>`}
+                  <button type="button" class="mini-btn" onclick="glDuplicateActiveSet()">Duplicate</button>
+                  <button type="button" class="mini-btn gold" onclick="glPushAllMissingToRoute()">🗺️ Missing → Route</button>
+                  <button type="button" class="mini-btn accent" onclick="glExportActiveSet('discord')">📤 Discord</button>
+                  <button type="button" class="mini-btn" onclick="glExportActiveSet('json')">{} JSON</button>
+                  ${!isUpstream ? `<button type="button" class="mini-btn danger" onclick="glDeleteActiveSet()">🗑️</button>` : ""}
+                </div>
+              ` : ""}
+            </div>
+          ` : ""}
 
-          <!-- Upstream Pluggable BiS Sources Strip -->
+          <!-- Live Heavy-Hitter Sources Strip -->
           <div class="gl-sources-strip">
-            <span class="gl-strip-label">Live Sources:</span>
+            <div class="gl-strip-head-row">
+              <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                <span class="gl-strip-label">Live Sources:</span>
+                <div class="pill-tabs compact">
+                  <button type="button" class="pill-tab ${glSourceRoleFilter === "primary" ? "active holy" : ""}" onclick="glSetSourceRoleFilter('primary')">${escHtml(primaryLbl)}</button>
+                  <button type="button" class="pill-tab ${glSourceRoleFilter === "shadow" ? "active shadow" : ""}" onclick="glSetSourceRoleFilter('shadow')">${escHtml(secLbl)}</button>
+                  <button type="button" class="pill-tab ${glSourceRoleFilter === "all" ? "active" : ""}" onclick="glSetSourceRoleFilter('all')">All</button>
+                </div>
+              </div>
+              <div style="display:flex;gap:5px;align-items:center;">
+                <button type="button" class="mini-btn green" onclick="glPullAllVisibleSources()" ${glIsPullingAll ? "disabled" : ""} title="Fetch all visible live BiS sources one by one">${glIsPullingAll ? "⏳ Pulling..." : "↻ Pull All"}</button>
+                <button type="button" class="mini-btn" onclick="glOpenManageSourcesModal()" title="Add custom BiS URL or manage sources">+ Add</button>
+              </div>
+            </div>
             <div class="gl-sources-row">${sourceChipsHtml}</div>
-            <button type="button" class="mini-btn" onclick="glOpenManageSourcesModal()" title="Add a custom BiS URL or manage sources">+ Add</button>
           </div>
 
           ${activeSet ? `
@@ -1372,19 +1409,21 @@
                 <div class="gl-hero-title">
                   <span>${escHtml(activeSet.name)}</span>
                   <span class="tag ${activeSet.specRole === "shadow" ? "shadow" : activeSet.specRole === "utility" ? "accent" : "holy"}">${escHtml((activeSet.specRole || "holy").toUpperCase())}</span>
-                  ${isUpstream ? `<span class="tag accent">Live Source Snapshot</span>` : `<span class="tag gold">Custom Plan</span>`}
+                  <span class="tag ${isPreRaid ? "accent" : "fire"}">${isPreRaid ? "Pre-Raid (Anti-Downgrade On)" : "Raid / Tier 1"}</span>
                   ${isUpstream && sourceObj && sourceObj.snapshot && sourceObj.snapshot.remoteDate ? `<span class="tag muted">Updated ${escHtml(sourceObj.snapshot.remoteDate)}</span>` : ""}
                 </div>
                 <p class="gl-hero-desc">${escHtml(activeSet.description || "Ranked slot ladder synced automatically with equipped gear, bags, and bank.")}</p>
-                ${missingSrcChips ? `<div class="gl-source-chips"><span style="font-size:11px;color:var(--muted);align-self:center;">Still hunting (#1):</span> ${missingSrcChips}</div>` : `<div class="gl-source-chips"><span class="tag green">🎉 Set Complete!</span></div>`}
+                ${missingSrcChips
+                  ? `<div class="gl-source-chips"><span style="font-size:11px;color:var(--muted);align-self:center;">Still hunting (#1):</span> ${missingSrcChips}${prog.betterCount > 0 ? `<span class="gl-src-chip better">⬆ ${prog.betterCount} Beat by Better Owned</span>` : ""}</div>`
+                  : `<div class="gl-source-chips"><span class="tag green">🎉 Set Complete${prog.betterCount > 0 ? ` (${prog.betterCount} Upgraded w/ Better Owned)` : ""}!</span></div>`}
               </div>
               <div class="gl-hero-progress">
                 <div class="gl-prog-row">
-                  <span>#1 BiS Progress</span>
+                  <span>${isPreRaid ? "Covered / Owned" : "#1 BiS Progress"}</span>
                   <strong>${prog.obtained} / ${prog.total || 17} (${pct}%)</strong>
                 </div>
                 <div class="gl-prog-track"><div class="gl-prog-fill" style="width:${pct}%;"></div></div>
-                <div style="font-size:10.8px;color:var(--muted);text-align:right;">Equipped, bags &amp; bank auto-checked</div>
+                <div style="font-size:10.8px;color:var(--muted);text-align:right;">Equipped, bags, bank${isPreRaid ? " &amp; Raid BiS" : ""} checked</div>
               </div>
             </div>
 
@@ -1416,24 +1455,23 @@
     `;
 
     try {
-      if (window.$WowheadPower && typeof window.$WowheadPower.refreshLinks === "function") {
-        window.$WowheadPower.refreshLinks();
-      }
+      if (window.$WowheadPower && typeof window.$WowheadPower.refreshLinks === "function") window.$WowheadPower.refreshLinks();
     } catch (_) {}
   }
 
   // ---------------------------------------------------------------------------
-  // Interactive Actions (Exposed on window)
+  // Interactive Actions
   // ---------------------------------------------------------------------------
   window.renderGearListsTab = renderGearListsTab;
   window.glCloseModals = hideGlModals;
-  window.glSetViewMode = function (m) { glViewMode = ["slot", "boss", "diff"].includes(m) ? m : "slot"; renderGearListsTab(); };
-  window.glSelectSet = function (setId) { getCharBucket().activeSetId = setId; persist(); renderGearListsTab(); };
-  window.glSetStatusFilter = function (f) { glStatusFilter = f || "all"; renderGearListsTab(); };
-  window.glSetCategoryFilter = function (c) { glCategoryFilter = c || "all"; renderGearListsTab(); };
-  window.glSetSearch = function (val) { glSearchText = val || ""; renderGearListsTab(); };
+  window.glSetViewMode = m => { glViewMode = ["slot", "boss", "diff"].includes(m) ? m : "slot"; renderGearListsTab(); };
+  window.glSetSourceRoleFilter = r => { glSourceRoleFilter = ["primary", "shadow", "all"].includes(r) ? r : "primary"; renderGearListsTab(); };
+  window.glSelectSet = setId => { getCharBucket().activeSetId = setId; persist(); renderGearListsTab(); };
+  window.glSetStatusFilter = f => { glStatusFilter = f || "all"; renderGearListsTab(); };
+  window.glSetCategoryFilter = c => { glCategoryFilter = c || "all"; renderGearListsTab(); };
+  window.glSetSearch = val => { glSearchText = val || ""; renderGearListsTab(); };
 
-  window.glToggleManualObtained = function (slotId, checked) {
+  window.glToggleManualObtained = (slotId, checked) => {
     const activeSet = getActiveCustomSet();
     if (!activeSet) return;
     if (!activeSet.slots) activeSet.slots = {};
@@ -1445,7 +1483,7 @@
     renderGearListsTab();
   };
 
-  window.glPromoteCandidate = function (slotId, idx) {
+  window.glPromoteCandidate = (slotId, idx) => {
     const activeSet = getActiveCustomSet();
     if (!activeSet || !activeSet.slots || !activeSet.slots[slotId]) return;
     const norm = normalizeSlotEntry(activeSet.slots[slotId]);
@@ -1460,12 +1498,30 @@
     notify(`Promoted ${picked.name} to #1 BiS!`);
   };
 
-  window.glCopyItemToActivePlan = function (slotId, candIdx) {
+  function ensureTargetPlanForRole(specRole) {
     const bucket = getCharBucket();
+    let target = bucket.sets.find(s => (s.specRole || "holy") === (specRole || "holy")) || bucket.sets[0];
+    if (!target) {
+      const clsLow = getActiveClassName().toLowerCase();
+      const roleLbl = specRole === "shadow" ? "Off-Spec" : "Main Spec";
+      const newId = "gl_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+      target = {
+        id: newId,
+        name: `My ${clsLow.includes("priest") ? (specRole === "shadow" ? "Shadow" : "Holy") : roleLbl} Plan`,
+        specRole: specRole || "holy",
+        description: "Personal BiS plan built from live sources.",
+        updatedAt: Date.now(),
+        slots: {}
+      };
+      bucket.sets.push(target);
+    }
+    return target;
+  }
+
+  window.glCopyItemToActivePlan = (slotId, candIdx) => {
     const src = getActiveSourceObj();
     if (!src || !src.snapshot || !src.snapshot.slots || !src.snapshot.slots[slotId]) return;
-    const target = bucket.sets.find(s => (s.specRole || "holy") === (src.specRole || "holy")) || bucket.sets[0];
-    if (!target) { notify("Create a Custom Set first (+ New Set)."); return; }
+    const target = ensureTargetPlanForRole(src.specRole);
     const fromNorm = normalizeSlotEntry(src.snapshot.slots[slotId]);
     const picked = fromNorm.candidates[candIdx || 0];
     if (!picked) return;
@@ -1480,13 +1536,12 @@
     notify(`Copied ${picked.name} → ${target.name} (#1)!`);
   };
 
-  window.glCopyNamedToMyPlan = function (slotId, srcViewId) {
+  window.glCopyNamedToMyPlan = (slotId, srcViewId) => {
     const bucket = getCharBucket();
     const rawId = String(srcViewId || "").replace(/^srcview:/, "");
     const src = bucket.sources.find(s => s.id === rawId);
     if (!src || !src.snapshot || !src.snapshot.slots || !src.snapshot.slots[slotId]) return;
-    const target = bucket.sets.find(s => (s.specRole || "holy") === (src.specRole || "holy")) || bucket.sets[0];
-    if (!target) { notify("Create a Custom Set first (+ New Set)."); return; }
+    const target = ensureTargetPlanForRole(src.specRole);
     const fromNorm = normalizeSlotEntry(src.snapshot.slots[slotId]);
     const picked = fromNorm.candidates[0];
     if (!picked) return;
@@ -1500,19 +1555,19 @@
     notify(`Set ${picked.name} as #1 in "${target.name}"!`);
   };
 
-  // --- Fetch Live BiS Source + Diff Detection ---
-  window.glFetchSource = async function (sourceId) {
+  // --- Fetch Single Source + Diff Check ---
+  window.glFetchSource = async function (sourceId, opts = {}) {
     if (!window.wowHub || typeof window.wowHub.fetchBisSource !== "function") {
-      notify("BiS fetcher unavailable — restart app after applying Patch ZIP.");
-      return;
+      if (!opts.silent) notify("BiS fetcher unavailable — restart app after applying Patch ZIP.");
+      return { ok: false };
     }
     const bucket = getCharBucket();
     const src = bucket.sources.find(s => s.id === sourceId);
-    if (!src) return;
+    if (!src) return { ok: false };
 
     glIsFetchingSourceId = sourceId;
     renderGearListsTab();
-    notify(`⏳ Fetching ${src.name}...`);
+    if (!opts.silent) notify(`⏳ Fetching ${src.name}...`);
 
     try {
       const am = (typeof state === "object" && state && state.altMeta) || {};
@@ -1527,42 +1582,71 @@
       });
 
       if (!res || !res.ok) {
-        notify(`Could not fetch ${src.name}: ${(res && res.error) || "Unknown error"}`);
-        return;
+        if (!opts.silent) notify(`Could not fetch ${src.name}: ${(res && res.error) || "Unknown error"}`);
+        return { ok: false, error: res && res.error };
       }
 
       const prevSnap = src.snapshot;
-      if (prevSnap && prevSnap.slots && prevSnap.contentHash && prevSnap.contentHash !== res.contentHash) {
-        // Build diff summary & prompt user
+      if (!opts.silent && prevSnap && prevSnap.slots && prevSnap.contentHash && prevSnap.contentHash !== res.contentHash) {
         const diffs = [];
         SLOTS.forEach(sl => {
           const oldTop = normalizeSlotEntry(prevSnap.slots[sl.id]).candidates[0];
           const newTop = normalizeSlotEntry(res.slots[sl.id]).candidates[0];
           const oName = oldTop ? oldTop.name : "(empty)";
           const nName = newTop ? newTop.name : "(empty)";
-          if (normName(oName) !== normName(nName)) {
-            diffs.push({ slotLabel: sl.label, oldName: oName, newName: nName });
-          }
+          if (normName(oName) !== normName(nName)) diffs.push({ slotLabel: sl.label, oldName: oName, newName: nName });
         });
         if (diffs.length > 0) {
           glLastDiffState = { sourceId, snapshot: res, diffs };
           renderDiffModal(src, diffs, res);
           showGlModal("glDiffModal");
-          return;
+          return { ok: true, diffed: true };
         }
       }
 
-      // First fetch or unchanged content — save cleanly and select it!
       src.snapshot = res;
       src.lastFetchedAt = Date.now();
       src.hasUpstreamUpdate = false;
-      bucket.activeSetId = `srcview:${src.id}`;
+      if (!opts.keepActive) bucket.activeSetId = `srcview:${src.id}`;
       persist();
       renderGearListsTab();
-      notify(`✅ Synced ${src.name}: ${res.slotCount} slots (${res.idHits} IDs linked)${res.preRaidOnly ? " · Pre-Raid only" : ""}!`);
+      if (!opts.silent) notify(`✅ Synced ${src.name}: ${res.slotCount} slots (${res.idHits} IDs linked)!`);
+      return { ok: true, slotCount: res.slotCount };
     } catch (e) {
-      notify(`Fetch error: ${e.message || e}`);
+      if (!opts.silent) notify(`Fetch error: ${e.message || e}`);
+      return { ok: false, error: e.message };
     } finally {
+      glIsFetchingSourceId = "";
+      renderGearListsTab();
+    }
+  };
+
+  window.glPullAllVisibleSources = async function () {
+    if (glIsPullingAll) return;
+    const bucket = getCharBucket();
+    const targets = (bucket.sources || []).filter(s => {
+      if (glSourceRoleFilter === "all") return true;
+      if (glSourceRoleFilter === "shadow") return s.specRole === "shadow";
+      return s.specRole === "holy" || s.specRole === "utility";
+    });
+    if (!targets.length) return;
+    glIsPullingAll = true;
+    renderGearListsTab();
+    let okCnt = 0, failNames = [];
+    try {
+      for (const src of targets) {
+        const r = await window.glFetchSource(src.id, { silent: true, keepActive: okCnt > 0 });
+        if (r && r.ok) okCnt++;
+        else failNames.push(src.shortName || src.name);
+      }
+      if (!bucket.activeSetId) {
+        const firstLoaded = bucket.sources.find(s => s.snapshot && s.snapshot.slots);
+        if (firstLoaded) bucket.activeSetId = `srcview:${firstLoaded.id}`;
+      }
+      persist();
+      notify(`✅ Pulled ${okCnt}/${targets.length} live BiS source(s)${failNames.length ? ` (failed: ${failNames.join(", ")})` : "!"}`);
+    } finally {
+      glIsPullingAll = false;
       glIsFetchingSourceId = "";
       renderGearListsTab();
     }
@@ -1572,47 +1656,24 @@
     ensureDomMounted();
     document.getElementById("glDiffModalTitle").textContent = `🔔 ${src.name} Updated (${diffs.length} #1 Change${diffs.length === 1 ? "" : "s"})`;
     document.getElementById("glDiffModalBody").innerHTML = `
-      <div class="addon-modal-banner">
-        Previous: <code>${escHtml((src.snapshot && src.snapshot.remoteDate) || "Earlier")}</code> → New: <strong>${escHtml(newSnap.remoteDate || new Date().toLocaleDateString())}</strong>
-      </div>
+      <div class="addon-modal-banner">Previous: <code>${escHtml((src.snapshot && src.snapshot.remoteDate) || "Earlier")}</code> → New: <strong>${escHtml(newSnap.remoteDate || new Date().toLocaleDateString())}</strong></div>
       <table class="gl-table">
         <thead><tr><th>Slot</th><th>Previous #1</th><th>New #1</th></tr></thead>
-        <tbody>
-          ${diffs.map(d => `
-            <tr>
-              <td style="font-weight:700;color:#fff;">${escHtml(d.slotLabel)}</td>
-              <td style="color:#fca5a5;">${escHtml(d.oldName)}</td>
-              <td style="color:#6ee7b7;font-weight:700;">${escHtml(d.newName)}</td>
-            </tr>
-          `).join("")}
-        </tbody>
+        <tbody>${diffs.map(d => `<tr><td style="font-weight:700;color:#fff;">${escHtml(d.slotLabel)}</td><td style="color:#fca5a5;">${escHtml(d.oldName)}</td><td style="color:#6ee7b7;font-weight:700;">${escHtml(d.newName)}</td></tr>`).join("")}</tbody>
       </table>
     `;
   }
 
-  window.glApplyPendingDiff = function () {
+  window.glApplyPendingDiff = () => {
     if (!glLastDiffState) return;
     const bucket = getCharBucket();
     const src = bucket.sources.find(s => s.id === glLastDiffState.sourceId);
-    if (src) {
-      src.snapshot = glLastDiffState.snapshot;
-      src.lastFetchedAt = Date.now();
-      src.hasUpstreamUpdate = false;
-      bucket.activeSetId = `srcview:${src.id}`;
-      persist();
-    }
-    glLastDiffState = null;
-    hideGlModals();
-    renderGearListsTab();
-    notify("✅ Applied updated upstream BiS snapshot!");
+    if (src) { src.snapshot = glLastDiffState.snapshot; src.lastFetchedAt = Date.now(); src.hasUpstreamUpdate = false; bucket.activeSetId = `srcview:${src.id}`; persist(); }
+    glLastDiffState = null; hideGlModals(); renderGearListsTab(); notify("✅ Applied updated BiS snapshot!");
   };
 
-  // --- Manage Pluggable Sources Modal ---
-  window.glOpenManageSourcesModal = function () {
-    ensureDomMounted();
-    renderManageSourcesList();
-    showGlModal("glSourceModal");
-  };
+  // --- Manage Sources Modal ---
+  window.glOpenManageSourcesModal = () => { ensureDomMounted(); renderManageSourcesList(); showGlModal("glSourceModal"); };
 
   function renderManageSourcesList() {
     const mount = document.getElementById("glSourcesManageList");
@@ -1640,69 +1701,49 @@
     }).join("");
   }
 
-  window.glAddCustomSourceForm = function (ev) {
+  window.glAddCustomSourceForm = ev => {
     ev.preventDefault();
     const name = document.getElementById("glSrcNameInput").value.trim();
     const url = document.getElementById("glSrcUrlInput").value.trim();
     const specRole = document.getElementById("glSrcRoleInput").value || "holy";
     const phase = document.getElementById("glSrcPhaseInput").value || "raid";
     if (!name || !url) return;
-    const provider = url.includes("mythicsim.com") ? "mythicsim" : url.includes("zockify.com") ? "zockify" : url.includes("mobalytics.gg") ? "mobalytics" : "generic";
-    const bucket = getCharBucket();
-    bucket.sources.push({
-      id: "src_cust_" + Date.now(),
-      name,
-      shortName: name.slice(0, 18),
-      provider,
-      specRole,
-      phase,
-      url,
-      specLabel: "",
-      notes: "Custom BiS source"
-    });
+    const provider = url.includes("wowhead.com") ? "wowhead" : url.includes("icy-veins.com") ? "icyveins" : url.includes("wowtbc.gg") ? "wowtbc" : url.includes("mythicsim.com") ? "mythicsim" : url.includes("zockify.com") ? "zockify" : url.includes("mobalytics.gg") ? "mobalytics" : "generic";
+    getCharBucket().sources.push({ id: "src_cust_" + Date.now(), name, shortName: name.slice(0, 18), provider, specRole, phase, url, specLabel: "", notes: "Custom BiS source" });
     document.getElementById("glSrcNameInput").value = "";
     document.getElementById("glSrcUrlInput").value = "";
-    persist();
-    renderManageSourcesList();
-    renderGearListsTab();
-    notify(`Added "${name}" to BiS Sources!`);
+    persist(); renderManageSourcesList(); renderGearListsTab(); notify(`Added "${name}" to BiS Sources!`);
   };
 
-  window.glDeleteSource = function (id) {
+  window.glDeleteSource = id => {
     const bucket = getCharBucket();
     bucket.sources = bucket.sources.filter(s => s.id !== id);
     if (bucket.activeSetId === `srcview:${id}`) bucket.activeSetId = bucket.sets[0] ? bucket.sets[0].id : null;
-    persist();
-    renderManageSourcesList();
-    renderGearListsTab();
+    persist(); renderManageSourcesList(); renderGearListsTab();
   };
 
-  window.glCloneSourceToCustomSet = function () {
+  window.glResetSourcesToDefaults = () => {
+    const bucket = getCharBucket();
+    bucket.sources = getDefaultSourcesForClass(getActiveClassName());
+    bucket.sourcesVersion = SOURCES_SCHEMA_VERSION;
+    persist(); renderManageSourcesList(); renderGearListsTab(); notify("Restored default heavy-hitter BiS sources!");
+  };
+
+  window.glCloneSourceToCustomSet = () => {
     const bucket = getCharBucket();
     const src = getActiveSourceObj();
     if (!src || !src.snapshot || !src.snapshot.slots) return;
     const newId = "gl_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-    bucket.sets.push({
-      id: newId,
-      name: `${src.name} (My Copy)`,
-      specRole: src.specRole || "holy",
-      description: `Cloned from ${src.url} on ${new Date().toLocaleDateString()}`,
-      updatedAt: Date.now(),
-      slots: JSON.parse(JSON.stringify(src.snapshot.slots))
-    });
+    bucket.sets.push({ id: newId, name: `${src.name} (My Plan)`, specRole: src.specRole || "holy", description: `Cloned from ${src.url} on ${new Date().toLocaleDateString()}`, updatedAt: Date.now(), slots: JSON.parse(JSON.stringify(src.snapshot.slots)) });
     bucket.activeSetId = newId;
-    persist();
-    renderGearListsTab();
-    notify(`Cloned "${src.name}" to your editable sets!`);
+    persist(); renderGearListsTab(); notify(`Cloned "${src.name}" to your editable sets!`);
   };
 
-  // --- Ranked Slot Ladder Editor Modal ---
+  // --- Ladder Editor Modal ---
   function renderLadderEditorRows() {
     const mount = document.getElementById("glLadderEditorMount");
     if (!mount) return;
-    if (!glEditingCandidates.length) {
-      glEditingCandidates = [{ name: "", id: "", source: "", category: "Raid", delta: "" }];
-    }
+    if (!glEditingCandidates.length) glEditingCandidates = [{ name: "", id: "", source: "", category: "Raid", delta: "" }];
     mount.innerHTML = glEditingCandidates.map((c, idx) => `
       <div class="gl-ladder-row">
         <span class="gl-rank-badge ${idx === 0 ? "bis" : (idx === 1 ? "alt" : "budget")}">${idx === 0 ? "#1 BiS" : `#${idx + 1}`}</span>
@@ -1713,34 +1754,18 @@
           ${CATEGORIES.map(cat => `<option value="${escHtml(cat)}" ${c.category === cat ? "selected" : ""}>${escHtml(cat)}</option>`).join("")}
         </select>
         <input type="text" placeholder="+% / Δ" value="${escHtml(c.delta || "")}" oninput="glUpdateLadderField(${idx}, 'delta', this.value)" style="width:66px;" />
-        <button type="button" class="mini-btn" onclick="glMoveLadderRow(${idx}, -1)" ${idx === 0 ? "disabled" : ""} title="Move up">↑</button>
-        <button type="button" class="mini-btn danger" onclick="glRemoveLadderRow(${idx})" title="Remove">✕</button>
+        <button type="button" class="mini-btn" onclick="glMoveLadderRow(${idx}, -1)" ${idx === 0 ? "disabled" : ""}>↑</button>
+        <button type="button" class="mini-btn danger" onclick="glRemoveLadderRow(${idx})">✕</button>
       </div>
     `).join("");
   }
 
-  window.glUpdateLadderField = function (idx, field, val) {
-    if (!glEditingCandidates[idx]) return;
-    glEditingCandidates[idx][field] = val;
-  };
-  window.glAddLadderRow = function () {
-    glEditingCandidates.push({ name: "", id: "", source: "", category: "Raid", delta: "" });
-    renderLadderEditorRows();
-  };
-  window.glRemoveLadderRow = function (idx) {
-    glEditingCandidates.splice(idx, 1);
-    renderLadderEditorRows();
-  };
-  window.glMoveLadderRow = function (idx, dir) {
-    const target = idx + dir;
-    if (target < 0 || target >= glEditingCandidates.length) return;
-    const tmp = glEditingCandidates[idx];
-    glEditingCandidates[idx] = glEditingCandidates[target];
-    glEditingCandidates[target] = tmp;
-    renderLadderEditorRows();
-  };
+  window.glUpdateLadderField = (idx, field, val) => { if (glEditingCandidates[idx]) glEditingCandidates[idx][field] = val; };
+  window.glAddLadderRow = () => { glEditingCandidates.push({ name: "", id: "", source: "", category: "Raid", delta: "" }); renderLadderEditorRows(); };
+  window.glRemoveLadderRow = idx => { glEditingCandidates.splice(idx, 1); renderLadderEditorRows(); };
+  window.glMoveLadderRow = (idx, dir) => { const t = idx + dir; if (t < 0 || t >= glEditingCandidates.length) return; [glEditingCandidates[idx], glEditingCandidates[t]] = [glEditingCandidates[t], glEditingCandidates[idx]]; renderLadderEditorRows(); };
 
-  window.glOpenSlotModal = function (slotId) {
+  window.glOpenSlotModal = slotId => {
     ensureDomMounted();
     const activeSet = getActiveCustomSet();
     if (!activeSet) return;
@@ -1748,97 +1773,63 @@
     const slotMeta = SLOTS.find(s => s.id === slotId) || { label: slotId };
     const norm = normalizeSlotEntry(activeSet.slots && activeSet.slots[slotId]);
     glEditingCandidates = norm.candidates.map(c => ({ ...c, id: c.id ? String(c.id) : "" }));
-    if (!glEditingCandidates.length) {
-      glEditingCandidates = [{ name: "", id: "", source: "", category: "Raid", delta: "" }];
-    }
+    if (!glEditingCandidates.length) glEditingCandidates = [{ name: "", id: "", source: "", category: "Raid", delta: "" }];
     document.getElementById("glSlotModalTitle").textContent = `Edit ${slotMeta.label} Ladder — ${activeSet.name}`;
     document.getElementById("glSlotEnchantInput").value = norm.enchant || "";
     document.getElementById("glSlotNotesInput").value = norm.notes || "";
     document.getElementById("glSlotManualObtained").checked = !!norm.manualObtained;
-    renderLadderEditorRows();
-    showGlModal("glSlotModal");
+    renderLadderEditorRows(); showGlModal("glSlotModal");
   };
 
   function pickResolvedRecord(res, id) {
     if (!res) return null;
     const map = res.results || res.items || res;
-    if (!map || typeof map !== "object") return null;
-    return map[`${id}:`] || map[String(id)] || null;
+    return (map && typeof map === "object") ? (map[`${id}:`] || map[String(id)] || null) : null;
   }
 
-  window.glSaveSlotForm = async function (ev) {
+  window.glSaveSlotForm = async ev => {
     ev.preventDefault();
     const activeSet = getActiveCustomSet();
     if (!activeSet || !glEditingSlotId) return;
     if (!activeSet.slots) activeSet.slots = {};
-
-    const cleanCands = glEditingCandidates
-      .filter(c => String(c.name || "").trim() || String(c.id || "").trim())
-      .map((c, idx) => ({
-        rank: idx + 1,
-        id: extractWowheadId(c.id),
-        name: String(c.name || "").trim(),
-        source: String(c.source || "").trim(),
-        category: c.category || guessCategoryFromSource(c.source, c.name),
-        delta: String(c.delta || "").trim(),
-        ilvl: c.ilvl || null,
-        quality: c.quality != null ? c.quality : null,
-        stats: formatStatsText(c.stats),
-        notes: ""
-      }));
-
-    const entry = {
-      candidates: cleanCands,
-      enchant: document.getElementById("glSlotEnchantInput").value.trim(),
-      notes: document.getElementById("glSlotNotesInput").value.trim(),
-      manualObtained: document.getElementById("glSlotManualObtained").checked
-    };
-    activeSet.slots[glEditingSlotId] = writeBackLegacyMirror(entry);
+    const cleanCands = glEditingCandidates.filter(c => String(c.name || "").trim() || String(c.id || "").trim()).map((c, idx) => ({
+      rank: idx + 1, id: extractWowheadId(c.id), name: String(c.name || "").trim(), source: String(c.source || "").trim(),
+      category: c.category || guessCategoryFromSource(c.source, c.name), delta: String(c.delta || "").trim(), ilvl: c.ilvl || null, quality: c.quality != null ? c.quality : null, stats: formatStatsText(c.stats), notes: ""
+    }));
+    activeSet.slots[glEditingSlotId] = writeBackLegacyMirror({ candidates: cleanCands, enchant: document.getElementById("glSlotEnchantInput").value.trim(), notes: document.getElementById("glSlotNotesInput").value.trim(), manualObtained: document.getElementById("glSlotManualObtained").checked });
     activeSet.updatedAt = Date.now();
-    hideGlModals();
-    persist();
-    renderGearListsTab();
-
-    // Auto-resolve any IDs we just added
+    hideGlModals(); persist(); renderGearListsTab();
     const resolveList = cleanCands.filter(c => c.id).map(c => ({ id: c.id }));
-    if (resolveList.length > 0 && window.wowHub && typeof window.wowHub.resolveItems === "function") {
+    if (resolveList.length && window.wowHub && typeof window.wowHub.resolveItems === "function") {
       try {
         const res = await window.wowHub.resolveItems(resolveList);
         const curSlot = normalizeSlotEntry(activeSet.slots[glEditingSlotId]);
         curSlot.candidates.forEach(c => {
-          if (!c.id) return;
-          const info = pickResolvedRecord(res, c.id);
-          if (info) {
-            if (!c.name && info.name) c.name = info.name;
-            if (info.ilvl) c.ilvl = info.ilvl;
-            if (info.quality != null) c.quality = info.quality;
-            const st = formatStatsText(info.stats);
-            if (st) c.stats = st;
-          }
+          const info = c.id ? pickResolvedRecord(res, c.id) : null;
+          if (!info) return;
+          if (!c.name && info.name) c.name = info.name;
+          if (info.ilvl) c.ilvl = info.ilvl;
+          if (info.quality != null) c.quality = info.quality;
+          const st = formatStatsText(info.stats); if (st) c.stats = st;
         });
         activeSet.slots[glEditingSlotId] = writeBackLegacyMirror(curSlot);
-        persist();
-        renderGearListsTab();
+        persist(); renderGearListsTab();
       } catch (_) {}
     }
     notify("Saved slot ladder!");
   };
 
-  window.glClearEditingSlot = function () {
+  window.glClearEditingSlot = () => {
     const activeSet = getActiveCustomSet();
     if (!activeSet || !glEditingSlotId) return;
     if (activeSet.slots) delete activeSet.slots[glEditingSlotId];
     activeSet.updatedAt = Date.now();
-    hideGlModals();
-    persist();
-    renderGearListsTab();
-    notify("Cleared slot ladder.");
+    hideGlModals(); persist(); renderGearListsTab(); notify("Cleared slot ladder.");
   };
 
-  // --- Create / Edit / Duplicate / Delete Set ---
-  window.glOpenNewSetModal = function () {
-    ensureDomMounted();
-    glSetModalMode = "create";
+  // --- Set CRUD ---
+  window.glOpenNewSetModal = () => {
+    ensureDomMounted(); glSetModalMode = "create";
     document.getElementById("glSetModalTitle").textContent = "➕ New Custom BiS Set";
     document.getElementById("glSetSubmitBtn").textContent = "Create Set";
     document.getElementById("glSetTemplateWrap").style.display = "block";
@@ -1849,10 +1840,8 @@
     showGlModal("glSetModal");
   };
 
-  window.glOpenEditSetModal = function () {
-    ensureDomMounted();
-    const activeSet = getActiveCustomSet();
-    if (!activeSet) return;
+  window.glOpenEditSetModal = () => {
+    ensureDomMounted(); const activeSet = getActiveCustomSet(); if (!activeSet) return;
     glSetModalMode = "edit";
     document.getElementById("glSetModalTitle").textContent = "✏️ Edit Set Details";
     document.getElementById("glSetSubmitBtn").textContent = "Save Changes";
@@ -1863,149 +1852,91 @@
     showGlModal("glSetModal");
   };
 
-  window.glSaveSetForm = function (ev) {
-    ev.preventDefault();
-    const bucket = getCharBucket();
-    const name = document.getElementById("glSetNameInput").value.trim();
-    if (!name) return;
+  window.glSaveSetForm = ev => {
+    ev.preventDefault(); const bucket = getCharBucket();
+    const name = document.getElementById("glSetNameInput").value.trim(); if (!name) return;
     const specRole = document.getElementById("glSetRoleInput").value || "holy";
     const description = document.getElementById("glSetDescInput").value.trim();
-
     if (glSetModalMode === "edit") {
       const activeSet = getActiveCustomSet();
-      if (activeSet) {
-        activeSet.name = name;
-        activeSet.specRole = specRole;
-        activeSet.description = description;
-        activeSet.updatedAt = Date.now();
-      }
+      if (activeSet) { activeSet.name = name; activeSet.specRole = specRole; activeSet.description = description; activeSet.updatedAt = Date.now(); }
       notify(`Updated "${name}"`);
     } else {
       const tpl = document.getElementById("glSetTemplateInput").value || "blank";
       const newId = "gl_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-      bucket.sets.push({ id: newId, name, specRole, description, updatedAt: Date.now(), slots: buildPresetSlots(tpl) });
+      bucket.sets.push({ id: newId, name, specRole, description, updatedAt: Date.now(), slots: buildTemplateSlots(tpl) });
       bucket.activeSetId = newId;
       notify(`Created "${name}"!`);
     }
-    hideGlModals();
-    persist();
-    renderGearListsTab();
+    hideGlModals(); persist(); renderGearListsTab();
   };
 
-  window.glDuplicateActiveSet = function () {
-    const bucket = getCharBucket();
-    const { setObj } = getActiveViewSet();
-    if (!setObj) return;
+  window.glDuplicateActiveSet = () => {
+    const bucket = getCharBucket(); const { setObj } = getActiveViewSet(); if (!setObj) return;
     const newId = "gl_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-    bucket.sets.push({
-      id: newId,
-      name: `${setObj.name} (Copy)`,
-      specRole: setObj.specRole || "holy",
-      description: setObj.description || "",
-      updatedAt: Date.now(),
-      slots: JSON.parse(JSON.stringify(setObj.slots || {}))
-    });
-    bucket.activeSetId = newId;
-    persist();
-    renderGearListsTab();
-    notify(`Duplicated "${setObj.name}"!`);
+    bucket.sets.push({ id: newId, name: `${setObj.name} (Copy)`, specRole: setObj.specRole || "holy", description: setObj.description || "", updatedAt: Date.now(), slots: JSON.parse(JSON.stringify(setObj.slots || {})) });
+    bucket.activeSetId = newId; persist(); renderGearListsTab(); notify(`Duplicated "${setObj.name}"!`);
   };
 
-  window.glDeleteActiveSet = function () {
-    const bucket = getCharBucket();
-    const activeSet = getActiveCustomSet();
-    if (!activeSet) return;
+  window.glDeleteActiveSet = () => {
+    const bucket = getCharBucket(); const activeSet = getActiveCustomSet(); if (!activeSet) return;
     bucket.sets = bucket.sets.filter(s => s.id !== activeSet.id);
-    bucket.activeSetId = bucket.sets[0] ? bucket.sets[0].id : null;
-    persist();
-    renderGearListsTab();
-    notify(`Deleted "${activeSet.name}".`);
+    const firstLoaded = bucket.sources.find(s => s.snapshot && s.snapshot.slots);
+    bucket.activeSetId = bucket.sets[0] ? bucket.sets[0].id : (firstLoaded ? `srcview:${firstLoaded.id}` : null);
+    persist(); renderGearListsTab(); notify(`Deleted "${activeSet.name}".`);
   };
 
-  // --- Import / Paste Sheet Modal ---
-  window.glOpenImportModal = function () {
-    ensureDomMounted();
-    glLastParsedImport = null;
+  // --- Import Modal ---
+  window.glOpenImportModal = () => {
+    ensureDomMounted(); glLastParsedImport = null;
     document.getElementById("glImportModeSelect").value = "new";
     document.getElementById("glImportNewNameWrap").style.display = "block";
     document.getElementById("glImportNewNameInput").value = "";
     document.getElementById("glImportRawInput").value = "";
     const box = document.getElementById("glImportPreviewBox");
-    box.className = "gl-import-preview";
-    box.textContent = "Paste spreadsheet rows (Slot, Item, Source, Enchant) or a wowhub-gearlist JSON block below...";
+    box.className = "gl-import-preview"; box.textContent = "Paste spreadsheet rows (Slot, Item, Source, Enchant) or a wowhub-gearlist JSON block below...";
     showGlModal("glImportModal");
   };
 
-  window.glToggleImportNewName = function () {
-    const mode = document.getElementById("glImportModeSelect").value;
-    document.getElementById("glImportNewNameWrap").style.display = mode === "new" ? "block" : "none";
+  window.glToggleImportNewName = () => {
+    document.getElementById("glImportNewNameWrap").style.display = document.getElementById("glImportModeSelect").value === "new" ? "block" : "none";
   };
 
-  window.glPreviewImportText = function () {
+  window.glPreviewImportText = () => {
     const raw = document.getElementById("glImportRawInput").value;
     const box = document.getElementById("glImportPreviewBox");
-    const parsed = parseGearListImport(raw);
-    glLastParsedImport = parsed;
-    if (!parsed) {
-      box.className = "gl-import-preview warn";
-      box.textContent = raw.trim() ? "Could not recognize any slot rows yet. Start each row with a slot name (Head, Neck, Chest, Ring 1, Main Hand...)." : "Paste spreadsheet rows or JSON below...";
-      return;
-    }
+    const parsed = parseGearListImport(raw); glLastParsedImport = parsed;
+    if (!parsed) { box.className = "gl-import-preview warn"; box.textContent = raw.trim() ? "Could not recognize any slot rows yet." : "Paste spreadsheet rows or JSON below..."; return; }
     const keys = Object.keys(parsed.slots);
     const nameInput = document.getElementById("glImportNewNameInput");
     if (parsed.name && nameInput && !nameInput.value.trim()) nameInput.value = parsed.name;
-    const previewList = keys.slice(0, 6).map(k => `${k}: ${(normalizeSlotEntry(parsed.slots[k]).candidates[0] || {}).name || ""}`).join(" · ");
     box.className = "gl-import-preview ok";
-    box.innerHTML = `<strong>✓ Parsed ${keys.length} slot(s)</strong> (${escHtml(parsed.format)}): ${escHtml(previewList)}${keys.length > 6 ? ` … +${keys.length - 6} more` : ""}`;
+    box.innerHTML = `<strong>✓ Parsed ${keys.length} slot(s)</strong> (${escHtml(parsed.format)}): ${escHtml(keys.slice(0, 6).map(k => `${k}: ${(normalizeSlotEntry(parsed.slots[k]).candidates[0] || {}).name || ""}`).join(" · "))}`;
   };
 
-  window.glCaptureFromGemini = async function () {
-    if (!window.wowHub || typeof window.wowHub.captureGeminiResponse !== "function") {
-      notify("Gemini capture unavailable — copy & paste the JSON block directly.");
-      return;
-    }
+  window.glCaptureFromGemini = async () => {
+    if (!window.wowHub || typeof window.wowHub.captureGeminiResponse !== "function") { notify("Gemini capture unavailable."); return; }
     try {
       const res = await window.wowHub.captureGeminiResponse();
-      if (!res || res.ok === false) {
-        notify((res && res.error) || "No Gemini reply found in the drawer — paste it manually.");
-        return;
-      }
-      const allBlocks = [...(res.routeCodeBlocks || []), ...(res.codeBlocks || [])];
-      const gearBlock = allBlocks.find(b => b && b.includes('"slots"') && b.includes("{") && b.includes("}"));
-      const text = gearBlock || res.rawText || "";
-      if (!text) { notify("No Gemini reply found in the drawer."); return; }
-      document.getElementById("glImportRawInput").value = text;
-      glPreviewImportText();
-      notify(gearBlock ? "✅ Captured wowhub-gearlist JSON from Gemini!" : "Captured latest Gemini response!");
-    } catch (_) {
-      notify("Could not read Gemini drawer.");
-    }
+      if (!res || res.ok === false) { notify((res && res.error) || "No Gemini reply found."); return; }
+      const gearBlock = [...(res.routeCodeBlocks || []), ...(res.codeBlocks || [])].find(b => b && b.includes('"slots"') && b.includes("{") && b.includes("}"));
+      document.getElementById("glImportRawInput").value = gearBlock || res.rawText || "";
+      glPreviewImportText(); notify(gearBlock ? "✅ Captured wowhub-gearlist JSON!" : "Captured Gemini text!");
+    } catch (_) { notify("Could not read Gemini drawer."); }
   };
 
-  window.glConfirmImport = function () {
+  window.glConfirmImport = () => {
     glPreviewImportText();
-    if (!glLastParsedImport || !Object.keys(glLastParsedImport.slots).length) {
-      notify("Nothing valid to import yet.");
-      return;
-    }
-    const bucket = getCharBucket();
-    const mode = document.getElementById("glImportModeSelect").value;
+    if (!glLastParsedImport || !Object.keys(glLastParsedImport.slots).length) { notify("Nothing valid to import."); return; }
+    const bucket = getCharBucket(); const mode = document.getElementById("glImportModeSelect").value;
     if (mode === "new" || !getActiveCustomSet()) {
       const customName = document.getElementById("glImportNewNameInput").value.trim() || glLastParsedImport.name || `Imported Set (${new Date().toLocaleDateString()})`;
       const newId = "gl_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-      bucket.sets.push({
-        id: newId,
-        name: customName,
-        specRole: glLastParsedImport.specRole || "holy",
-        description: glLastParsedImport.description || "Imported BiS list.",
-        updatedAt: Date.now(),
-        slots: glLastParsedImport.slots
-      });
+      bucket.sets.push({ id: newId, name: customName, specRole: glLastParsedImport.specRole || "holy", description: glLastParsedImport.description || "Imported BiS list.", updatedAt: Date.now(), slots: glLastParsedImport.slots });
       bucket.activeSetId = newId;
-      notify(`Imported "${customName}" (${Object.keys(glLastParsedImport.slots).length} slots)!`);
+      notify(`Imported "${customName}"!`);
     } else {
-      const activeSet = getActiveCustomSet();
-      if (!activeSet.slots) activeSet.slots = {};
+      const activeSet = getActiveCustomSet(); if (!activeSet.slots) activeSet.slots = {};
       Object.entries(glLastParsedImport.slots).forEach(([sk, val]) => {
         if (mode === "fill_empty" && normalizeSlotEntry(activeSet.slots[sk]).candidates.length > 0) return;
         activeSet.slots[sk] = writeBackLegacyMirror(val);
@@ -2013,289 +1944,194 @@
       activeSet.updatedAt = Date.now();
       notify(`Updated "${activeSet.name}"!`);
     }
-    hideGlModals();
-    persist();
-    renderGearListsTab();
+    hideGlModals(); persist(); renderGearListsTab();
   };
 
-  // --- Resolve Live Forever IDs & Stats Across Entire Ranked Ladder ---
+  // --- Resolve Forever IDs & Push Non-Downgrade Missing Targets ---
   window.glResolveActiveSetIds = async function (forceRefresh = false, silent = false) {
     const { setObj: activeSet } = getActiveViewSet();
     if (!activeSet || !activeSet.slots) return;
     const btn = document.getElementById("btnGlResolveIds");
     if (btn && !silent) { btn.disabled = true; btn.textContent = "⏳ Resolving..."; }
-
     try {
-      const slotsToEnrich = [];
-      const idsToResolve = [];
+      const slotsToEnrich = [], idsToResolve = [];
       SLOTS.forEach(s => {
-        const entry = normalizeSlotEntry(activeSet.slots[s.id]);
-        entry.candidates.slice(0, 3).forEach((cand, idx) => {
+        normalizeSlotEntry(activeSet.slots[s.id]).candidates.slice(0, 3).forEach((cand, idx) => {
           if (!cand || !cand.name || /^\(2h staff/i.test(cand.name)) return;
           if (cand.id) idsToResolve.push({ slotId: s.id, candIdx: idx, id: Number(cand.id) });
           else slotsToEnrich.push({ slotId: s.id, candIdx: idx, item: cand.name, slot: s.label });
         });
       });
-
-      if (slotsToEnrich.length > 0 && window.wowHub && typeof window.wowHub.enrichRouteItems === "function") {
+      if (slotsToEnrich.length && window.wowHub && typeof window.wowHub.enrichRouteItems === "function") {
         const res = await window.wowHub.enrichRouteItems(slotsToEnrich.map(x => ({ item: x.item, slot: x.slot })));
         const list = (res && (res.items || res)) || [];
         if (Array.isArray(list)) {
           list.forEach((enr, i) => {
-            const tgt = slotsToEnrich[i];
-            if (!tgt || !enr) return;
-            const foundId = Number(enr.itemId || enr.id || 0);
-            if (foundId > 0) {
-              const entry = normalizeSlotEntry(activeSet.slots[tgt.slotId]);
-              if (entry.candidates[tgt.candIdx]) {
-                entry.candidates[tgt.candIdx].id = foundId;
-                activeSet.slots[tgt.slotId] = writeBackLegacyMirror(entry);
-                idsToResolve.push({ slotId: tgt.slotId, candIdx: tgt.candIdx, id: foundId });
-              }
+            const tgt = slotsToEnrich[i]; const foundId = Number((enr && (enr.itemId || enr.id)) || 0);
+            if (!tgt || !foundId) return;
+            const entry = normalizeSlotEntry(activeSet.slots[tgt.slotId]);
+            if (entry.candidates[tgt.candIdx]) {
+              entry.candidates[tgt.candIdx].id = foundId;
+              activeSet.slots[tgt.slotId] = writeBackLegacyMirror(entry);
+              idsToResolve.push({ slotId: tgt.slotId, candIdx: tgt.candIdx, id: foundId });
             }
           });
         }
       }
-
       let updatedCount = 0;
-      if (idsToResolve.length > 0 && window.wowHub && typeof window.wowHub.resolveItems === "function") {
+      if (idsToResolve.length && window.wowHub && typeof window.wowHub.resolveItems === "function") {
         const resolved = await window.wowHub.resolveItems(idsToResolve.map(x => ({ id: x.id })), !!forceRefresh);
         idsToResolve.forEach(({ slotId, candIdx, id }) => {
-          const info = pickResolvedRecord(resolved, id);
-          if (!info) return;
+          const info = pickResolvedRecord(resolved, id); if (!info) return;
           const entry = normalizeSlotEntry(activeSet.slots[slotId]);
           if (entry.candidates[candIdx]) {
             if (info.ilvl) entry.candidates[candIdx].ilvl = info.ilvl;
             if (info.quality != null) entry.candidates[candIdx].quality = info.quality;
-            const st = formatStatsText(info.stats);
-            if (st) entry.candidates[candIdx].stats = st;
+            const st = formatStatsText(info.stats); if (st) entry.candidates[candIdx].stats = st;
             activeSet.slots[slotId] = writeBackLegacyMirror(entry);
             updatedCount++;
           }
         });
       }
-
-      activeSet.updatedAt = Date.now();
-      persist();
-      renderGearListsTab();
-      if (!silent) notify(`📘 Resolved live WoW: Forever IDs & stats (${updatedCount} items)!`);
+      activeSet.updatedAt = Date.now(); persist(); renderGearListsTab();
+      if (!silent) notify(`📘 Resolved live Forever IDs & stats (${updatedCount} items)!`);
     } catch (_) {
-      if (!silent) notify("Could not resolve all items — check connection.");
+      if (!silent) notify("Could not resolve all items.");
     } finally {
       if (btn && !silent) { btn.disabled = false; btn.textContent = "📘 Resolve IDs"; }
     }
   };
 
-  window.glRefreshTooltipsFromCache = async function (forceRefresh = false) {
-    await window.glResolveActiveSetIds(!!forceRefresh, true);
-  };
+  window.glRefreshTooltipsFromCache = async forceRefresh => { await window.glResolveActiveSetIds(!!forceRefresh, true); };
 
-  // --- Push Missing #1 Targets to Pre-BiS & Route ---
   function pushEntryIntoUpgradeRoute(slotMeta, entry, specRole) {
     if (typeof state !== "object" || !state) return false;
     if (!state.upgradeRoutes) state.upgradeRoutes = {};
     const routeKey = specRole === "shadow" ? "shadow" : "holy";
-    if (!state.upgradeRoutes[routeKey]) {
-      state.upgradeRoutes[routeKey] = { updatedAt: Date.now(), steps: [], rawNotes: "", history: [] };
-    }
+    if (!state.upgradeRoutes[routeKey]) state.upgradeRoutes[routeKey] = { updatedAt: Date.now(), steps: [], rawNotes: "", history: [] };
     const items = state.upgradeRoutes[routeKey].steps || [];
     state.upgradeRoutes[routeKey].steps = items;
     const primary = normalizeSlotEntry(entry).candidates[0];
     if (!primary || !primary.name) return false;
     const normTarget = normName(primary.name);
-    if (items.some(it => (primary.id && it.itemId && Number(it.itemId) === Number(primary.id)) || (normTarget && normName(it.item) === normTarget))) {
-      return false;
-    }
-    items.push({
-      id: "glpush_" + Date.now() + "_" + Math.floor(Math.random() * 10000),
-      item: primary.name,
-      itemId: primary.id || null,
-      slot: slotMeta.label,
-      source: primary.source || "BiS Target",
-      category: primary.category === "PvP / Other" ? "Dungeon" : (primary.category || "Raid"),
-      gain: primary.delta || "BiS Target",
-      priority: items.length + 1,
-      notes: normalizeSlotEntry(entry).notes || "",
-      done: false
-    });
+    if (items.some(it => (primary.id && it.itemId && Number(it.itemId) === Number(primary.id)) || (normTarget && normName(it.item) === normTarget))) return false;
+    items.push({ id: "glpush_" + Date.now() + "_" + Math.floor(Math.random() * 10000), item: primary.name, itemId: primary.id || null, slot: slotMeta.label, source: primary.source || "BiS Target", category: primary.category === "PvP / Other" ? "Dungeon" : (primary.category || "Raid"), gain: primary.delta || "BiS Target", priority: items.length + 1, notes: normalizeSlotEntry(entry).notes || "", done: false });
     return true;
   }
 
-  window.glPushSlotToRoute = function (slotId) {
-    const { setObj: activeSet } = getActiveViewSet();
+  window.glPushSlotToRoute = slotId => {
+    const { setObj: activeSet, isPreRaid } = getActiveViewSet();
     if (!activeSet || !activeSet.slots || !activeSet.slots[slotId]) return;
+    const owned = buildOwnedIndex();
+    const ctx = { isPreRaid, raidBisBySlot: isPreRaid ? buildRaidBisIndexForRole(activeSet.specRole || "holy") : {} };
+    const st = evaluateSlotStatus(slotId, activeSet.slots[slotId], owned, ctx);
+    if (st.betterOwned) { notify(`Skipped downgrade — you already own ${st.betterOwned.itemName}!`); return; }
     const slotMeta = SLOTS.find(s => s.id === slotId) || { label: slotId };
     if (pushEntryIntoUpgradeRoute(slotMeta, activeSet.slots[slotId], activeSet.specRole)) {
-      persist();
-      if (typeof renderUpgradeRoute === "function") renderUpgradeRoute();
+      persist(); if (typeof renderUpgradeRoute === "function") renderUpgradeRoute();
       notify(`🗺️ Added ${slotMeta.label} #1 BiS to Pre-BiS & Route!`);
-    } else {
-      notify("Already on your Pre-BiS & Route list.");
-    }
+    } else notify("Already on your route.");
   };
 
-  window.glPushAllMissingToRoute = function () {
-    const { setObj: activeSet } = getActiveViewSet();
+  window.glPushAllMissingToRoute = () => {
+    const { setObj: activeSet, isPreRaid } = getActiveViewSet();
     if (!activeSet || !activeSet.slots) return;
     const owned = buildOwnedIndex();
-    let count = 0;
+    const ctx = { isPreRaid, raidBisBySlot: isPreRaid ? buildRaidBisIndexForRole(activeSet.specRole || "holy") : {} };
+    let count = 0, skippedBetter = 0;
     SLOTS.forEach(s => {
-      const st = evaluateSlotStatus(s.id, activeSet.slots[s.id], owned);
+      const st = evaluateSlotStatus(s.id, activeSet.slots[s.id], owned, ctx);
+      if (st.betterOwned) { skippedBetter++; return; }
       if (!st.obtained && st.entry.candidates.length && !/^\(2h staff/i.test(st.entry.candidates[0].name)) {
         if (pushEntryIntoUpgradeRoute(s, activeSet.slots[s.id], activeSet.specRole)) count++;
       }
     });
     if (count > 0) {
-      persist();
-      if (typeof renderUpgradeRoute === "function") renderUpgradeRoute();
-      notify(`🗺️ Pushed ${count} missing #1 BiS target(s) to Pre-BiS & Route!`);
+      persist(); if (typeof renderUpgradeRoute === "function") renderUpgradeRoute();
+      notify(`🗺️ Pushed ${count} missing target(s) to route${skippedBetter > 0 ? ` (skipped ${skippedBetter} downgrade(s))` : ""}!`);
     } else {
-      notify("All missing #1 BiS targets are already in your route!");
+      notify(skippedBetter > 0 ? `Skipped ${skippedBetter} Pre-Raid downgrade(s) — nothing missing to push!` : "All missing #1 targets are already in your route!");
     }
   };
 
-  window.glExportActiveSet = function (fmt) {
-    const { setObj: activeSet } = getActiveViewSet();
-    if (!activeSet) return;
+  window.glExportActiveSet = fmt => {
+    const { setObj: activeSet, isPreRaid } = getActiveViewSet(); if (!activeSet) return;
     const owned = buildOwnedIndex();
+    const ctx = { isPreRaid, raidBisBySlot: isPreRaid ? buildRaidBisIndexForRole(activeSet.specRole || "holy") : {} };
     let out = "";
     if (fmt === "json") {
       out = "```wowhub-gearlist\n" + JSON.stringify({ name: activeSet.name, specRole: activeSet.specRole || "holy", description: activeSet.description || "", slots: activeSet.slots || {} }, null, 2) + "\n```";
     } else {
-      const prog = computeSetProgress(activeSet, owned);
-      const lines = [`**${activeSet.name}** (${prog.obtained}/${prog.total || 17} #1 BiS obtained)`];
+      const prog = computeSetProgress(activeSet, owned, isPreRaid);
+      const lines = [`**${activeSet.name}** (${prog.obtained}/${prog.total || 17} covered)`];
       SLOTS.forEach(s => {
-        const st = evaluateSlotStatus(s.id, activeSet.slots && activeSet.slots[s.id], owned);
-        const top = st.entry.candidates[0];
-        if (!top) return;
-        const mark = st.obtained ? "✅" : "⬜";
-        const ench = st.entry.enchant ? ` [${st.entry.enchant}]` : "";
-        lines.push(`${mark} **${s.label}:** ${top.name}${top.source ? ` — *${top.source}*` : ""}${ench}`);
+        const st = evaluateSlotStatus(s.id, activeSet.slots && activeSet.slots[s.id], owned, ctx);
+        const top = st.entry.candidates[0]; if (!top) return;
+        const mark = st.betterOwned ? "⬆️" : (st.obtained ? "✅" : "⬜");
+        const suffix = st.betterOwned ? ` *(Keeping ${st.betterOwned.itemName})*` : (top.source ? ` — *${top.source}*` : "");
+        lines.push(`${mark} **${s.label}:** ${top.name}${suffix}${st.entry.enchant ? ` [${st.entry.enchant}]` : ""}`);
       });
       out = lines.join("\n");
     }
-    if (window.wowHub && typeof window.wowHub.copyText === "function") {
-      window.wowHub.copyText(out);
-      notify(fmt === "json" ? "Copied wowhub-gearlist JSON!" : "Copied Discord BiS checklist!");
-    }
+    if (window.wowHub && typeof window.wowHub.copyText === "function") { window.wowHub.copyText(out); notify(fmt === "json" ? "Copied wowhub-gearlist JSON!" : "Copied Discord BiS checklist!"); }
   };
 
-  window.glAskGeminiAuditSet = function () {
-    const { setObj: activeSet } = getActiveViewSet();
-    if (!activeSet) return;
+  window.glAskGeminiAuditSet = () => {
+    const { setObj: activeSet, isPreRaid } = getActiveViewSet(); if (!activeSet) return;
     const owned = buildOwnedIndex();
+    const ctx = { isPreRaid, raidBisBySlot: isPreRaid ? buildRaidBisIndexForRole(activeSet.specRole || "holy") : {} };
     const ch = (typeof state === "object" && state && state.character) || {};
-    const lines = [
-      `@wow-forever-hub Review my BiS list "${activeSet.name}" (${activeSet.specRole || "holy"}) for ${ch.name || "my character"} (${ch.raceClass || "Level 60"}, ${ch.profs || ""}, ${ch.reals || 0} Undermine Reals, ${ch.gold || 0}g).`,
-      `Use verified WoW: Forever Phase 1 rules (Hyjal Summit, Barrow Deeps, Onyxia's Lair, Pix Xizzix 250 Real cap).`,
-      ``,
-      `Slot-by-Slot Comparison (#1 Target vs Equipped):`
-    ];
+    const lines = [`@wow-forever-hub Review "${activeSet.name}" (${activeSet.specRole || "holy"}) for ${ch.name || "my character"} (${ch.raceClass || "Level 60"}, ${ch.profs || ""}, ${ch.reals || 0} Reals, ${ch.gold || 0}g).`, ``, `Slot-by-Slot Comparison:`];
     SLOTS.forEach(s => {
-      const st = evaluateSlotStatus(s.id, activeSet.slots && activeSet.slots[s.id], owned);
+      const st = evaluateSlotStatus(s.id, activeSet.slots && activeSet.slots[s.id], owned, ctx);
       const top = st.entry.candidates[0];
       const cur = st.equippedItem && st.equippedItem.name ? st.equippedItem.name : "Empty";
-      lines.push(!top
-        ? `- ${s.label}: [Unassigned] (Currently: ${cur})`
-        : `- ${s.label}: [${st.label}] #1: ${top.name}${top.source ? ` (${top.source})` : ""} — Currently: ${cur}`);
+      const extra = st.betterOwned ? ` [Keeping better owned: ${st.betterOwned.itemName}]` : "";
+      lines.push(!top ? `- ${s.label}: [Unassigned] (Equipped: ${cur})` : `- ${s.label}: [${st.label}] #1: ${top.name}${extra} (Equipped: ${cur})`);
     });
-    lines.push(``, `1) Flag weak or outdated #1 picks. 2) Highlight top 3 missing upgrades to chase first. 3) Include a \`\`\`wowhub-gearlist JSON block if recommending swaps.`);
-    const prompt = lines.join("\n");
+    lines.push(``, `1) Flag weak/outdated picks. 2) Top 3 upgrades to chase first. 3) Include \`\`\`wowhub-gearlist JSON if suggesting edits.`);
     if (window.wowHub && typeof window.wowHub.sendPromptToGemini === "function") {
       if (typeof toggleGemini === "function") toggleGemini(true);
-      window.wowHub.sendPromptToGemini(prompt, (state && state.pinnedGeminiUrl) || "");
+      window.wowHub.sendPromptToGemini(lines.join("\n"), (state && state.pinnedGeminiUrl) || "");
       notify("✨ Sent BiS audit to Gemini drawer!");
     }
   };
 
-  // Helper exposed for Gear Planner unified sidebar badge
-  window.glGetProgressSummary = function () {
-    const { setObj } = getActiveViewSet();
+  window.glGetProgressSummary = () => {
+    const { setObj, isPreRaid } = getActiveViewSet();
     if (!setObj) return { obtained: 0, total: 0 };
-    const p = computeSetProgress(setObj, buildOwnedIndex());
+    const p = computeSetProgress(setObj, buildOwnedIndex(), isPreRaid);
     return { obtained: p.obtained, total: p.total };
   };
 
-  // Expose light hook so Gear Planner can update BiS update dots when Update Center finishes
-  window.glApplyTrackedBisCheckResults = function (results) {
+  window.glApplyTrackedBisCheckResults = results => {
     if (!Array.isArray(results) || !results.length) return;
-    const bucket = getCharBucket();
-    let dirty = false;
+    const bucket = getCharBucket(); let dirty = false;
     results.forEach(r => {
-      const src = (bucket.sources || []).find(s => s.id === r.id);
-      if (!src) return;
+      const src = (bucket.sources || []).find(s => s.id === r.id); if (!src) return;
       if (r.hasUpdate && !src.hasUpstreamUpdate) { src.hasUpstreamUpdate = true; dirty = true; }
       if (r.latestStamp && src.remoteCheckStamp !== r.latestStamp) { src.remoteCheckStamp = r.latestStamp; dirty = true; }
     });
-    if (dirty) {
-      persist();
-      renderGearListsTab();
-    }
+    if (dirty) { persist(); renderGearListsTab(); }
   };
-
-  function installLegacyStandaloneHooks() {
-    if (document.getElementById("gp-pane-bis")) return; // Gear Planner owns navigation!
-    ensureDomMounted();
-    if (typeof window.switchMode === "function" && !window.switchMode._gearListsHooked) {
-      const origSwitchMode = window.switchMode;
-      const wrapped = function (mode) {
-        const navBtn = document.getElementById("nav-gearlists");
-        const panel = document.getElementById("panel-gearlists");
-        if (mode === "gearlists") {
-          document.querySelectorAll(".side-item").forEach(el => el.classList.remove("active"));
-          document.querySelectorAll(".local-panel").forEach(el => el.classList.remove("active"));
-          if (navBtn) navBtn.classList.add("active");
-          if (panel) panel.classList.add("active");
-          const wv = document.getElementById("webViewport");
-          if (wv) wv.style.display = "none";
-          const tb = document.getElementById("browserTabBar");
-          if (tb) tb.style.display = "none";
-          if (window.wowHub && window.wowHub.setWebVisible) window.wowHub.setWebVisible(false);
-          if (typeof state === "object" && state) { state.activeMode = "gearlists"; persist(); }
-          renderGearListsTab();
-          return;
-        }
-        if (navBtn) navBtn.classList.remove("active");
-        if (panel) panel.classList.remove("active");
-        return origSwitchMode.apply(this, arguments);
-      };
-      wrapped._gearListsHooked = true;
-      window.switchMode = wrapped;
-    }
-  }
 
   function installCharacterHooks() {
     if (typeof window.switchCharacter === "function" && !window.switchCharacter._gearListsHooked) {
-      const origSwitchChar = window.switchCharacter;
-      const wrappedChar = function () {
-        const out = origSwitchChar.apply(this, arguments);
-        setTimeout(() => renderGearListsTab(), 40);
-        return out;
-      };
-      wrappedChar._gearListsHooked = true;
-      window.switchCharacter = wrappedChar;
+      const orig = window.switchCharacter;
+      const wrapped = function () { const out = orig.apply(this, arguments); setTimeout(() => renderGearListsTab(), 40); return out; };
+      wrapped._gearListsHooked = true; window.switchCharacter = wrapped;
     }
     if (typeof window.renderCharacter === "function" && !window.renderCharacter._gearListsHooked) {
-      const origRenderChar = window.renderCharacter;
-      const wrappedRC = function () {
-        const out = origRenderChar.apply(this, arguments);
-        renderGearListsTab();
-        return out;
-      };
-      wrappedRC._gearListsHooked = true;
-      window.renderCharacter = wrappedRC;
+      const orig = window.renderCharacter;
+      const wrapped = function () { const out = orig.apply(this, arguments); renderGearListsTab(); return out; };
+      wrapped._gearListsHooked = true; window.renderCharacter = wrapped;
     }
   }
 
   function boot() {
-    installLegacyStandaloneHooks();
     installCharacterHooks();
     renderGearListsTab();
-    setTimeout(() => {
-      installLegacyStandaloneHooks();
-      installCharacterHooks();
-      renderGearListsTab();
-    }, 550);
+    setTimeout(() => { installCharacterHooks(); renderGearListsTab(); }, 550);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
