@@ -1,5 +1,5 @@
 // ==============================================================================
-// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.17.1)
+// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.18.0)
 // • Auto-checks 3 tracks ~2.5s after launch: Hotfixes, MythicSim BiS, Addon
 // • Shows top-bar 🔔 Updates pill + Startup Update Popup when undismissed news lands
 // • Respects "Dismiss until newer" persisted in save.json (dismissedUpdates)
@@ -194,7 +194,8 @@
     const hotfixNew = !!(hf && hf.ok && hf.hasUpdate);
     const hotfixUndismissed = hotfixNew && hf.latestDate !== dis.hotfixDate;
 
-    const bisNew = !!(bis && bis.ok && bis.stamp && seenBis && bis.stamp !== seenBis);
+    const trackedUpdated = !!(bundle && Array.isArray(bundle.trackedBis) && bundle.trackedBis.some(t => t && t.hasUpdate));
+    const bisNew = !!((bis && bis.ok && bis.stamp && seenBis && bis.stamp !== seenBis) || trackedUpdated);
     const bisUndismissed = bisNew && bis.stamp !== dis.bisStamp;
 
     const addonNew = !!(addon && addon.status === "update-available");
@@ -322,14 +323,22 @@
         <div class="uh-card-head">
           <span class="uh-card-title">📊 MythicSim BiS Engine Stamp ${bisTag}</span>
           <div class="uh-card-actions">
+            <button type="button" class="mini-btn accent" onclick="closeAllModals(); if(typeof switchMode==='function') switchMode('gearplanner');">Open Gear Planner</button>
             <button type="button" class="mini-btn gold" onclick="closeAllModals(); openSite('${escHtml(bisUrl)}')">Open BiS Page ↗</button>
             ${flags.bisNew ? `<button type="button" class="mini-btn green" onclick="markBisSeenUI()">Mark Current</button>` : ""}
           </div>
         </div>
         <div class="uh-card-sub">
           ${bis.ok
-            ? `Live: <strong>${escHtml(bis.latestLabel || bis.stamp)}</strong>${seenBis && seenBis !== bis.stamp ? ` · Previous: <code>${escHtml(seenBis)}</code>` : " · Watching for engine / date changes (full auto-import lands in Phase 2)."}`
+            ? `MythicSim Live: <strong>${escHtml(bis.latestLabel || bis.stamp)}</strong>${seenBis && seenBis !== bis.stamp ? ` · Previous: <code>${escHtml(seenBis)}</code>` : " · Tracked against Gear Planner BiS sources."}`
             : escHtml(bis.error || "Could not read mythicsim.com/wow-forever/bis right now.")}
+          ${Array.isArray(bundle.trackedBis) && bundle.trackedBis.length
+            ? `<div class="uh-sources-row" style="margin-top:6px;">${bundle.trackedBis.map(tb =>
+                tb.ok
+                  ? `<span class="tag ${tb.hasUpdate ? "holy" : "green"}" title="${escHtml(tb.url || "")}">${tb.hasUpdate ? "🔔 " : "✓ "}${escHtml(tb.name)}: ${escHtml(tb.hasUpdate ? "Updated!" : (tb.latestLabel || "Current"))}</span>`
+                  : `<span class="tag muted" title="${escHtml(tb.error || "")}">⚠ ${escHtml(tb.name)}: Offline</span>`
+              ).join("")}</div>`
+            : ""}
         </div>
       </div>
 
@@ -353,14 +362,14 @@
 
       <div class="uh-card ${cacheCls}">
         <div class="uh-card-head">
-          <span class="uh-card-title">🧰 Item Tooltip Cache (<code>dataEnv=16</code> · ${cache.ttlHours || 48}h TTL) <span class="tag ${staleCnt > 0 ? "holy" : "green"}">${cache.itemCount || 0} Cached · ${staleCnt} Stale</span></span>
+          <span class="uh-card-title">🧰 Item Tooltip Cache <span class="tag ${staleCnt > 0 ? "holy" : "green"}">${cache.itemCount || 0} Cached · ${staleCnt} Stale</span></span>
           <div class="uh-card-actions">
             <button type="button" class="mini-btn accent" id="btnUcRefreshItems" onclick="refreshAllTrackedItemsUI(false)">↻ Refresh Items</button>
             <button type="button" class="mini-btn gold" id="btnUcForceRefresh" onclick="refreshAllTrackedItemsUI(true)" title="Re-fetches every tracked item &amp; prunes unused cache entries older than 7 days">Force Re-Fetch All</button>
           </div>
         </div>
         <div class="uh-card-sub">
-          Oldest cached tooltip: <strong>${escHtml(oldestStr)}</strong>${cache.lastHotfixDate ? ` · Last hotfix stamp: <code>${escHtml(cache.lastHotfixDate)}</code>` : ""}${cache.lastReason ? ` · ${escHtml(cache.lastReason)}` : ""}.
+          Wowhead Forever DB · Auto-refreshes every ${cache.ttlHours || 48}h · Oldest: <strong>${escHtml(oldestStr)}</strong>${cache.lastHotfixDate ? ` · Last hotfix stamp: <code>${escHtml(cache.lastHotfixDate)}</code>` : ""}${cache.lastReason ? ` · ${escHtml(cache.lastReason)}` : ""}.
         </div>
       </div>
     `;
@@ -512,7 +521,10 @@
 
     try {
       const wowDir = (typeof state === "object" && state && state.wowForeverDir) || "";
-      const res = await window.wowHub.checkAllUpdates({ wowDir });
+      const trackedSources = (typeof window.glGetTrackedSourcesForCheck === "function")
+        ? window.glGetTrackedSourcesForCheck()
+        : [];
+      const res = await window.wowHub.checkAllUpdates({ wowDir, trackedSources });
       if (res && res.ok) {
         latestBundle = res;
 
@@ -524,6 +536,10 @@
 
         if (typeof window.setLatestHotfixResult === "function" && res.hotfixes) {
           window.setLatestHotfixResult(res.hotfixes);
+        }
+
+        if (typeof window.glApplyTrackedBisCheckResults === "function" && Array.isArray(res.trackedBis)) {
+          window.glApplyTrackedBisCheckResults(res.trackedBis);
         }
 
         if (res.hotfixes && res.hotfixes.cacheInvalidated) {

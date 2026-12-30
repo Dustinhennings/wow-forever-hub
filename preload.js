@@ -28,6 +28,10 @@ contextBridge.exposeInMainWorld("wowHub", {
   resetRaidGuides: () => ipcRenderer.invoke("raid:reset-guides"),
   checkRaidHotfixes: () => ipcRenderer.invoke("raid:check-hotfixes"),
 
+  // Multi-Source BiS Fetcher & Watcher (v1.18.0)
+  fetchBisSource: (opts) => ipcRenderer.invoke("bis:fetch-source", opts || {}),
+  checkBisSources: (sources) => ipcRenderer.invoke("bis:check-sources", sources || []),
+
   // Live WoW: Forever SavedVariables Sync & Companion Addon Installer
   pickWowFolder: () => ipcRenderer.invoke("wow:pick-folder"),
   getAddonStatus: (wowDir) => ipcRenderer.invoke("wow:addon-status", wowDir),

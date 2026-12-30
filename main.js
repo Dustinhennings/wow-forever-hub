@@ -12,11 +12,12 @@ const {
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
+const crypto = require("crypto");
 const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.17.1";
+const APP_VERSION = "1.18.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -1257,11 +1258,637 @@ async function checkMythicSimBisStamp() {
   };
 }
 
+// ==============================================================================
+// Multi-Source BiS Fetcher, Parser & Change-Stamp Watcher (v1.18.0)
+// Supports: MythicSim BiS, Zockify BiS, Mobalytics BiS & Generic Custom URLs
+// ==============================================================================
+function hashBisSlots(slotsObj) {
+  const keys = Object.keys(slotsObj || {}).sort();
+  const parts = [];
+  for (const k of keys) {
+    const entry = slotsObj[k];
+    if (!entry) continue;
+    const cands = Array.isArray(entry.candidates)
+      ? entry.candidates.map(c => String(c.name || "").toLowerCase().trim()).filter(Boolean)
+      : [String(entry.name || "").toLowerCase().trim()].filter(Boolean);
+    if (cands.length) parts.push(`${k}:${cands.slice(0, 4).join(",")}`);
+  }
+  if (!parts.length) return "";
+  return crypto.createHash("sha1").update(parts.join("|")).digest("hex").slice(0, 12);
+}
+
+function detectBisProvider(urlStr, explicitProvider) {
+  if (explicitProvider && ["mythicsim", "zockify", "mobalytics", "generic"].includes(explicitProvider)) {
+    return explicitProvider;
+  }
+  const u = String(urlStr || "").toLowerCase();
+  if (u.includes("mythicsim.com")) return "mythicsim";
+  if (u.includes("zockify.com")) return "zockify";
+  if (u.includes("mobalytics.gg")) return "mobalytics";
+  return "generic";
+}
+
+function normalizeParsedBisSlot(rawLabel, usedRingCount, usedTrinketCount) {
+  const s = String(rawLabel || "")
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return null;
+  if (/^(head|helm|helmet|hat|crown|cowl)$/.test(s)) return { slotId: "head", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(neck|amulet|necklace|pendant|choker)$/.test(s)) return { slotId: "neck", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(shoulder|shoulders|mantle|pauldrons|spaulders)$/.test(s)) return { slotId: "shoulder", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(back|cloak|cape|shroud|drape)$/.test(s)) return { slotId: "back", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(chest|robe|robes|tunic|vest|body)$/.test(s)) return { slotId: "chest", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(wrist|wrists|bracer|bracers|bindings|cuffs)$/.test(s)) return { slotId: "wrist", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(hands|hand|gloves|mitts|gauntlets|handwraps)$/.test(s)) return { slotId: "hands", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(waist|belt|sash|cord|cinch|girdle)$/.test(s)) return { slotId: "waist", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(legs|leg|pants|skirt|leggings|trousers|pantaloons)$/.test(s)) return { slotId: "legs", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(feet|foot|boots|shoes|sandals|slippers|treads)$/.test(s)) return { slotId: "feet", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(ring\s*1|finger\s*1)$/.test(s)) return { slotId: "ring1", ring: Math.max(usedRingCount, 1), trink: usedTrinketCount };
+  if (/^(ring\s*2|finger\s*2)$/.test(s)) return { slotId: "ring2", ring: Math.max(usedRingCount, 2), trink: usedTrinketCount };
+  if (/^(ring|rings|finger|fingers)$/.test(s)) {
+    const next = usedRingCount === 0 ? "ring1" : "ring2";
+    return { slotId: next, multi: true, slotBase: "ring", ring: usedRingCount + 1, trink: usedTrinketCount };
+  }
+  if (/^(trinket\s*1)$/.test(s)) return { slotId: "trinket1", ring: usedRingCount, trink: Math.max(usedTrinketCount, 1) };
+  if (/^(trinket\s*2)$/.test(s)) return { slotId: "trinket2", ring: usedRingCount, trink: Math.max(usedTrinketCount, 2) };
+  if (/^(trinket|trinkets)$/.test(s)) {
+    const next = usedTrinketCount === 0 ? "trinket1" : "trinket2";
+    return { slotId: next, multi: true, slotBase: "trinket", ring: usedRingCount, trink: usedTrinketCount + 1 };
+  }
+  if (/^(main\s*hand|mainhand|mh|weapon|weapons|two\s*hand|2h|staff|one\s*hand|1h)$/.test(s)) return { slotId: "mainhand", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(off\s*hand|offhand|oh|held\s*in\s*off\s*hand|shield)$/.test(s)) return { slotId: "offhand", ring: usedRingCount, trink: usedTrinketCount };
+  if (/^(ranged|wand|relic|idol|totem|libram|bow|gun|crossbow|thrown|ranged weapon)$/.test(s)) return { slotId: "ranged", ring: usedRingCount, trink: usedTrinketCount };
+  return null;
+}
+
+function guessBisCategory(sourceStr, itemName) {
+  const s = `${sourceStr || ""} ${itemName || ""}`.toLowerCase();
+  if (/hyjal|barrow|onyxia|raid|t1\b|conviction|wild king|kathris|gloomlurker|gharalis|anara|minderel|stillwind|nythus|bandalar|council of thorns|time-lost|chillhowl|tangleclaw|khalith|well of sorrow|amethrax|umbrinoth|darkhallow|ravus|darlissa|del'lynar/.test(s)) return "Raid";
+  if (/pix|xizzix|undermine real|serenity field|weakness analyzer|blessed band of light|channeler's ring|drape of recovery|arcanoweave cloak|penitent's cinch|magician's cord/.test(s)) return "Pix Xizzix";
+  if (/quest|virtuous|t0\.5|in dreams|azshara/.test(s)) return "Quest";
+  if (/craft|tailor|leatherwork|blacksmith|engineer|boe|world drop|auction|\bah\b|darkmoon/.test(s)) return "Crafted / AH";
+  if (/reputation|watchers|honored|revered|exalted|argent|timbermaw|thorium|cenarion|hydraxian|pvp|rank\s*\d+|marshal|warlord|high warlord|grand marshal/.test(s)) return "Reputation";
+  if (/scholo|strat|dire maul|dm[ewn]?|brd|ubrs|lbrs|sunken|blackmaw|shaper|dungeon/.test(s)) return "Dungeon";
+  return "Raid";
+}
+
+async function fetchBisSourceData(opts = {}) {
+  const url = String((opts && opts.url) || "").trim();
+  if (!/^https?:\/\//i.test(url)) {
+    return { ok: false, error: "Invalid BiS source URL (must start with http:// or https://)." };
+  }
+  const provider = detectBisProvider(url, opts && opts.provider);
+  const phase = (opts && opts.phase === "preraid") ? "preraid" : "raid";
+  const specLabel = String((opts && opts.specLabel) || "").trim();
+  const faction = String((opts && opts.faction) || "Alliance").trim();
+
+  let win = null;
+  let timer = null;
+  try {
+    win = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 900,
+      webPreferences: {
+        partition: SESSION_PARTITION,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false
+      }
+    });
+    win.webContents.setAudioMuted(true);
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
+    const loadOk = await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn, val) => { if (!settled) { settled = true; fn(val); } };
+      timer = setTimeout(() => done(reject, new Error("Timed out loading BiS page")), 16000);
+      win.webContents.once("did-finish-load", () => {
+        setTimeout(() => done(resolve, true), 1400);
+      });
+      win.webContents.once("did-fail-load", (_e, code, desc) => {
+        if (code === -3) return;
+        done(reject, new Error(`Load failed (${code}): ${desc || ""}`));
+      });
+      win.loadURL(url).catch(err => done(reject, err));
+    });
+    if (!loadOk || win.isDestroyed()) throw new Error("BiS page failed to render");
+
+    // Attempt to click requested Phase / Spec / Faction tabs cleanly before scraping
+    const tabPrefs = JSON.stringify({ provider, phase, specLabel, faction });
+    try {
+      const switched = await win.webContents.executeJavaScript(`(() => {
+        const prefs = ${tabPrefs};
+        const btns = [...document.querySelectorAll('button, [role="tab"], a')].filter(el => el.offsetParent !== null);
+        function clickMatching(re) {
+          for (const b of btns) {
+            const t = (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (t.length <= 36 && re.test(t)) {
+              try { b.click(); return t; } catch (_) {}
+            }
+          }
+          return '';
+        }
+        const clicked = [];
+        if (prefs.provider === 'zockify' && prefs.specLabel) {
+          const sl = prefs.specLabel.toLowerCase();
+          if (/holy|shadow|disc|arms|fury|prot|combat|assassin|sub/.test(sl)) {
+            const r = clickMatching(new RegExp('^' + sl.split(/\\s+/)[0] + '(\\\\b|\\\\s+priest|\\\\s+warrior|\\\\s+rogue)?$', 'i'));
+            if (r) clicked.push(r);
+          }
+        }
+        if (prefs.faction && /alliance|horde/i.test(prefs.faction) && prefs.provider === 'zockify') {
+          const rf = clickMatching(new RegExp('^' + prefs.faction + '$', 'i'));
+          if (rf) clicked.push(rf);
+        }
+        if (prefs.phase === 'preraid') {
+          const rp = clickMatching(/^(pre[-\\s]?raid(\\s+bis)?|pre[-\\s]?bis)$/i);
+          if (rp) clicked.push(rp);
+        } else {
+          const rr = clickMatching(/^(raid(\\s+bis)?|tier\\s*1(\\s+bis)?|phase\\s*1(\\s+bis)?|endgame(\\s+bis)?)$/i);
+          if (rr) clicked.push(rr);
+        }
+        return clicked;
+      })()`);
+      if (Array.isArray(switched) && switched.length > 0) {
+        await sleep(900);
+      }
+    } catch (_) {}
+
+    // Extract structured slot + candidate ladders from live DOM
+    const extracted = await win.webContents.executeJavaScript(`(() => {
+      const prefs = ${tabPrefs};
+      const root = document.querySelector('main, article, #__next, #root, #app') || document.body;
+      const fullText = (root ? (root.innerText || '') : '').replace(/\\r/g, '');
+      const title = document.title || '';
+
+      const preRaidOnly = /pre[-\\s]?raid only/i.test(fullText.slice(0, 2600));
+      let remoteDate = '';
+      let engineHash = '';
+      const dM = fullText.match(/Tier\\s*1\\s*sim\\s+(\\d{1,2}\\s+[A-Za-z]+\\s+202\\d)/i)
+        || fullText.match(/Updated\\s*[:\\-]?\\s*([A-Za-z]+\\s+\\d{1,2},?\\s+202\\d|\\d{1,2}\\s+[A-Za-z]+\\s+202\\d)/i)
+        || fullText.match(/\\b(\\d{1,2}\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+202\\d)\\b/i);
+      if (dM) remoteDate = dM[1].trim();
+      const eM = fullText.match(/Engine\\s+([0-9a-f]{6,12})/i);
+      if (eM) engineHash = eM[1].toLowerCase();
+
+      const SLOT_HDR_RE = /^(Head|Helm|Neck|Amulet|Shoulder|Shoulders|Back|Cloak|Chest|Robe|Wrist|Bracer|Bracers|Hands|Gloves|Waist|Belt|Legs|Pants|Feet|Boots|Finger|Ring|Rings|Ring\\s*1|Ring\\s*2|Trinket|Trinkets|Trinket\\s*1|Trinket\\s*2|Main\\s*Hand|Weapon|Weapons|Two-Hand|2H|One-Hand|Off-Hand|Off\\s*Hand|Held In Off-hand|Shield|Ranged|Wand|Relic|Idol|Totem|Libram)(?:\\s*\\([^)]{1,45}\\))?$/i;
+      const NOISE_ITEM_RE = /^(view|copy|share|open|wowhead|sim|edit|compare|full guide|overview|list|bis|pre-raid|raid|phase \\d+|empty|none|situational|biome|alliance|horde|show \\d+ more|more|less|alternatives?|notes?|source|slot|item|rank|enchant|build|talents?|consumables?|rotations?|faq|guide|loadout|check my upgrades|add a drop)$/i;
+
+      function cleanItemName(raw) {
+        return String(raw || '')
+          .replace(/Classic data/gi, '')
+          .replace(/^#\\d+\\s*/, '')
+          .replace(/\\s+/g, ' ')
+          .trim();
+      }
+
+      function parseItemId(a) {
+        if (!a) return null;
+        const raw = (a.getAttribute('href') || '') + ' ' + (a.getAttribute('data-wowhead') || '');
+        const m = raw.match(/item=(\\d{2,7})/i);
+        return m ? parseInt(m[1], 10) : null;
+      }
+
+      const rawSlots = []; // { slotLabel, enchant, candidates: [{ name, id, source, delta, notes }] }
+
+      // Strategy A: Structured tables (MythicSim / Zockify / Wowhead tables)
+      const tables = [...root.querySelectorAll('table')].filter(t => t.offsetParent !== null);
+      for (const tbl of tables) {
+        const rows = [...tbl.querySelectorAll('tr')];
+        if (rows.length < 3) continue;
+        let tblHits = 0;
+        const tblEntries = [];
+        for (const tr of rows) {
+          const cells = [...tr.querySelectorAll('th, td')];
+          if (cells.length < 2) continue;
+          const c0Text = (cells[0].innerText || cells[0].textContent || '').replace(/\\s+/g, ' ').trim();
+          const c0Head = c0Text.split(/\\(|\\n/)[0].trim();
+          if (!SLOT_HDR_RE.test(c0Head)) continue;
+          const enchM = c0Text.match(/\\(([^)]{2,45})\\)/);
+          const enchant = enchM ? enchM[1].trim() : '';
+
+          const itemAnchors = [...tr.querySelectorAll('a[href*="item="], a[data-wowhead*="item="]')];
+          const cands = [];
+          const seenN = new Set();
+          if (itemAnchors.length > 0) {
+            for (const a of itemAnchors) {
+              const nm = cleanItemName(a.innerText || a.textContent || '');
+              if (!nm || nm.length < 3 || nm.length > 68 || NOISE_ITEM_RE.test(nm)) continue;
+              const low = nm.toLowerCase();
+              if (seenN.has(low)) continue;
+              seenN.add(low);
+              const rowTxt = (tr.innerText || '').replace(/\\s+/g, ' ').trim();
+              const deltaM = rowTxt.match(/([+-]\\d+(?:\\.\\d+)?\\s*(?:%|HPS|DPS))/i);
+              const srcCell = cells.length >= 3 ? (cells[2].innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 80) : '';
+              cands.push({
+                name: nm,
+                id: parseItemId(a),
+                source: srcCell && srcCell.toLowerCase() !== low ? srcCell : '',
+                delta: deltaM ? deltaM[1] : ''
+              });
+            }
+          } else {
+            const c1Text = cleanItemName(cells[1].innerText || cells[1].textContent || '');
+            if (c1Text && c1Text.length >= 3 && c1Text.length <= 68 && !NOISE_ITEM_RE.test(c1Text)) {
+              const srcCell = cells.length >= 3 ? (cells[2].innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 80) : '';
+              cands.push({ name: c1Text, id: null, source: srcCell, delta: '' });
+            }
+          }
+          if (cands.length > 0) {
+            tblHits++;
+            tblEntries.push({ slotLabel: c0Head, enchant, candidates: cands.slice(0, 6) });
+          }
+        }
+        if (tblHits >= 5) {
+          rawSlots.push(...tblEntries);
+          break;
+        }
+      }
+
+      // Strategy B: Section / card / list scanning (Zockify ul/li lists, MythicSim cards, Mobalytics grids)
+      if (rawSlots.length < 5) {
+        const els = [...root.querySelectorAll('h2, h3, h4, h5, dt, strong, div, section, li')];
+        // Walk visible text blocks around Wowhead/item links grouped by nearest slot heading
+        const links = [...root.querySelectorAll('a[href*="item="], a[data-wowhead*="item="]')];
+        if (links.length >= 8) {
+          const byHeader = new Map();
+          const orderedHeaders = [];
+          for (const a of links) {
+            const nm = cleanItemName(a.innerText || a.textContent || '');
+            if (!nm || nm.length < 3 || nm.length > 68 || NOISE_ITEM_RE.test(nm)) continue;
+            // Climb to find a short parent/preceding sibling mentioning a slot
+            let cur = a;
+            let foundSlot = '';
+            let enchant = '';
+            let srcHint = '';
+            let delta = '';
+            const rowParent = a.closest('tr, li, [role="row"]') || a.parentElement;
+            if (rowParent) {
+              const rTxt = (rowParent.innerText || '').replace(/\\s+/g, ' ').trim();
+              const dM = rTxt.match(/([+-]\\d+(?:\\.\\d+)?\\s*(?:%|HPS|DPS))/i);
+              if (dM) delta = dM[1];
+              const parts = rTxt.split(/[·•|\\n]+/).map(x => x.trim()).filter(Boolean);
+              for (const p of parts) {
+                if (p === nm || NOISE_ITEM_RE.test(p)) continue;
+                const pClean = p.split('(')[0].trim();
+                if (!foundSlot && SLOT_HDR_RE.test(pClean)) {
+                  foundSlot = pClean;
+                  const em = p.match(/\\(([^)]{2,45})\\)/);
+                  if (em) enchant = em[1].trim();
+                  continue;
+                }
+                if (!srcHint && p.length >= 4 && p.length <= 65 && !/^[+-]\\d/.test(p) && !/^ilvl/i.test(p) && !p.toLowerCase().includes(nm.toLowerCase())) {
+                  srcHint = p;
+                }
+              }
+            }
+            if (!foundSlot) {
+              for (let depth = 0; depth < 6 && cur && cur !== root; depth++) {
+                const prev = cur.previousElementSibling;
+                if (prev) {
+                  const pt = (prev.innerText || '').replace(/\\s+/g, ' ').trim();
+                  const pHead = pt.split(/\\(|\\n/)[0].trim();
+                  if (pt.length <= 60 && SLOT_HDR_RE.test(pHead)) {
+                    foundSlot = pHead;
+                    const em = pt.match(/\\(([^)]{2,45})\\)/);
+                    if (em) enchant = em[1].trim();
+                    break;
+                  }
+                }
+                const firstChild = cur.firstElementChild;
+                if (firstChild && firstChild !== a) {
+                  const ft = (firstChild.innerText || '').replace(/\\s+/g, ' ').trim();
+                  const fHead = ft.split(/\\(|\\n/)[0].trim();
+                  if (ft.length <= 60 && SLOT_HDR_RE.test(fHead)) {
+                    foundSlot = fHead;
+                    const em = ft.match(/\\(([^)]{2,45})\\)/);
+                    if (em) enchant = em[1].trim();
+                    break;
+                  }
+                }
+                cur = cur.parentElement;
+              }
+            }
+            if (!foundSlot) continue;
+            const hk = foundSlot.toLowerCase();
+            if (!byHeader.has(hk)) {
+              const obj = { slotLabel: foundSlot, enchant, candidates: [], seen: new Set() };
+              byHeader.set(hk, obj);
+              orderedHeaders.push(obj);
+            }
+            const bucket = byHeader.get(hk);
+            if (!bucket.enchant && enchant) bucket.enchant = enchant;
+            const nKey = nm.toLowerCase();
+            if (!bucket.seen.has(nKey) && bucket.candidates.length < 6) {
+              bucket.seen.add(nKey);
+              bucket.candidates.push({ name: nm, id: parseItemId(a), source: srcHint, delta });
+            }
+          }
+          for (const h of orderedHeaders) {
+            if (h.candidates.length > 0) {
+              rawSlots.push({ slotLabel: h.slotLabel, enchant: h.enchant, candidates: h.candidates });
+            }
+          }
+        }
+      }
+
+      // Strategy C: Plain-text line scan fallback (Zockify / Mobalytics when links strip wowhead URLs)
+      if (rawSlots.length < 5) {
+        const lines = fullText.split('\\n').map(l => l.replace(/[ \\t]+/g, ' ').trim()).filter(Boolean);
+        let curSlot = null;
+        const map = new Map();
+        const ordered = [];
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          const headPart = ln.split('(')[0].trim();
+          if (ln.length <= 55 && SLOT_HDR_RE.test(headPart)) {
+            const em = ln.match(/\\(([^)]{2,45})\\)/);
+            const key = headPart.toLowerCase();
+            if (!map.has(key)) {
+              curSlot = { slotLabel: headPart, enchant: em ? em[1].trim() : '', candidates: [], seen: new Set() };
+              map.set(key, curSlot);
+              ordered.push(curSlot);
+            } else {
+              curSlot = map.get(key);
+            }
+            continue;
+          }
+          if (!curSlot) continue;
+          if (/^(situational|biome|how to use|complete all|quest|consumables?|talents?|builds?)/i.test(ln)) {
+            curSlot = null;
+            continue;
+          }
+          const clean = cleanItemName(ln);
+          if (clean.length < 4 || clean.length > 52 || NOISE_ITEM_RE.test(clean) || /^\\d/.test(clean) || /[.?!]$/.test(clean)) continue;
+          const nKey = clean.toLowerCase();
+          if (!curSlot.seen.has(nKey) && curSlot.candidates.length < 6) {
+            curSlot.seen.add(nKey);
+            curSlot.candidates.push({ name: clean, id: null, source: '', delta: '' });
+          }
+        }
+        for (const h of ordered) {
+          if (h.candidates.length > 0) {
+            rawSlots.push({ slotLabel: h.slotLabel, enchant: h.enchant, candidates: h.candidates });
+          }
+        }
+      }
+
+      return {
+        title,
+        finalUrl: location.href,
+        preRaidOnly,
+        remoteDate,
+        engineHash,
+        rawSlots: rawSlots.slice(0, 30)
+      };
+    })()`);
+
+    const slots = {};
+    let ringCount = 0;
+    let trinkCount = 0;
+
+    for (const rs of (extracted && extracted.rawSlots) || []) {
+      const mapped = normalizeParsedBisSlot(rs.slotLabel, ringCount, trinkCount);
+      if (!mapped) continue;
+      ringCount = mapped.ring;
+      trinkCount = mapped.trink;
+
+      const cands = (rs.candidates || []).filter(c => c && c.name);
+      if (!cands.length) continue;
+
+      if (mapped.multi && cands.length >= 2) {
+        const s1 = mapped.slotBase + "1";
+        const s2 = mapped.slotBase + "2";
+        if (!slots[s1]) {
+          slots[s1] = {
+            enchant: rs.enchant || "",
+            candidates: cands.map((c, idx) => ({
+              rank: idx + 1,
+              id: c.id || null,
+              name: c.name,
+              source: c.source || "",
+              category: guessBisCategory(c.source, c.name),
+              delta: c.delta || "",
+              notes: ""
+            }))
+          };
+        }
+        if (!slots[s2]) {
+          // Recommended pair: slot2 gets #2 at the top (matching Wowhead/Zockify ring & trinket pair convention!)
+          const shifted = [cands[1], cands[0], ...cands.slice(2)];
+          slots[s2] = {
+            enchant: rs.enchant || "",
+            candidates: shifted.map((c, idx) => ({
+              rank: idx + 1,
+              id: c.id || null,
+              name: c.name,
+              source: c.source || "",
+              category: guessBisCategory(c.source, c.name),
+              delta: c.delta || "",
+              notes: ""
+            }))
+          };
+        }
+      } else {
+        if (!slots[mapped.slotId]) {
+          slots[mapped.slotId] = {
+            enchant: rs.enchant || "",
+            candidates: cands.map((c, idx) => ({
+              rank: idx + 1,
+              id: c.id || null,
+              name: c.name,
+              source: c.source || "",
+              category: guessBisCategory(c.source, c.name),
+              delta: c.delta || "",
+              notes: ""
+            }))
+          };
+        } else {
+          // Merge additional candidates without duplicating names
+          const existing = slots[mapped.slotId];
+          const seen = new Set(existing.candidates.map(x => String(x.name || "").toLowerCase()));
+          for (const c of cands) {
+            if (!seen.has(c.name.toLowerCase()) && existing.candidates.length < 6) {
+              seen.add(c.name.toLowerCase());
+              existing.candidates.push({
+                rank: existing.candidates.length + 1,
+                id: c.id || null,
+                name: c.name,
+                source: c.source || "",
+                category: guessBisCategory(c.source, c.name),
+                delta: c.delta || "",
+                notes: ""
+              });
+            }
+          }
+          if (!existing.enchant && rs.enchant) existing.enchant = rs.enchant;
+        }
+      }
+    }
+
+    const slotCount = Object.keys(slots).length;
+    if (slotCount < 3) {
+      return {
+        ok: false,
+        provider,
+        url,
+        slotCount,
+        error: `Only parsed ${slotCount} slot(s) from ${provider}. The page layout may have changed — click "Open Page" to inspect or paste via Import Sheet / JSON.`
+      };
+    }
+
+    // Lightly enrich missing Forever IDs for top #1/#2 items from item-cache / Wowhead DB
+    const cache = readItemCache();
+    let idHits = 0;
+    const missingForEnrich = [];
+    for (const [slotId, entry] of Object.entries(slots)) {
+      for (const cand of (entry.candidates || []).slice(0, 2)) {
+        if (cand.id) {
+          idHits++;
+          const cached = cache.items[String(cand.id)];
+          if (cached && cached.name) {
+            cand.ilvl = cached.ilvl || null;
+            cand.quality = cached.quality ?? null;
+            cand.stats = Array.isArray(cached.stats) ? cached.stats.slice(0, 5).join(" · ") : "";
+          }
+        } else if (missingForEnrich.length < 18) {
+          missingForEnrich.push({ slotId, cand });
+        }
+      }
+    }
+    if (missingForEnrich.length > 0 && opts.resolveIds !== false) {
+      let cur = 0;
+      async function worker() {
+        while (cur < missingForEnrich.length) {
+          const item = missingForEnrich[cur++];
+          const key = item.cand.name.toLowerCase().replace(/[^a-z0-9']+/g, " ").trim();
+          const cachedId = cache.nameToId && cache.nameToId[key];
+          const foundId = cachedId || await searchForeverItemIdByName(item.cand.name, cache);
+          if (foundId) {
+            item.cand.id = foundId;
+            idHits++;
+            const check = await resolveSingleItem(foundId, "", cache, false);
+            if (check && check.name) {
+              item.cand.ilvl = check.ilvl || null;
+              item.cand.quality = check.quality ?? null;
+              item.cand.stats = Array.isArray(check.stats) ? check.stats.slice(0, 5).join(" · ") : "";
+            }
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, missingForEnrich.length) }, () => worker()));
+      writeItemCache(cache);
+    }
+
+    const contentHash = hashBisSlots(slots);
+    const remoteStamp = [extracted.remoteDate || "", extracted.engineHash || "", contentHash].filter(Boolean).join("|");
+
+    return {
+      ok: true,
+      provider,
+      url: extracted.finalUrl || url,
+      title: extracted.title || "",
+      phase: (provider === "mythicsim" && extracted.preRaidOnly) ? "preraid" : phase,
+      preRaidOnly: !!extracted.preRaidOnly,
+      slotCount,
+      idHits,
+      remoteDate: extracted.remoteDate || "",
+      engineHash: extracted.engineHash || "",
+      contentHash,
+      remoteStamp,
+      fetchedAt: Date.now(),
+      slots
+    };
+  } catch (err) {
+    return { ok: false, provider, url, error: err.message || String(err) };
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (win && !win.isDestroyed()) {
+      try { win.destroy(); } catch (_) {}
+    }
+  }
+}
+
+async function checkTrackedBisSources(sourcesList) {
+  const list = Array.isArray(sourcesList) ? sourcesList.slice(0, 6) : [];
+  const results = [];
+  for (const src of list) {
+    if (!src || !src.url || !/^https?:\/\//i.test(src.url)) continue;
+    const provider = detectBisProvider(src.url, src.provider);
+    if (provider === "mythicsim") {
+      const stampRes = await checkMythicSimBisStamp().catch(e => ({ ok: false, error: e.message || String(e), url: src.url }));
+      const prevStamp = String(src.remoteStamp || "");
+      const hasUpdate = !!(stampRes.ok && prevStamp && stampRes.stamp && !prevStamp.startsWith(stampRes.stamp));
+      results.push({
+        id: src.id || src.url,
+        name: src.name || "MythicSim BiS",
+        provider,
+        url: src.url,
+        ok: !!stampRes.ok,
+        hasUpdate,
+        latestStamp: stampRes.stamp || "",
+        latestLabel: stampRes.latestLabel || stampRes.stamp || "",
+        error: stampRes.error || ""
+      });
+    } else {
+      // Lightweight date/title check for Zockify / Mobalytics / Custom URLs
+      try {
+        const res = await fetchSourceResilient([src.url], (html, text) => {
+          const { bestIso, bestPretty } = extractBestDateFromContent(html, text, []);
+          const snippetHash = crypto.createHash("sha1").update(String(text || "").slice(0, 6000).replace(/\s+/g, " ")).digest("hex").slice(0, 10);
+          return {
+            latestDate: bestIso || "",
+            latestLabel: bestPretty ? `Updated ${bestPretty}` : `Page Checked`,
+            stamp: `${bestIso || "nodate"}|${snippetHash}`
+          };
+        });
+        const prevDate = String(src.remoteDate || "");
+        const prevStamp = String(src.remoteCheckStamp || "");
+        const hasUpdate = !!(res.ok && (
+          (res.latestDate && prevDate && res.latestDate > prevDate) ||
+          (!res.latestDate && prevStamp && res.stamp !== prevStamp)
+        ));
+        results.push({
+          id: src.id || src.url,
+          name: src.name || provider,
+          provider,
+          url: src.url,
+          ok: !!res.ok,
+          hasUpdate,
+          latestDate: res.latestDate || "",
+          latestStamp: res.stamp || "",
+          latestLabel: res.latestLabel || "",
+          error: res.ok ? "" : (res.error || "Unreachable")
+        });
+      } catch (err) {
+        results.push({
+          id: src.id || src.url,
+          name: src.name || provider,
+          provider,
+          url: src.url,
+          ok: false,
+          hasUpdate: false,
+          error: err.message || String(err)
+        });
+      }
+    }
+  }
+  return { ok: true, results, checkedAt: Date.now() };
+}
+
 async function checkAllUpdates(opts = {}) {
   const wowDir = (opts && opts.wowDir) || "";
-  const [hotfixes, bis] = await Promise.all([
+  const trackedSources = (opts && Array.isArray(opts.trackedSources)) ? opts.trackedSources : [];
+  const [hotfixes, bis, trackedBis] = await Promise.all([
     checkLatestRaidHotfixes().catch(e => ({ ok: false, error: e.message || String(e), sources: [] })),
-    checkMythicSimBisStamp().catch(e => ({ ok: false, error: e.message || String(e), url: "https://mythicsim.com/wow-forever/bis" }))
+    checkMythicSimBisStamp().catch(e => ({ ok: false, error: e.message || String(e), url: "https://mythicsim.com/wow-forever/bis" })),
+    trackedSources.length
+      ? checkTrackedBisSources(trackedSources).catch(() => ({ ok: false, results: [] }))
+      : Promise.resolve({ ok: true, results: [] })
   ]);
   const addon = getCompanionAddonStatus(wowDir);
   const cache = getItemCacheInfo();
@@ -1271,6 +1898,7 @@ async function checkAllUpdates(opts = {}) {
     checkedAt: Date.now(),
     hotfixes,
     bis,
+    trackedBis: (trackedBis && trackedBis.results) || [],
     addon,
     cache
   };
@@ -1734,6 +2362,9 @@ function findPatchRoot(dir) {
     fs.existsSync(path.join(d, "renderer", "raid-hub.js")) ||
     fs.existsSync(path.join(d, "renderer", "raid-guides.json")) ||
     fs.existsSync(path.join(d, "renderer", "updates-hub.js")) ||
+    fs.existsSync(path.join(d, "renderer", "gear-lists.js")) ||
+    fs.existsSync(path.join(d, "renderer", "gear-planner.js")) ||
+    fs.existsSync(path.join(d, "renderer", "gear-planner.css")) ||
     fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync.lua")) ||
     fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync.toc")) ||
     fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync_Ext.lua"));
@@ -1875,6 +2506,10 @@ ipcMain.handle("raid:reset-guides", () => {
   return loadRaidGuidesData();
 });
 ipcMain.handle("raid:check-hotfixes", () => checkLatestRaidHotfixes());
+
+// Multi-Source BiS Fetcher & Watcher IPC (v1.18.0)
+ipcMain.handle("bis:fetch-source", (_e, opts) => fetchBisSourceData(opts || {}));
+ipcMain.handle("bis:check-sources", (_e, sources) => checkTrackedBisSources(sources || []));
 
 ipcMain.handle("items:enrich-recipes", async (_e, recipes) => {
   const cache = readItemCache();

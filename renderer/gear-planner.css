@@ -1,0 +1,95 @@
+/* ==============================================================================
+   Unified Gear Planner Shell (v1.18.0)
+   Consolidates Endgame BiS, Pre-BiS & Route, Leveling & Auto-Sim under 1 tab!
+   ============================================================================== */
+
+.gp-hidden-legacy {
+  display: none !important;
+}
+
+.gp-header-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(24, 32, 54, 0.96), rgba(14, 18, 30, 0.96));
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.gp-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.gp-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.gp-subtabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: #0a0d15;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.gp-subtab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+.gp-subtab:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
+.gp-subtab.active.bis { background: var(--gold-bg); color: var(--gold); box-shadow: inset 0 0 0 1px rgba(245, 196, 81, 0.45); }
+.gp-subtab.active.route { background: var(--accent-bg); color: #7dd3fc; box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45); }
+.gp-subtab.active.leveling { background: var(--green-bg); color: var(--green); box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.45); }
+.gp-subtab.active.sim { background: var(--shadow-bg); color: var(--shadow); box-shadow: inset 0 0 0 1px rgba(192, 132, 252, 0.45); }
+
+.gp-pane { display: none; }
+.gp-pane.active { display: block; }
+
+/* Hosted legacy #panel-route strips double outer padding & always fills pane */
+#gp-pane-route #panel-route {
+  display: block !important;
+  overflow: visible !important;
+  padding: 0 !important;
+  background: none !important;
+  flex: none !important;
+}
+#gp-pane-route #panel-route > .panel-inner {
+  max-width: none;
+  margin: 0;
+}
+
+/* Auto-Sim Launchpad Card */
+.gp-sim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.gp-sim-card {
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gp-sim-card h3 { margin: 0; font-size: 13.5px; color: #fff; }
+.gp-sim-card p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.48; }
