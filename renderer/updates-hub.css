@@ -1,5 +1,5 @@
 /* ==============================================================================
-   Unified Launch Update Center, Startup Popup & Native Fallback Tooltips (v1.17.0)
+   Unified Launch Update Center, Startup Popup, Fallback Tooltips & Raid Guide Steps (v1.17.1)
    ============================================================================== */
 
 .status-link.updates-btn {
@@ -166,4 +166,91 @@
   display: flex;
   justify-content: space-between;
   gap: 10px;
+}
+
+/* Patchless Raid Guide Updater — 1-2-3 Guided Workflow (v1.17.1) */
+.rgm-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .rgm-steps-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.rgm-step-card {
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+.rgm-step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rgm-step-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--shadow-bg);
+  color: var(--shadow);
+  border: 1px solid rgba(192, 132, 252, 0.45);
+  white-space: nowrap;
+}
+.rgm-step-badge.gold {
+  background: var(--gold-bg);
+  color: var(--gold);
+  border-color: rgba(245, 196, 81, 0.45);
+}
+.rgm-step-badge.green {
+  background: var(--green-bg);
+  color: var(--green);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+.rgm-step-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+}
+.rgm-step-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+  flex: 1;
+}
+.rgm-step-desc code {
+  background: #151a28;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: var(--gold);
+}
+.rgm-json-status {
+  margin-top: 4px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  font-size: 11.3px;
+  color: var(--muted);
+}
+.rgm-json-status.ok {
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #6ee7b7;
+  background: rgba(52, 211, 153, 0.08);
+}
+.rgm-json-status.warn {
+  border-color: rgba(245, 196, 81, 0.5);
+  color: #fde68a;
+  background: rgba(245, 196, 81, 0.08);
+}
+#raidGuidesModal button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

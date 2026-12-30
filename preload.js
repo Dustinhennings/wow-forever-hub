@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("wowHub", {
   getCachedItem: (itemId, enchantId = "", fetchIfMissing = true) => ipcRenderer.invoke("items:get-cached", itemId, enchantId, fetchIfMissing !== false),
   getItemCacheInfo: () => ipcRenderer.invoke("items:get-cache-info"),
   invalidateItemCache: (reason, hotfixDate) => ipcRenderer.invoke("items:invalidate-stale", reason, hotfixDate),
+  refreshAllCachedItems: (opts) => ipcRenderer.invoke("items:refresh-cache-all", opts || {}),
   learnEnchants: (enchMap) => ipcRenderer.invoke("items:learn-enchants", enchMap),
   clearItemCache: () => ipcRenderer.invoke("items:clear-cache"),
   enrichRouteItems: (items) => ipcRenderer.invoke("items:enrich-route", items),

@@ -16,7 +16,7 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.17.0";
+const APP_VERSION = "1.17.1";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -306,6 +306,106 @@ function invalidateItemCacheEntries(reason = "Manual refresh", hotfixDate = "") 
   return { ok: true, info: getItemCacheInfo() };
 }
 
+async function refreshAllCachedItems(opts = {}) {
+  const forceAll = !!(opts && opts.forceAll);
+  const pruneDays = (opts && typeof opts.pruneOlderThanDays === "number")
+    ? opts.pruneOlderThanDays
+    : 7;
+  const pruneCutoffMs = pruneDays > 0 ? (Date.now() - pruneDays * 86400 * 1000) : 0;
+  const protectedSet = new Set(
+    ((opts && Array.isArray(opts.protectedIds)) ? opts.protectedIds : [])
+      .map(id => String(parseInt(id, 10)))
+      .filter(s => s && s !== "NaN")
+  );
+
+  const cache = readItemCache();
+  if (!cache.meta) cache.meta = { lastHotfixDate: "", lastInvalidatedAt: 0, lastReason: "" };
+
+  let pruned = 0;
+  const toFetchIds = [];
+  const allKeys = Object.keys(cache.items || {});
+  const nowMs = Date.now();
+
+  for (const idKey of allKeys) {
+    const entry = cache.items[idKey];
+    const isProtected = protectedSet.has(idKey);
+    const fetchedAt = Number(entry && entry.fetchedAt) || 0;
+    const missingName = !(entry && entry.name);
+
+    // Prune unreferenced entries that are old (> pruneDays) or invalid
+    if (!isProtected && (missingName || (pruneCutoffMs > 0 && (!fetchedAt || fetchedAt < pruneCutoffMs)))) {
+      delete cache.items[idKey];
+      pruned++;
+      continue;
+    }
+
+    const isStale = isCacheEntryStale(entry, cache.meta, nowMs);
+    if (forceAll || isStale || !(entry && Array.isArray(entry.tooltipLines) && entry.tooltipLines.length > 0)) {
+      const idNum = parseInt(idKey, 10);
+      if (idNum && !isNaN(idNum)) {
+        toFetchIds.push({ id: idNum, idKey, isProtected });
+      } else if (!isProtected) {
+        delete cache.items[idKey];
+        pruned++;
+      }
+    }
+  }
+
+  let refreshed = 0;
+  let failed = 0;
+  const CONCURRENCY = 6;
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < toFetchIds.length) {
+      const task = toFetchIds[cursor++];
+      const prevTs = Number((cache.items[task.idKey] && cache.items[task.idKey].fetchedAt) || 0);
+      const resolved = await resolveSingleItem(task.id, "", cache, true);
+      const newTs = Number((cache.items[task.idKey] && cache.items[task.idKey].fetchedAt) || 0);
+      if (resolved && resolved.name && newTs > prevTs) {
+        refreshed++;
+      } else if (!task.isProtected && !(resolved && resolved.name)) {
+        // Dead/removed unreferenced item ID — drop it cleanly
+        delete cache.items[task.idKey];
+        pruned++;
+      } else if (newTs > 0 && newTs === prevTs) {
+        failed++;
+      } else {
+        failed++;
+      }
+    }
+  }
+
+  if (toFetchIds.length > 0) {
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, toFetchIds.length) }, () => worker()));
+  }
+
+  // Clear stale invalidation marker once everything remaining is freshly resolved
+  const remaining = Object.values(cache.items || {});
+  const invAt = Number(cache.meta.lastInvalidatedAt || 0);
+  if (failed === 0 && invAt > 0) {
+    const anyBelowInv = remaining.some(e => (Number(e && e.fetchedAt) || 0) < invAt);
+    if (!anyBelowInv) {
+      cache.meta.lastInvalidatedAt = 0;
+    }
+  }
+
+  const parts = [];
+  if (refreshed > 0) parts.push(`Refreshed ${refreshed}`);
+  if (pruned > 0) parts.push(`Pruned ${pruned} unused`);
+  if (failed > 0) parts.push(`${failed} failed`);
+  cache.meta.lastReason = parts.length ? parts.join(" · ") : "Cache verified current";
+
+  writeItemCache(cache);
+  return {
+    ok: true,
+    refreshed,
+    pruned,
+    failed,
+    info: getItemCacheInfo()
+  };
+}
+
 // ==============================================================================
 // Live Wowhead Forever Tooltip Resolver (dataEnv=16&locale=0) + Chromium Fetch
 // ==============================================================================
@@ -354,13 +454,38 @@ function fetchJsonUrl(urlStr, timeoutMs = 8000) {
 }
 
 function decodeHtmlEntities(str) {
+  const NAMED = {
+    nbsp: " ",
+    quot: '"',
+    apos: "'",
+    lt: "<",
+    gt: ">",
+    ndash: "–",
+    mdash: "—",
+    rsquo: "’",
+    lsquo: "‘",
+    rdquo: "”",
+    ldquo: "“",
+    hellip: "…",
+    times: "×",
+    minus: "−",
+    middot: "·"
+  };
   return String(str || "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#0?39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">");
+    .replace(/&amp;(#x?[0-9a-f]+;|[a-z]+;)/gi, "&$1")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return (!isNaN(code) && code >= 0 && code <= 0x10ffff) ? String.fromCodePoint(code) : _m;
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return (!isNaN(code) && code >= 0 && code <= 0x10ffff) ? String.fromCodePoint(code) : _m;
+    })
+    .replace(/&([a-z]+);/gi, (m, name) => {
+      const k = name.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(NAMED, k) ? NAMED[k] : m;
+    })
+    .replace(/&amp;/gi, "&");
 }
 
 function parseWowheadTooltipHtml(html, expectedItemName) {
@@ -913,27 +1038,46 @@ function extractBestDateFromContent(html, text, links = []) {
   return { bestIso, bestPretty };
 }
 
-function extractHotfixDigest(lines, maxItems = 4) {
-  const out = [];
-  const skipRe = /^(patch notes|changes|talents|builds|spells|legacy|professions|races|dungeons|raids|items|sets|quests|bis|transmog|map|guides|addon|menu|search|sign in|log in|latest update|read this update|all patch notes|cookie|privacy|copyright|©)/i;
+function extractHotfixDigest(lines, maxItems = 5) {
+  const skipRe = /^(patch notes|changes|talents|builds|spells|legacy|professions|races|dungeons|raids|items|sets|quests|bis|transmog|map|guides|addon|menu|search|sign in|log in|latest update|read this update|all patch notes|cookie|privacy|copyright|©|found in the game)/i;
   const dateHeaderRe = /^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s*202\d/i;
+  const stubHeaderRe = /^changed\s+(weapons|armor|consumables|spells|items|quests|dungeons|raids|classes|talents|professions|other items|mounts|pets|zones|npcs)\b/i;
+  const clientNoiseRe = /(\bprefer tcp\b|\budp connections\b|\bnetwork option\b|\blogin screen\b|\bbattle\.net app\b|\bpatcher\b|\bclient adds the text\b)/i;
+  const gameplayRe = /(\b(raid|boss|barrow|hyjal|onyxia|health|damage|melee|healing|cooldown|spell|weapon|armor|trinket|mace|staff|potion|elixir|flask|nerf|buff|reduced|increased|fixed|hotfix|tooltip|enrage|drop|loot|talent|pet|epic|item level)\b|\d+%|→|−)/i;
 
   let startIdx = 0;
   for (let i = 0; i < Math.min(lines.length, 160); i++) {
-    if (/^(latest update|hotfix|december\s+\d+|january\s+\d+)/i.test(lines[i])) {
+    const clean = decodeHtmlEntities(lines[i]).trim();
+    if (/^(latest update|hotfix|december\s+\d+|january\s+\d+|february\s+\d+|march\s+\d+)/i.test(clean)) {
       startIdx = i;
       break;
     }
   }
-  for (let i = startIdx; i < Math.min(lines.length, startIdx + 45); i++) {
-    const ln = lines[i];
-    if (ln.length < 22 || ln.length > 220) continue;
+
+  const prioritized = [];
+  const fallback = [];
+  const seen = new Set();
+
+  for (let i = startIdx; i < Math.min(lines.length, startIdx + 90); i++) {
+    const ln = decodeHtmlEntities(lines[i]).replace(/\s+/g, " ").trim();
+    if (ln.length < 24 || ln.length > 220) continue;
     if (skipRe.test(ln) || dateHeaderRe.test(ln)) continue;
-    if (/^(hotfix|build\s+1\.60)/i.test(ln)) continue;
-    if (!out.includes(ln)) out.push(ln);
-    if (out.length >= maxItems) break;
+    if (/^(hotfix|build\s+1\.60|ptr build)/i.test(ln)) continue;
+    if (stubHeaderRe.test(ln) && ln.length < 60 && !/\d|%|→/.test(ln)) continue;
+    if (clientNoiseRe.test(ln)) continue;
+    const key = ln.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    if (gameplayRe.test(ln)) {
+      prioritized.push(ln);
+    } else {
+      fallback.push(ln);
+    }
+    if (prioritized.length >= maxItems) break;
   }
-  return out;
+
+  return prioritized.length > 0 ? prioritized.slice(0, maxItems) : fallback.slice(0, maxItems);
 }
 
 async function fetchSourceResilient(urls, validatorFn) {
@@ -1693,6 +1837,7 @@ ipcMain.handle("items:resolve-batch", (_e, entries, forceRefresh) => resolveItem
 ipcMain.handle("items:get-cached", (_e, itemId, enchantId, fetchIfMissing) => getCachedItemEntry(itemId, enchantId, fetchIfMissing !== false));
 ipcMain.handle("items:get-cache-info", () => getItemCacheInfo());
 ipcMain.handle("items:invalidate-stale", (_e, reason, hotfixDate) => invalidateItemCacheEntries(reason, hotfixDate));
+ipcMain.handle("items:refresh-cache-all", (_e, opts) => refreshAllCachedItems(opts || {}));
 ipcMain.handle("items:learn-enchants", (_e, enchMap) => {
   if (!enchMap || typeof enchMap !== "object") return { ok: false, count: 0 };
   const cache = readItemCache();

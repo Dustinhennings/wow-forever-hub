@@ -1,5 +1,5 @@
 // ==============================================================================
-// Modular Raid Prep Hub (v1.17.0)
+// Modular Raid Prep Hub (v1.17.1)
 // • Externalizes raid boss guides into renderer/raid-guides.json + custom overrides
 // • Upgraded multi-source Hotfix Watcher (ForeverChanges + Blizzard #24315281)
 // • Surfaces Hotfix Digest headlines & per-source diagnostics inside modal
@@ -457,6 +457,122 @@
     }
   };
 
+  function decodeEntitiesSafe(s) {
+    return String(s == null ? "" : s)
+      .replace(/&amp;(#x?[0-9a-f]+;|[a-z]+;)/gi, "&$1")
+      .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+        const c = parseInt(hex, 16);
+        return (!isNaN(c) && c >= 0 && c <= 0x10ffff) ? String.fromCodePoint(c) : _m;
+      })
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const c = parseInt(dec, 10);
+        return (!isNaN(c) && c >= 0 && c <= 0x10ffff) ? String.fromCodePoint(c) : _m;
+      })
+      .replace(/&apos;/gi, "'")
+      .replace(/&quot;/gi, '"')
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&ndash;/gi, "–")
+      .replace(/&mdash;/gi, "—")
+      .replace(/&rsquo;|&lsquo;/gi, "'")
+      .replace(/&rdquo;|&ldquo;/gi, '"')
+      .replace(/&amp;/gi, "&");
+  }
+
+  function updateRgmJsonValidationUI() {
+    const ta = document.getElementById("rgmJsonInput");
+    const statusEl = document.getElementById("rgmJsonStatusLine");
+    const saveBtn = document.querySelector('#raidGuidesModal button[onclick*="saveRaidGuidesFromModal"]');
+    if (!ta) return;
+
+    const raw = (ta.value || "").trim();
+    const parsed = raw ? extractRaidGuidesJson(raw, pendingGuideCodeBlocks) : null;
+
+    if (parsed) {
+      const bCnt = (parsed.raids.barrow.bosses || []).length;
+      const hCnt = (parsed.raids.hyjal.bosses || []).length;
+      const oCnt = (parsed.raids.onyxia.bosses || []).length;
+      if (statusEl) {
+        statusEl.className = "rgm-json-status ok";
+        statusEl.textContent = `✓ Ready to save (${parsed.hotfixDate || "updated"} · ${bCnt} Barrow, ${hCnt} Hyjal, ${oCnt} Onyxia entries)`;
+      }
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.title = "Save and apply these updated boss guides live (no restart needed)";
+      }
+    } else {
+      if (statusEl) {
+        statusEl.className = raw ? "rgm-json-status warn" : "rgm-json-status";
+        statusEl.textContent = raw
+          ? "⚠ JSON not recognized yet — make sure it includes raids.barrow, raids.hyjal & raids.onyxia."
+          : "Paste or capture a wowhub-raid-guides JSON block in Step 2 to enable Save & Apply Live.";
+      }
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.title = "Complete Step 1 & Step 2 first so valid JSON is loaded in the box";
+      }
+    }
+  }
+
+  function enhanceRaidGuidesModalUi() {
+    const modal = document.getElementById("raidGuidesModal");
+    if (!modal || modal.dataset.v1171Enhanced === "1") return;
+    modal.dataset.v1171Enhanced = "1";
+
+    const body = modal.querySelector(".modal-body");
+    const banner = document.getElementById("rgmStatusBanner");
+    const ta = document.getElementById("rgmJsonInput");
+    if (!body || !ta) return;
+
+    // Replace the ambiguous flat 3-button row with a clear 1 → 2 → 3 workflow
+    const oldBtnRow = modal.querySelector('button[onclick*="askGeminiForRaidGuideUpdate"]')?.parentElement;
+    if (oldBtnRow && oldBtnRow.parentNode === body) {
+      const stepsWrap = document.createElement("div");
+      stepsWrap.className = "rgm-steps-grid";
+      stepsWrap.innerHTML = `
+        <div class="rgm-step-card">
+          <div class="rgm-step-head">
+            <span class="rgm-step-badge">STEP 1</span>
+            <span class="rgm-step-title">Ask Gemini for JSON</span>
+          </div>
+          <div class="rgm-step-desc">Closes this popup and loads a prompt in the Gemini drawer. Press <strong>Enter</strong> and wait for the reply to finish.</div>
+          <button type="button" class="bar-btn purple" onclick="askGeminiForRaidGuideUpdate()">✨ Ask Gemini for Updated Guides JSON</button>
+        </div>
+        <div class="rgm-step-card">
+          <div class="rgm-step-head">
+            <span class="rgm-step-badge gold">STEP 2</span>
+            <span class="rgm-step-title">Capture Reply</span>
+          </div>
+          <div class="rgm-step-desc">Reopen this window once Gemini finishes, then pull its <code>wowhub-raid-guides</code> JSON straight into the box below.</div>
+          <button type="button" class="bar-btn gold" onclick="captureRaidGuidesFromGemini()">📥 Capture from Gemini</button>
+        </div>
+        <div class="rgm-step-card">
+          <div class="rgm-step-head">
+            <span class="rgm-step-badge green">STEP 3</span>
+            <span class="rgm-step-title">Save &amp; Apply Live</span>
+          </div>
+          <div class="rgm-step-desc">Click <strong>💾 Save &amp; Apply Live</strong> below. Saves to <code>raid-guides-custom.json</code> without losing kill checks or notes.</div>
+          <button type="button" class="mini-btn accent" onclick="checkRaidHotfixesUI(false)" title="Only checks Blizzard &amp; ForeverChanges for a newer date — does not fill the JSON box">↻ Re-Check Dates Only</button>
+        </div>
+      `;
+      body.replaceChild(stepsWrap, oldBtnRow);
+    }
+
+    // Add live JSON status chip right below the textarea
+    if (!document.getElementById("rgmJsonStatusLine") && ta.parentElement) {
+      const statusDiv = document.createElement("div");
+      statusDiv.id = "rgmJsonStatusLine";
+      statusDiv.className = "rgm-json-status";
+      statusDiv.textContent = "Paste or capture a wowhub-raid-guides JSON block in Step 2 to enable Save & Apply Live.";
+      ta.parentElement.appendChild(statusDiv);
+    }
+
+    ta.addEventListener("input", updateRgmJsonValidationUI);
+    // Keep banner tidy before steps
+    if (banner && banner.nextSibling) {
+      // already placed at top
+    }
+  }
+
   function renderRaidGuidesModalStatus() {
     const banner = document.getElementById("rgmStatusBanner");
     if (!banner) return;
@@ -471,7 +587,7 @@
           ).join("")}</div>`
         : "";
       const digestHtml = Array.isArray(lastHotfixCheck.digest) && lastHotfixCheck.digest.length
-        ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:11.5px;color:#cbd5e1;line-height:1.45;">${lastHotfixCheck.digest.map(d => `<li>${esc(d)}</li>`).join("")}</ul>`
+        ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:11.5px;color:#cbd5e1;line-height:1.45;">${lastHotfixCheck.digest.map(d => `<li>${esc(decodeEntitiesSafe(d))}</li>`).join("")}</ul>`
         : "";
       if (lastHotfixCheck.hasUpdate) {
         const safeUrl = /^https?:\/\//i.test(lastHotfixCheck.latestUrl || "") ? lastHotfixCheck.latestUrl : "https://foreverchanges.pro/patch-notes";
@@ -490,9 +606,11 @@
   }
 
   window.openRaidGuidesModal = function () {
+    enhanceRaidGuidesModalUi();
     renderRaidGuidesModalStatus();
     const ta = document.getElementById("rgmJsonInput");
     if (ta) ta.value = "";
+    updateRgmJsonValidationUI();
     if (typeof openModal === "function") openModal("raidGuidesModal");
   };
 
@@ -564,8 +682,9 @@
     if (ta) {
       ta.value = parsed ? JSON.stringify(parsed, null, 2) : (res.rawText || "");
     }
+    updateRgmJsonValidationUI();
     if (typeof showToast === "function") {
-      showToast(parsed ? "✅ Captured valid wowhub-raid-guides JSON from Gemini — click Save & Apply!" : "Captured Gemini text — verify valid JSON before saving.");
+      showToast(parsed ? "✅ Captured valid wowhub-raid-guides JSON from Gemini — click Step 3: Save & Apply Live!" : "Captured Gemini text — verify valid JSON before saving.");
     }
   };
 

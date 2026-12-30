@@ -1,5 +1,5 @@
 // ==============================================================================
-// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.17.0)
+// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.17.1)
 // • Auto-checks 3 tracks ~2.5s after launch: Hotfixes, MythicSim BiS, Addon
 // • Shows top-bar 🔔 Updates pill + Startup Update Popup when undismissed news lands
 // • Respects "Dismiss until newer" persisted in save.json (dismissedUpdates)
@@ -20,6 +20,81 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function decodeEntitiesSafe(s) {
+    return String(s == null ? "" : s)
+      .replace(/&amp;(#x?[0-9a-f]+;|[a-z]+;)/gi, "&$1")
+      .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+        const c = parseInt(hex, 16);
+        return (!isNaN(c) && c >= 0 && c <= 0x10ffff) ? String.fromCodePoint(c) : _m;
+      })
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const c = parseInt(dec, 10);
+        return (!isNaN(c) && c >= 0 && c <= 0x10ffff) ? String.fromCodePoint(c) : _m;
+      })
+      .replace(/&apos;/gi, "'")
+      .replace(/&quot;/gi, '"')
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&ndash;/gi, "–")
+      .replace(/&mdash;/gi, "—")
+      .replace(/&rsquo;|&lsquo;/gi, "'")
+      .replace(/&rdquo;|&ldquo;/gi, '"')
+      .replace(/&amp;/gi, "&");
+  }
+
+  function collectAllReferencedItemIds() {
+    const ids = new Set();
+    const addId = (val) => {
+      const n = parseInt(val, 10);
+      if (n && !isNaN(n) && n > 0) ids.add(n);
+    };
+    const scanCharObj = (charObj) => {
+      if (!charObj || typeof charObj !== "object") return;
+      if (charObj.loadouts && typeof charObj.loadouts === "object") {
+        Object.values(charObj.loadouts).forEach(map => {
+          if (!map || typeof map !== "object") return;
+          Object.values(map).forEach(it => { if (it && it.id) addId(it.id); });
+        });
+      }
+      (charObj.bagItems || []).forEach(b => addId(b && (b.id || b)));
+      (charObj.bankItems || []).forEach(b => addId(b && (b.id || b)));
+    };
+    const scanRoutesObj = (ur) => {
+      if (!ur || typeof ur !== "object") return;
+      ["holy", "shadow", "leveling"].forEach(k => {
+        const b = ur[k];
+        if (!b) return;
+        (b.steps || b.items || []).forEach(s => { if (s && (s.itemId || s.id)) addId(s.itemId || s.id); });
+      });
+    };
+    if (typeof state === "object" && state) {
+      scanCharObj(state.character);
+      scanRoutesObj(state.upgradeRoutes);
+      if (state.professions && state.professions.recipeIds) {
+        Object.values(state.professions.recipeIds).forEach(addId);
+      }
+      if (state.characters && typeof state.characters === "object") {
+        Object.values(state.characters).forEach(rec => {
+          if (!rec || typeof rec !== "object") return;
+          scanCharObj(rec.character);
+          scanRoutesObj(rec.upgradeRoutes);
+          if (rec.professions && rec.professions.recipeIds) {
+            Object.values(rec.professions.recipeIds).forEach(addId);
+          }
+        });
+      }
+      if (state.gearListsByChar && typeof state.gearListsByChar === "object") {
+        Object.values(state.gearListsByChar).forEach(bucket => {
+          if (!bucket || !Array.isArray(bucket.sets)) return;
+          bucket.sets.forEach(setObj => {
+            if (!setObj || !setObj.slots) return;
+            Object.values(setObj.slots).forEach(slot => { if (slot && slot.id) addId(slot.id); });
+          });
+        });
+      }
+    }
+    return [...ids];
   }
 
   function safeUrl(u, fallback) {
@@ -198,7 +273,7 @@
         ).join("")}</div>`
       : "";
     const hfDigest = Array.isArray(hf.digest) && hf.digest.length
-      ? `<ul class="uh-digest-list">${hf.digest.map(d => `<li>${escHtml(d)}</li>`).join("")}</ul>`
+      ? `<ul class="uh-digest-list">${hf.digest.map(d => `<li>${escHtml(decodeEntitiesSafe(d))}</li>`).join("")}</ul>`
       : "";
     const hfUrl = safeUrl(hf.latestUrl, "https://foreverchanges.pro/patch-notes");
 
@@ -281,7 +356,7 @@
           <span class="uh-card-title">🧰 Item Tooltip Cache (<code>dataEnv=16</code> · ${cache.ttlHours || 48}h TTL) <span class="tag ${staleCnt > 0 ? "holy" : "green"}">${cache.itemCount || 0} Cached · ${staleCnt} Stale</span></span>
           <div class="uh-card-actions">
             <button type="button" class="mini-btn accent" id="btnUcRefreshItems" onclick="refreshAllTrackedItemsUI(false)">↻ Refresh Items</button>
-            <button type="button" class="mini-btn gold" onclick="refreshAllTrackedItemsUI(true)">Force Re-Fetch All</button>
+            <button type="button" class="mini-btn gold" id="btnUcForceRefresh" onclick="refreshAllTrackedItemsUI(true)" title="Re-fetches every tracked item &amp; prunes unused cache entries older than 7 days">Force Re-Fetch All</button>
           </div>
         </div>
         <div class="uh-card-sub">
@@ -297,30 +372,65 @@
   window.refreshAllTrackedItemsAfterHotfix = async function (hotfixDate) {
     try {
       if (typeof showToast === "function") {
-        showToast(`🔄 New hotfix (${hotfixDate}) — refreshing item tooltips in background...`);
+        showToast(`🔄 New hotfix (${hotfixDate}) — refreshing item tooltips & pruning old cache...`);
+      }
+      const protectedIds = collectAllReferencedItemIds();
+      if (window.wowHub && typeof window.wowHub.refreshAllCachedItems === "function") {
+        const res = await window.wowHub.refreshAllCachedItems({
+          forceAll: false,
+          pruneOlderThanDays: 7,
+          protectedIds
+        });
+        if (latestBundle && res && res.info && res.info.ok) {
+          latestBundle.cache = res.info;
+          renderUpdateCenterModal(latestBundle);
+        }
       }
       if (typeof resolveAllCharacterItems === "function") {
-        await resolveAllCharacterItems(true, true);
+        await resolveAllCharacterItems(true, false);
       }
       if (typeof window.glRefreshTooltipsFromCache === "function") {
-        await window.glRefreshTooltipsFromCache(true);
+        await window.glRefreshTooltipsFromCache(false);
       }
     } catch (_) {}
   };
 
   window.refreshAllTrackedItemsUI = async function (forceAll = false) {
     const btn = document.getElementById("btnUcRefreshItems");
-    if (btn) { btn.disabled = true; btn.textContent = "⏳ Refreshing..."; }
+    const forceBtn = document.getElementById("btnUcForceRefresh");
+    if (btn) { btn.disabled = true; btn.textContent = forceAll ? "⏳ Re-Fetching..." : "⏳ Refreshing..."; }
+    if (forceBtn) { forceBtn.disabled = true; }
     try {
-      if (forceAll && window.wowHub && typeof window.wowHub.invalidateItemCache === "function") {
+      const protectedIds = collectAllReferencedItemIds();
+      let summaryMsg = "✅ Refreshed item tooltips against live Forever DB!";
+      if (window.wowHub && typeof window.wowHub.refreshAllCachedItems === "function") {
+        const res = await window.wowHub.refreshAllCachedItems({
+          forceAll: !!forceAll,
+          pruneOlderThanDays: 7,
+          protectedIds
+        });
+        if (res && res.ok) {
+          const bits = [`Refreshed ${res.refreshed || 0}`];
+          if (res.pruned > 0) bits.push(`pruned ${res.pruned} unused (>7d)`);
+          if (res.failed > 0) bits.push(`${res.failed} unreachable`);
+          summaryMsg = `✅ Item cache updated: ${bits.join(", ")}!`;
+          if (latestBundle && res.info && res.info.ok) {
+            latestBundle.cache = res.info;
+            renderUpdateCenterModal(latestBundle);
+          }
+        }
+      } else if (forceAll && window.wowHub && typeof window.wowHub.invalidateItemCache === "function") {
         await window.wowHub.invalidateItemCache("Manual force refresh");
       }
+
+      // Sync UI paperdoll & active Gear List cleanly from the fresh local cache
       if (typeof resolveAllCharacterItems === "function") {
-        await resolveAllCharacterItems(false, !!forceAll);
+        await resolveAllCharacterItems(true, false);
       }
       if (typeof window.glRefreshTooltipsFromCache === "function") {
-        await window.glRefreshTooltipsFromCache(!!forceAll);
+        await window.glRefreshTooltipsFromCache(false);
       }
+
       if (window.wowHub && typeof window.wowHub.getItemCacheInfo === "function") {
         const info = await window.wowHub.getItemCacheInfo();
         if (latestBundle && info && info.ok) {
@@ -328,9 +438,10 @@
           renderUpdateCenterModal(latestBundle);
         }
       }
-      if (typeof showToast === "function") showToast("✅ Refreshed item tooltips against live Forever DB!");
+      if (typeof showToast === "function") showToast(summaryMsg);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "↻ Refresh Items"; }
+      if (forceBtn) { forceBtn.disabled = false; }
     }
   };
 
