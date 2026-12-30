@@ -1,5 +1,5 @@
 // ==============================================================================
-// Gear Lists & Multi-Source BiS Engine (v1.18.1)
+// Gear Lists & Multi-Source BiS Engine (v1.18.2)
 // • Heavy-hitter live sources: Wowhead, Icy Veins, wowtbc.gg, MythicSim, Zockify, Mobalytics
 // • Scraps stale pre-v1.18.1 hardcoded starter BiS presets (keeps user-made sets!)
 // • Pre-Raid Anti-Downgrade check: detects owned Raid BiS items, 2H OH coverage & higher iLvl
@@ -9,7 +9,7 @@
 // • Strictly uses HTML modals + setViewsSuspended(true/false) — zero native dialogs
 // ==============================================================================
 (function () {
-  const SOURCES_SCHEMA_VERSION = 2;
+  const SOURCES_SCHEMA_VERSION = 3;
 
   const SLOTS = [
     { id: "head", label: "Head", enchantable: true },
@@ -45,6 +45,8 @@
   let glLastDiffState = null;
   let glIsFetchingSourceId = "";
   let glIsPullingAll = false;
+  let glExpandAllAlts = false;
+  const glExpandedSlots = new Set();
 
   // Verified live WoW: Forever heavy-hitter BiS source templates (Dec 2026)
   function getDefaultSourcesForClass(classNameRaw) {
@@ -60,6 +62,9 @@
         { id: "src_ms_holy_pre", name: "MythicSim (Holy Pre-Raid)", shortName: "MythicSim Pre", provider: "mythicsim", specRole: "holy", phase: "preraid", url: "https://mythicsim.com/wow-forever/bis/holy-priest", specLabel: "Holy", notes: "Simmed pre-raid HPS baseline" },
         { id: "src_zk_holy", name: "Zockify (Holy BiS)", shortName: "Zockify T1", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/priest/holy/", specLabel: "Holy", notes: "Curated Raid & Pre-Raid Holy list w/ enchants" },
         { id: "src_mb_holy", name: "Mobalytics (Holy Pre-Raid)", shortName: "Mobalytics Pre", provider: "mobalytics", specRole: "holy", phase: "preraid", url: "https://mobalytics.gg/wow-forever/bis-lists/holy-priest", specLabel: "Holy", notes: "Creator Pre-Raid Holy Priest paperdoll" },
+        { id: "src_wf_holy", name: "wowforeverbislist (Holy T1)", shortName: "WFBiS T1", provider: "wowforeverbislist", specRole: "holy", phase: "raid", url: "https://wowforeverbislist.com/raidp1/priest/holy/", specLabel: "Holy", notes: "EP-scored Phase 1 Holy list w/ set bonus math (Dec 26)" },
+        { id: "src_cf_holy", name: "classicwowforever (Wowhead Alt Mirror)", shortName: "Wowhead Alts", provider: "classicwowforever", specRole: "holy", phase: "raid", url: "https://classicwowforever.com/bis-list/holy-priest/p1/", specLabel: "Holy", notes: "17 slots + 118 ranked #2–#6 alternatives mirroring Wowhead (Dec 23)" },
+        { id: "src_gs_bisstuff", name: "BIS Stuff (Google Sheet)", shortName: "BIS Stuff Sheet", provider: "gsheet", specRole: "holy", phase: "raid", url: "https://docs.google.com/spreadsheets/u/0/d/e/2PACX-1vQGmWHjGG-_jiP5A2N8IlPNx62m1PFtec8soOpLjfWQYSCkB1QwdYqXtD5AHsq0nWCrO5gZhbk0vPjq/pubhtml?pli=1#gid=1992366760", specLabel: "Holy", notes: "Community published Google Sheet (live CSV/HTML pull)" },
         // Shadow (Off-Spec)
         { id: "src_wh_shadow_raid", name: "Wowhead (Shadow T1)", shortName: "Wowhead T1", provider: "wowhead", specRole: "shadow", phase: "raid", url: "https://www.wowhead.com/forever/guide/classes/priest/shadow/bis-gear", specLabel: "Shadow", notes: "Wowhead Forever Shadow Phase 1 Raid BiS" },
         { id: "src_iv_shadow_raid", name: "Icy Veins (Shadow T1)", shortName: "Icy Veins T1", provider: "icyveins", specRole: "shadow", phase: "raid", url: "https://www.icy-veins.com/wow-forever/shadow-priest-ranged-dps-pve-gear-best-in-slot", specLabel: "Shadow", notes: "Full Raid Shadow BiS + alts & enchants" },
@@ -343,7 +348,9 @@
 
       const merged = freshDefaults.map(def => {
         const old = existingById.get(def.id) || existingByUrlPhase.get(`${def.url.toLowerCase()}|${def.phase || "raid"}`);
-        if (old && old.snapshot) {
+        const resetProviders = new Set(["icyveins", "wowtbc", "zockify", "wowhead", "mythicsim"]);
+        const keepOldSnap = old && old.snapshot && !((Number(bucket.sourcesVersion) || 0) < 3 && resetProviders.has(def.provider));
+        if (keepOldSnap) {
           return { ...def, snapshot: old.snapshot, lastFetchedAt: old.lastFetchedAt || 0, remoteCheckStamp: old.remoteCheckStamp || "", hasUpstreamUpdate: !!old.hasUpstreamUpdate };
         }
         return def;
@@ -823,7 +830,14 @@
               <button type="button" class="mini-btn danger" onclick="glCloseModals()">✕</button>
             </div>
             <div class="modal-body">
-              <div style="font-size:12px;color:var(--muted);">Built-in heavy hitters: <strong>Wowhead</strong>, <strong>Icy Veins</strong>, <strong>wowtbc.gg</strong>, <strong>MythicSim</strong>, <strong>Zockify</strong>, and <strong>Mobalytics</strong>. Add any extra guide URL below!</div>
+              <div style="font-size:12px;color:var(--muted);">Built-in sources: <strong>Wowhead</strong>, <strong>Icy Veins</strong>, <strong>wowtbc.gg</strong>, <strong>wowforeverbislist</strong>, <strong>classicwowforever</strong>, <strong>MythicSim</strong>, <strong>Zockify</strong>, <strong>Mobalytics</strong> &amp; published <strong>Google Sheets</strong>.</div>
+              <div class="gl-ref-box">
+                <div>
+                  <strong style="color:var(--gold);">📊 DoubleZug Holy Priest Theorycraft Sheet</strong>
+                  <div style="font-size:11px;color:var(--muted);margin-top:2px;">Stores WowSims links &amp; healing math (not a flat slot table). Reference weights: <code>+1 Heal = 1.00</code> · <code>1 MP5 = 2.08</code> · <code>1 Spirit = 1.53</code> · <code>1 Int = 0.84</code> · <code>1% Crit = 10.36</code></div>
+                </div>
+                <button type="button" class="mini-btn accent" onclick="openSite('https://docs.google.com/spreadsheets/d/19SaCaDQJzhMFL-nIW4ryzFwI53FmsnDvaxRfLbvM-CE/edit?usp=sharing')">Open Sheet ↗</button>
+              </div>
               <form onsubmit="glAddCustomSourceForm(event)" class="gl-add-source-box">
                 <div class="form-grid">
                   <div class="field">
@@ -1088,9 +1102,16 @@
               <span>— ${escHtml(st.betterOwned.reason)} (skipping Pre-Raid downgrade)</span>
             </div>`
           : "";
-        ladderHtml = betterBanner + `<div class="gl-cand-ladder">${entry.candidates.slice(0, 4).map((c, idx) =>
-          renderCandidatePillHtml(c, idx, owned, slot.id, isUpstream, entry.candidates.length > 1)
-        ).join("")}</div>`;
+        const altList = entry.candidates.slice(1, 6);
+        const isExpanded = glExpandAllAlts || glExpandedSlots.has(slot.id);
+        const primaryHtml = renderCandidatePillHtml(entry.candidates[0], 0, owned, slot.id, isUpstream, entry.candidates.length > 1);
+        const altsToggle = altList.length > 0
+          ? `<button type="button" class="gl-alts-toggle" onclick="event.stopPropagation(); glToggleSlotAlts('${slot.id}')">${isExpanded ? "▾ Hide" : "▸ Show"} ${altList.length} alt${altList.length === 1 ? "" : "s"}</button>`
+          : "";
+        const altsHtml = (altList.length > 0 && isExpanded)
+          ? altList.map((c, i) => renderCandidatePillHtml(c, i + 1, owned, slot.id, isUpstream, true)).join("")
+          : "";
+        ladderHtml = betterBanner + `<div class="gl-cand-ladder">${primaryHtml}${altsToggle}${altsHtml}</div>`;
         if (entry.notes) ladderHtml += `<div class="gl-note-line">💡 ${escHtml(entry.notes)}</div>`;
       }
 
@@ -1445,6 +1466,7 @@
                   <option value="all" ${glCategoryFilter === "all" ? "selected" : ""}>All Sources</option>
                   ${CATEGORIES.map(c => `<option value="${escHtml(c)}" ${glCategoryFilter === c ? "selected" : ""}>${escHtml(c)}</option>`).join("")}
                 </select>
+                <button type="button" class="mini-btn ${glExpandAllAlts ? "gold" : ""}" onclick="glToggleAllAlts()" title="Expand or collapse #2–#6 alternatives on every row">${glExpandAllAlts ? "▾ Hide Alts" : "▸ Show All Alts"}</button>
                 <input type="text" class="gl-search" value="${escHtml(glSearchText)}" placeholder="🔍 Search item, boss, enchant..." oninput="glSetSearch(this.value)" />
               </div>
             </div>
@@ -1470,6 +1492,8 @@
   window.glSetStatusFilter = f => { glStatusFilter = f || "all"; renderGearListsTab(); };
   window.glSetCategoryFilter = c => { glCategoryFilter = c || "all"; renderGearListsTab(); };
   window.glSetSearch = val => { glSearchText = val || ""; renderGearListsTab(); };
+  window.glToggleSlotAlts = slotId => { if (glExpandedSlots.has(slotId)) glExpandedSlots.delete(slotId); else glExpandedSlots.add(slotId); renderGearListsTab(); };
+  window.glToggleAllAlts = () => { glExpandAllAlts = !glExpandAllAlts; if (!glExpandAllAlts) glExpandedSlots.clear(); renderGearListsTab(); };
 
   window.glToggleManualObtained = (slotId, checked) => {
     const activeSet = getActiveCustomSet();
@@ -1708,7 +1732,7 @@
     const specRole = document.getElementById("glSrcRoleInput").value || "holy";
     const phase = document.getElementById("glSrcPhaseInput").value || "raid";
     if (!name || !url) return;
-    const provider = url.includes("wowhead.com") ? "wowhead" : url.includes("icy-veins.com") ? "icyveins" : url.includes("wowtbc.gg") ? "wowtbc" : url.includes("mythicsim.com") ? "mythicsim" : url.includes("zockify.com") ? "zockify" : url.includes("mobalytics.gg") ? "mobalytics" : "generic";
+    const provider = url.includes("docs.google.com/spreadsheets") ? "gsheet" : url.includes("wowforeverbislist.com") ? "wowforeverbislist" : url.includes("classicwowforever.com") ? "classicwowforever" : url.includes("wowhead.com") ? "wowhead" : url.includes("icy-veins.com") ? "icyveins" : url.includes("wowtbc.gg") ? "wowtbc" : url.includes("mythicsim.com") ? "mythicsim" : url.includes("zockify.com") ? "zockify" : url.includes("mobalytics.gg") ? "mobalytics" : "generic";
     getCharBucket().sources.push({ id: "src_cust_" + Date.now(), name, shortName: name.slice(0, 18), provider, specRole, phase, url, specLabel: "", notes: "Custom BiS source" });
     document.getElementById("glSrcNameInput").value = "";
     document.getElementById("glSrcUrlInput").value = "";

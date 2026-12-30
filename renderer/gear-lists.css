@@ -1,5 +1,5 @@
 /* ==============================================================================
-   Gear Lists & Multi-Source BiS Engine (v1.18.1)
+   Gear Lists & Multi-Source BiS Engine (v1.18.2)
    ============================================================================== */
 
 .gl-top-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
@@ -147,7 +147,7 @@
 .cat-rep { background: rgba(244, 114, 182, 0.14); color: #f9a8d4; border: 1px solid rgba(244, 114, 182, 0.35); }
 .cat-other { background: rgba(148, 163, 184, 0.12); color: var(--muted); border: 1px solid var(--border); }
 
-.gl-enchant-target { font-size: 11.4px; color: #a7f3d0; }
+.gl-enchant-target { font-size: 11.4px; color: #a7f3d0; white-space: normal; word-break: break-word; line-height: 1.35; }
 .gl-enchant-cur { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
 .gl-enchant-missing { font-size: 10.5px; color: var(--fire); margin-top: 2px; }
 .gl-actions-cell { white-space: nowrap; text-align: right; }
@@ -244,4 +244,42 @@
   border-color: rgba(52, 211, 153, 0.45);
   color: #6ee7b7;
   background: rgba(52, 211, 153, 0.08);
+}
+
+/* v1.18.2 Collapsible Alternatives Toggle & Theorycraft Reference Box */
+.gl-alts-toggle {
+  align-self: flex-start;
+  border: 1px dashed rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.65);
+  color: #93c5fd;
+  font-size: 10.6px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  margin-top: 1px;
+}
+.gl-alts-toggle:hover {
+  border-color: var(--accent);
+  color: #fff;
+  background: rgba(56, 189, 248, 0.14);
+}
+.gl-ref-box {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: rgba(245, 196, 81, 0.07);
+  border: 1px solid rgba(245, 196, 81, 0.35);
+  margin: 4px 0;
+}
+.gl-ref-box code {
+  background: #0a0d15;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: #a7f3d0;
+  font-size: 10.8px;
 }
