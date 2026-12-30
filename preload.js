@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("wowHub", {
   resolveItems: (entries, forceRefresh = false) => ipcRenderer.invoke("items:resolve-batch", entries, !!forceRefresh),
   getCachedItem: (itemId, enchantId = "", fetchIfMissing = true) => ipcRenderer.invoke("items:get-cached", itemId, enchantId, fetchIfMissing !== false),
   getItemCacheInfo: () => ipcRenderer.invoke("items:get-cache-info"),
+  getAllCachedItems: () => ipcRenderer.invoke("items:get-all-cached"),
   invalidateItemCache: (reason, hotfixDate) => ipcRenderer.invoke("items:invalidate-stale", reason, hotfixDate),
   refreshAllCachedItems: (opts) => ipcRenderer.invoke("items:refresh-cache-all", opts || {}),
   learnEnchants: (enchMap) => ipcRenderer.invoke("items:learn-enchants", enchMap),
@@ -31,6 +32,11 @@ contextBridge.exposeInMainWorld("wowHub", {
   // Multi-Source BiS Fetcher & Watcher (v1.18.0)
   fetchBisSource: (opts) => ipcRenderer.invoke("bis:fetch-source", opts || {}),
   checkBisSources: (sources) => ipcRenderer.invoke("bis:check-sources", sources || []),
+
+  // In-App Auto-Sim Runner (v1.19.0)
+  runMythicSimAuto: (opts) => ipcRenderer.invoke("sim:run-mythicsim", opts || {}),
+  cancelMythicSimAuto: () => ipcRenderer.invoke("sim:cancel"),
+  onSimProgress: (cb) => ipcRenderer.on("sim:progress", (_e, payload) => cb(payload)),
 
   // Live WoW: Forever SavedVariables Sync & Companion Addon Installer
   pickWowFolder: () => ipcRenderer.invoke("wow:pick-folder"),

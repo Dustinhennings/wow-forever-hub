@@ -1,5 +1,5 @@
 // ==============================================================================
-// Unified Gear Planner Shell (v1.18.0)
+// Unified Gear Planner Shell (v1.19.0)
 // • Merges Upgrade Route + Gear Lists into 1 sidebar tab: 🎯 Gear Planner
 // • 4 Sub-Tabs: Endgame BiS | Pre-BiS & Route | Leveling | Auto-Sim
 // • Smart Auto-Landing: Lv < 55 opens Leveling; Lv 55+ opens last sub-tab / BiS
@@ -116,6 +116,10 @@
   function renderSimPane() {
     const mount = document.getElementById("gp-pane-sim");
     if (!mount) return;
+    if (typeof window.renderSimHubPane === "function") {
+      window.renderSimHubPane(mount);
+      return;
+    }
     const ch = (typeof state === "object" && state && state.character) || {};
     const bagCnt = Array.isArray(ch.bagItems) ? ch.bagItems.length : 0;
     const bankCnt = Array.isArray(ch.bankItems) ? ch.bankItems.length : 0;

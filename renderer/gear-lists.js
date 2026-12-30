@@ -1054,7 +1054,10 @@
     const statusIcon = ow.state === "equipped" ? "✓" : ow.state === "bank" ? "🏦" : ow.state === "bags" ? "🎒" : "";
     const statusMini = ow.obtained ? `<span class="gl-own-mini ${ow.state}" title="${escHtml(ow.label)}">${statusIcon} ${escHtml(ow.label)}</span>` : "";
     const ilvlMini = cand.ilvl ? `<span class="gl-ilvl-pill">i${escHtml(cand.ilvl)}</span>` : "";
-    const deltaMini = cand.delta ? `<span class="gl-delta-pill">${escHtml(cand.delta)}</span>` : "";
+    const simEp = (!cand.delta && typeof window.simGetEpDeltaBadge === "function")
+      ? window.simGetEpDeltaBadge(cand, slotId)
+      : "";
+    const deltaMini = cand.delta ? `<span class="gl-delta-pill">${escHtml(cand.delta)}</span>` : simEp;
     const fcBtn = cand.id ? `<button type="button" class="gl-fc-btn" onclick="event.stopPropagation(); openSite('https://foreverchanges.pro/item/${cand.id}')" title="Check ForeverChanges item diffs">Δ FC</button>` : "";
     const promoteBtn = (!isUpstream && showPromote && rankIdx > 0) ? `<button type="button" class="gl-promote-btn" onclick="event.stopPropagation(); glPromoteCandidate('${slotId}', ${rankIdx})" title="Promote to #1 BiS">↑ #1</button>` : "";
     const srcMini = cand.source ? `<span class="gl-cand-src">${escHtml(cand.source)}</span>` : "";
