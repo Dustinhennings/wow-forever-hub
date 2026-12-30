@@ -1,23 +1,21 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.16.2)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.17.0)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
-// • Dynamically loads modular route-hub.css/js & gear-lists.css/js (No index.html edit needed)
+// • Dynamically loads modular route-hub, gear-lists & updates-hub CSS/JS
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
-// • Applies live in-game enchantName from WoWForeverHubSync v2.4.0 & teaches item-cache.json
+// • Ingests live profession skill ranks (kills stale "299 Alchemy") & banked gear
+// • Applies live in-game enchantName from WoWForeverHubSync & teaches item-cache.json
 // • Fixes stale legacy loadout reads in Current Equipped Enchants Audit & Gear Review prompts
-// • Fixes Phase 1 Enchants: removes AQ/non-P1 enchants (Gloves Healing/Shadow Power,
-//   Cloak Subtlety, Chest Major Mana) from Gemini prompt anchor, auto-audit & saved routes
+// • Removes AQ/non-P1 enchants from Gemini prompt anchor, auto-audit & saved routes
 // • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
-// • Repairs legacy Latin-1 mojibake emojis in DEFAULT_SITES & state.pinnedSites
-// • Hides empty legacy Onyxia FR loadout tab
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.16.2";
+  const HUB_MODULE_VERSION = "1.17.0";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
   // ---------------------------------------------------------------------------
-  // 0. Dynamic Loader for Modular Assets (route-hub + gear-lists)
+  // 0. Dynamic Loader for Modular Assets (route-hub + gear-lists + updates-hub)
   // ---------------------------------------------------------------------------
   (function loadModularAssets() {
     try {
@@ -25,7 +23,8 @@
       if (!head) return;
       const styles = [
         { id: "routeHubStylesheet", href: "route-hub.css" },
-        { id: "gearListsStylesheet", href: "gear-lists.css" }
+        { id: "gearListsStylesheet", href: "gear-lists.css" },
+        { id: "updatesHubStylesheet", href: "updates-hub.css" }
       ];
       styles.forEach(s => {
         if (!document.getElementById(s.id)) {
@@ -38,7 +37,8 @@
       });
       const scripts = [
         { id: "routeHubScript", src: "route-hub.js" },
-        { id: "gearListsScript", src: "gear-lists.js" }
+        { id: "gearListsScript", src: "gear-lists.js" },
+        { id: "updatesHubScript", src: "updates-hub.js" }
       ];
       scripts.forEach(s => {
         if (!document.getElementById(s.id)) {
@@ -159,8 +159,21 @@
     return loadouts.holy || {};
   }
 
-  // Fix (v1.16.2): Verified WoW: Forever Phase 1 Caster/Healer Enchants ONLY
-  // Removes AQ-locked enchants (Gloves Healing/Shadow Power, Cloak Subtlety) & Major Mana
+  function formatSyncedProfessions(profList) {
+    if (!Array.isArray(profList) || !profList.length) return "";
+    const primaries = profList.filter(p => p && p.name && p.primary !== false);
+    const chosen = primaries.length ? primaries : profList.filter(p => p && p.name);
+    if (!chosen.length) return "";
+    return chosen.map(p => {
+      const rk = Number(p.rank) || 0;
+      const mx = Number(p.maxRank) || 0;
+      if (rk > 0) return `${rk} ${p.name}`;
+      if (mx > 0) return `${p.name} (/${mx})`;
+      return String(p.name);
+    }).join(" / ");
+  }
+
+  // Verified WoW: Forever Phase 1 Caster/Healer Enchants ONLY
   const VERIFIED_P1_CASTER_ENCHANTS = {
     holy: {
       head: { name: "Lesser Arcanum of Rumination (+150 Mana) / Voracity (+8 Stat)", gain: "+150 Mana / +8 Stat", notes: "Apply on keeper helm (or Arcanum of Focus +8 Heal/SP)" },
@@ -221,7 +234,6 @@
     return out;
   };
 
-  // Fix (v1.16.2): Override Phase 1 Ground-Truth Rules anchor so Gemini never suggests AQ enchants or Major Mana
   window.buildForeverRulesAnchor = function () {
     const { ownedIds, ownedLowerNames, orderedNames } = window.collectOwnedCharacterItems();
 
@@ -245,14 +257,13 @@
     ];
 
     if (orderedNames.length) {
-      lines.push(`- ALREADY OWNED / EQUIPPED (DO NOT RECOMMEND): ${orderedNames.join(", ")}.`);
+      lines.push(`- ALREADY OWNED / EQUIPPED / BANKED (DO NOT RECOMMEND): ${orderedNames.join(", ")}.`);
     }
     lines.push(`- DUPLICATE GUARDRAIL: Never recommend any Pix Xizzix item or drop listed in ALREADY OWNED. If a vendor item does not appear as a positive upgrade in the Droptimizer, assume I already own it or it is not an upgrade.`);
     lines.push(`=======================================================================================`);
     return lines.join("\n");
   };
 
-  // Fix: Use live Equipment Manager loadouts (eqset_*) in Current Equipped Enchants Audit
   window.buildCurrentEnchantsAuditBlock = function (specHint) {
     const sp = specHint === "shadow" ? "shadow" : "holy";
     const c = (typeof state === "object" && state && state.character) || {};
@@ -293,7 +304,6 @@
     ].join("\n");
   };
 
-  // Fix: Include all dynamic Equipment Manager sets (eqset_*) in ALREADY OWNED / EQUIPPED
   window.collectOwnedCharacterItems = function () {
     const c = (typeof state === "object" && state && state.character) || {};
     const loadouts = c.loadouts || {};
@@ -331,11 +341,12 @@
       (typeof GEAR_SLOTS !== "undefined" ? GEAR_SLOTS : []).forEach(s => addItem(map[s.id]));
     });
     (c.bagItems || []).forEach(addItem);
+    (c.bankItems || []).forEach(addItem);
 
     return { ownedIds, ownedLowerNames, orderedNames };
   };
 
-  // Fix: Use live Equipment Manager loadouts in AI Gear Review modal prompt
+  // Fixed: No hardcoded "299 Alchemy" fallback! Uses live synced professions
   window.submitGearReviewPrompt = async function () {
     if (typeof closeAllModals === "function") closeAllModals();
 
@@ -358,6 +369,8 @@
       return b.ilvl ? `${nm} (ilvl ${b.ilvl})` : nm;
     });
 
+    const syncedProfs = (state && state.altMeta && formatSyncedProfessions(state.altMeta.professionRanks)) || c.profs || "Professions not synced yet";
+
     const customEl = document.getElementById("reviewCustomQuestion");
     const customQ = customEl ? customEl.value.trim() : "";
     const preset = (typeof selectedReviewPreset !== "undefined" && selectedReviewPreset) ? selectedReviewPreset : "roadmap";
@@ -376,7 +389,7 @@
       typeof buildForeverRulesAnchor === "function" ? buildForeverRulesAnchor() : "",
       ``,
       `**Character:** ${c.name || "Alliance Priest"} | ${c.raceClass || "Gnome Priest (Level 60)"}`,
-      `**Professions:** ${c.profs || "300 Herbalism / 299 Alchemy"}`,
+      `**Professions:** ${syncedProfs}`,
       `**Currencies:** ${c.reals || 0} Tarnished Undermine Reals | ${c.gold || 0}g available`,
       `**Talents / Spec:** ${c.talents || "Holy Main Spec / Shadow Off-Spec"}`,
       ``,
@@ -396,8 +409,8 @@
     }
   };
 
-  // Wrap mergeSingleSyncCharIntoRecord to ingest live enchantName, real alt spec labels,
-  // per-char recipes, reputations, Brooch/Shards, and ENCOUNTER_END boss kills
+  // Wrap mergeSingleSyncCharIntoRecord to ingest live enchantName, profession skill ranks,
+  // banked equippable gear, real alt spec labels, per-char recipes, reputations & boss kills
   const origMerge = window.mergeSingleSyncCharIntoRecord;
   if (typeof origMerge === "function" && !origMerge._addonHubV114Wrapped) {
     const wrappedMerge = function (rec, data) {
@@ -446,7 +459,62 @@
         window.wowHub.learnEnchants(learnedEnchants).catch(() => {});
       }
 
-      // B. Preserve real non-Priest class spec labels (don't let app.js relabel Warrior as "Holy"!)
+      // B. Ingest live Profession Skill Ranks from WoWForeverHubSync_Ext.lua (v2.5.0)!
+      if (Array.isArray(data.professions) && data.professions.length > 0) {
+        if (!rec.altMeta) rec.altMeta = {};
+        rec.altMeta.professionRanks = data.professions;
+        const formatted = formatSyncedProfessions(data.professions);
+        if (formatted && rec.character) {
+          rec.character.profs = formatted;
+          if (typeof state === "object" && state && state.character && state.character.name === rec.character.name) {
+            const profEl = document.getElementById("charProfs");
+            if (profEl) profEl.value = formatted;
+          }
+        }
+      }
+
+      // C. Ingest persistent Bank Equippable Gear Snapshot from WoWForeverHubSync_Ext.lua (v2.5.0)!
+      if (Array.isArray(data.bankItems) && rec.character) {
+        const prevById = new Map();
+        (rec.character.bankItems || []).forEach(b => {
+          if (b && b.id) prevById.set(Number(b.id), b);
+        });
+        rec.character.bankItems = data.bankItems
+          .filter(b => b && b.id)
+          .map(b => {
+            const idNum = Number(b.id);
+            const prev = prevById.get(idNum);
+            return {
+              id: idNum,
+              name: (prev && prev.name) || "",
+              ilvl: (prev && prev.ilvl) || null,
+              stats: (prev && prev.stats) || [],
+              equipLoc: b.equipLoc || (prev && prev.equipLoc) || "",
+              enchantId: b.enchant ? String(b.enchant) : ""
+            };
+          });
+        rec.character.bankScannedAt = Number(data.bankScannedAt) || Date.now();
+        // Background-resolve names for newly cached bank items
+        const unresolvedBank = rec.character.bankItems.filter(b => !b.name);
+        if (unresolvedBank.length > 0 && window.wowHub && typeof window.wowHub.resolveItems === "function") {
+          window.wowHub.resolveItems(unresolvedBank.map(b => ({ id: b.id, enchantId: b.enchantId || "" }))).then(r => {
+            if (r && r.ok && r.results && rec.character && Array.isArray(rec.character.bankItems)) {
+              rec.character.bankItems.forEach(b => {
+                const info = r.results[`${b.id}:${b.enchantId || ""}`] || r.results[String(b.id)];
+                if (info && info.name) {
+                  b.name = info.name;
+                  b.ilvl = info.ilvl || b.ilvl;
+                  b.stats = info.stats || b.stats;
+                }
+              });
+              if (typeof scheduleSave === "function") scheduleSave();
+              if (typeof renderGearListsTab === "function") renderGearListsTab();
+            }
+          }).catch(() => {});
+        }
+      }
+
+      // D. Preserve real non-Priest class spec labels
       const clsName = String(data.className || (rec.altMeta && rec.altMeta.className) || "").trim();
       if (clsName && clsName.toLowerCase() !== "priest" && Array.isArray(data.talentSpecs) && data.talentSpecs.length > 0) {
         rec.character.talentSpecs = data.talentSpecs
@@ -458,7 +526,7 @@
           }));
       }
 
-      // C. Clear leaked Alchemy recipes on non-Alchemist alts when addon sends empty knownRecipes
+      // E. Clear leaked Alchemy recipes on non-Alchemist alts when addon sends empty knownRecipes
       if (Array.isArray(data.knownRecipes) && data.knownRecipes.length === 0) {
         const profsLow = String((rec.character && rec.character.profs) || "").toLowerCase();
         if (!profsLow.includes("alchem") && rec.professions && rec.professions.known) {
@@ -466,7 +534,7 @@
         }
       }
 
-      // D. Process live reputations, Brooch/Shards & Tuesday-reset-validated boss kills
+      // F. Process live reputations, Brooch/Shards & Tuesday-reset-validated boss kills
       if (typeof window.raidHubProcessSyncData === "function") {
         const rh = window.raidHubProcessSyncData(rec, data);
         if (rh && rh.raidHits) baseRes.raidHits = (baseRes.raidHits || 0) + rh.raidHits;
@@ -602,9 +670,9 @@
       } else if (st.status === "not-installed") {
         bannerEl.innerHTML = `Click <strong>Install Sync Addon (${bundledVer})</strong> to copy <code>WoWForeverHubSync</code> into your WoW AddOns folder, then restart WoW or run <code>/reload</code> once.`;
       } else if (st.status === "update-available") {
-        bannerEl.innerHTML = `A newer bundled addon (<strong style="color:var(--gold);">${bundledVer}</strong>) is ready to replace your installed <strong style="color:#fff;">${installedVer}</strong>. Click <strong>Update Sync Addon</strong> below, then <code>/reload</code> or relaunch WoW.`;
+        bannerEl.innerHTML = `A newer bundled addon (<strong style="color:var(--gold);">${bundledVer}</strong>) is ready to replace your installed <strong style="color:#fff;">${installedVer}</strong>. Includes live <strong>profession skill-rank sync</strong> (fixes 299 Alchemy) + <strong>bank gear snapshots</strong>! Click <strong>Update Sync Addon</strong> below, then <code>/reload</code>.`;
       } else {
-        bannerEl.innerHTML = `<strong style="color:var(--green);">All set!</strong> <code>WoWForeverHubSync ${bundledVer}</code> is active in your WoW AddOns folder — syncing live tooltip enchant names, The Watchers rep, boss kills &amp; logout snapshots automatically.`;
+        bannerEl.innerHTML = `<strong style="color:var(--green);">All set!</strong> <code>WoWForeverHubSync ${bundledVer}</code> is active — syncing live professions, bank gear, tooltip enchant names, Watchers rep, boss kills &amp; logout snapshots. Type <code>/hubext</code> in-game to verify!`;
       }
     }
 
@@ -675,6 +743,9 @@
       if (typeof resolveAllCharacterItems === "function") {
         await resolveAllCharacterItems(false, true);
       }
+      if (typeof window.glRefreshTooltipsFromCache === "function") {
+        await window.glRefreshTooltipsFromCache(true);
+      }
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "🗑️ Clear Item Cache & Refresh"; }
     }
@@ -710,7 +781,7 @@
         await refreshAddonSyncStatus(res.wowDir);
         const verTag = res.version ? ` v${res.version}` : "";
         if (typeof showToast === "function") {
-          showToast(`✅ Installed WoWForeverHubSync${verTag}! Relaunch WoW or /reload once to activate.`);
+          showToast(`✅ Installed WoWForeverHubSync${verTag}! Reload WoW (/reload) once — try /hubext in chat.`);
         }
       } else {
         if (typeof showToast === "function") {
@@ -796,7 +867,6 @@
             changed = true;
           }
 
-          // Deduplicate if scrubbing caused two identical slot enchants
           const dedupeKey = `${String(step.slot || "").toLowerCase()}::${String(step.item || "").toLowerCase()}`;
           if (seenSlots.has(dedupeKey)) {
             changed = true;
@@ -923,6 +993,9 @@
       if (typeof renderRosterTab === "function") renderRosterTab();
       if (typeof renderGearListsTab === "function") renderGearListsTab();
       await refreshAddonSyncStatus();
-    }, 350);
+      if (typeof state === "object" && state && state.wowForeverDir && window.wowHub && typeof window.wowHub.startWowWatcher === "function") {
+        window.wowHub.startWowWatcher(state.wowForeverDir);
+      }
+    }, 400);
   });
 })();

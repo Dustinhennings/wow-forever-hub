@@ -1,0 +1,584 @@
+// ==============================================================================
+// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.17.0)
+// • Auto-checks 3 tracks ~2.5s after launch: Hotfixes, MythicSim BiS, Addon
+// • Shows top-bar 🔔 Updates pill + Startup Update Popup when undismissed news lands
+// • Respects "Dismiss until newer" persisted in save.json (dismissedUpdates)
+// • Auto-refreshes stale/hotfix-invalidated equipped, bag, bank & Gear List items
+// • Crisp dark-theme fallback hover tooltip backed by item-cache.json (dataEnv=16)
+// ==============================================================================
+(function () {
+  let latestBundle = null;
+  let tooltipTimer = null;
+  let activeHoverAnchor = null;
+  let lastMouseX = 0;
+  let lastMouseY = 0;
+  let isCheckingNow = false;
+
+  function escHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function safeUrl(u, fallback) {
+    return /^https?:\/\//i.test(String(u || "")) ? String(u) : (fallback || "https://foreverchanges.pro/patch-notes");
+  }
+
+  function formatAge(tsMs) {
+    const t = Number(tsMs) || 0;
+    if (!t) return "never";
+    const diff = Math.max(0, Date.now() - t);
+    const mins = Math.floor(diff / 60000);
+    if (mins < 2) return "just now";
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 48) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    return `${days}d ago`;
+  }
+
+  function getDismissed() {
+    if (typeof state !== "object" || !state) return {};
+    if (!state.dismissedUpdates || typeof state.dismissedUpdates !== "object") {
+      state.dismissedUpdates = { hotfixDate: "", bisStamp: "", addonVer: "" };
+    }
+    return state.dismissedUpdates;
+  }
+
+  function persistState() {
+    if (typeof scheduleSave === "function") scheduleSave();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. Mount Top-Bar 🔔 Updates Pill + Update Center Modal + Tooltip Element
+  // ---------------------------------------------------------------------------
+  function ensureUpdatesDom() {
+    // Top-bar pill right before #addonStatusBtn
+    if (!document.getElementById("updatesStatusBtn")) {
+      const addonBtn = document.getElementById("addonStatusBtn");
+      if (addonBtn && addonBtn.parentNode) {
+        const btn = document.createElement("button");
+        btn.id = "updatesStatusBtn";
+        btn.className = "status-link updates-btn";
+        btn.textContent = "🔔 Updates";
+        btn.title = "Check WoW: Forever hotfixes, MythicSim BiS updates, addon version & item cache";
+        btn.onclick = () => window.openUpdateCenterModal(false);
+        addonBtn.parentNode.insertBefore(btn, addonBtn);
+      }
+    }
+
+    // Update Center Modal
+    if (!document.getElementById("updateCenterModal")) {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = `
+        <div class="modal-backdrop" id="updateCenterModal">
+          <div class="modal wide">
+            <div class="modal-head">
+              <h3>🔔 WoW: Forever Update Center <span class="tag accent" id="ucHeaderBadge" style="margin-left:6px;">Checking...</span></h3>
+              <button type="button" class="mini-btn danger" onclick="closeAllModals()">✕</button>
+            </div>
+            <div class="modal-body">
+              <div id="ucBodyMount" class="uh-cards">
+                <div class="uh-card"><div class="uh-card-sub">Checking ForeverChanges, Blizzard Hotfixes, MythicSim BiS, and WoWForeverHubSync...</div></div>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button type="button" class="bar-btn" style="margin-right:auto;" id="btnUcCheckNow" onclick="runFullUpdateCheckUI(false, true)">↻ Check Now</button>
+              <button type="button" class="bar-btn gold" onclick="dismissCurrentUpdatesUI()">Dismiss Until Newer</button>
+              <button type="button" class="bar-btn" onclick="closeAllModals()">Close</button>
+            </div>
+          </div>
+        </div>
+      `;
+      while (wrap.firstElementChild) {
+        document.body.appendChild(wrap.firstElementChild);
+      }
+    }
+
+    // Native Fallback Hover Tooltip Element
+    if (!document.getElementById("whFallbackTooltip")) {
+      const tip = document.createElement("div");
+      tip.id = "whFallbackTooltip";
+      document.body.appendChild(tip);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. Compute Pending / Undismissed Updates
+  // ---------------------------------------------------------------------------
+  function evaluateUpdateFlags(bundle) {
+    const dis = getDismissed();
+    const seenBis = (typeof state === "object" && state && state.lastSeenBisStamp) || "";
+
+    const hf = bundle && bundle.hotfixes;
+    const bis = bundle && bundle.bis;
+    const addon = bundle && bundle.addon;
+
+    const hotfixNew = !!(hf && hf.ok && hf.hasUpdate);
+    const hotfixUndismissed = hotfixNew && hf.latestDate !== dis.hotfixDate;
+
+    const bisNew = !!(bis && bis.ok && bis.stamp && seenBis && bis.stamp !== seenBis);
+    const bisUndismissed = bisNew && bis.stamp !== dis.bisStamp;
+
+    const addonNew = !!(addon && addon.status === "update-available");
+    const addonUndismissed = addonNew && addon.bundledVersion !== dis.addonVer;
+
+    const totalNew = (hotfixNew ? 1 : 0) + (bisNew ? 1 : 0) + (addonNew ? 1 : 0);
+    const totalUndismissed = (hotfixUndismissed ? 1 : 0) + (bisUndismissed ? 1 : 0) + (addonUndismissed ? 1 : 0);
+
+    return {
+      hotfixNew,
+      hotfixUndismissed,
+      bisNew,
+      bisUndismissed,
+      addonNew,
+      addonUndismissed,
+      totalNew,
+      totalUndismissed
+    };
+  }
+
+  function renderTopUpdatesPill(bundle) {
+    const btn = document.getElementById("updatesStatusBtn");
+    if (!btn) return;
+    btn.classList.remove("up-to-date", "has-updates");
+    if (!bundle) {
+      btn.textContent = "🔔 Updates";
+      return;
+    }
+    const flags = evaluateUpdateFlags(bundle);
+    if (flags.totalNew > 0) {
+      btn.classList.add("has-updates");
+      btn.textContent = `🔔 ${flags.totalNew} Update${flags.totalNew === 1 ? "" : "s"}`;
+      btn.title = "New hotfix, BiS sim, or addon update available — click to review!";
+    } else {
+      btn.classList.add("up-to-date");
+      btn.textContent = "✓ Up to Date";
+      btn.title = "Hotfixes, BiS stamp & addon checked — click to inspect cache & sources";
+    }
+  }
+
+  function renderUpdateCenterModal(bundle) {
+    const badge = document.getElementById("ucHeaderBadge");
+    const mount = document.getElementById("ucBodyMount");
+    if (!mount) return;
+    if (!bundle) {
+      mount.innerHTML = `<div class="uh-card"><div class="uh-card-sub">No check run yet — click <strong>↻ Check Now</strong> below.</div></div>`;
+      return;
+    }
+
+    const flags = evaluateUpdateFlags(bundle);
+    if (badge) {
+      if (flags.totalNew > 0) {
+        badge.className = "tag holy";
+        badge.textContent = `${flags.totalNew} Available`;
+      } else {
+        badge.className = "tag green";
+        badge.textContent = "All Current ✓";
+      }
+    }
+
+    const hf = bundle.hotfixes || {};
+    const bis = bundle.bis || {};
+    const addon = bundle.addon || {};
+    const cache = bundle.cache || {};
+
+    // Card 1: Hotfixes & Raid Guides
+    const hfCls = !hf.ok ? "is-err" : (flags.hotfixNew ? "has-new" : "is-ok");
+    const hfTag = !hf.ok
+      ? `<span class="tag muted">Unreachable</span>`
+      : (flags.hotfixNew ? `<span class="tag holy">New: ${escHtml(hf.latestDate)}</span>` : `<span class="tag green">Current (${escHtml(hf.latestDate || "")})</span>`);
+    const hfSources = Array.isArray(hf.sources) && hf.sources.length
+      ? `<div class="uh-sources-row">${hf.sources.map(s =>
+          s.ok
+            ? `<span class="tag green" title="Fetched via ${escHtml(s.method || "fetch")}">✓ ${escHtml(s.name)}: ${escHtml(s.latestDate)}</span>`
+            : `<span class="tag muted" title="${escHtml(s.error || "")}">⚠ ${escHtml(s.name)}: ${escHtml(String(s.error || "Failed").slice(0, 40))}</span>`
+        ).join("")}</div>`
+      : "";
+    const hfDigest = Array.isArray(hf.digest) && hf.digest.length
+      ? `<ul class="uh-digest-list">${hf.digest.map(d => `<li>${escHtml(d)}</li>`).join("")}</ul>`
+      : "";
+    const hfUrl = safeUrl(hf.latestUrl, "https://foreverchanges.pro/patch-notes");
+
+    // Card 2: MythicSim BiS Tracker
+    const seenBis = (typeof state === "object" && state && state.lastSeenBisStamp) || "";
+    const bisCls = !bis.ok ? "is-err" : (flags.bisNew ? "has-new" : "is-ok");
+    const bisTag = !bis.ok
+      ? `<span class="tag muted">Check Failed</span>`
+      : (flags.bisNew ? `<span class="tag holy">Updated!</span>` : `<span class="tag green">Tracked ✓</span>`);
+    const bisUrl = safeUrl(bis.url, "https://mythicsim.com/wow-forever/bis");
+
+    // Card 3: Companion Addon (WoWForeverHubSync)
+    const adCls = addon.status === "update-available" || addon.status === "not-installed" ? "has-new" : (addon.status === "up-to-date" ? "is-ok" : "");
+    const adTag = addon.status === "update-available"
+      ? `<span class="tag holy">v${escHtml(addon.installedVersion || "?")} → v${escHtml(addon.bundledVersion || "2.5.0")}</span>`
+      : addon.status === "not-installed"
+        ? `<span class="tag holy">Not Installed</span>`
+        : addon.status === "up-to-date"
+          ? `<span class="tag green">v${escHtml(addon.bundledVersion)} Installed ✓</span>`
+          : `<span class="tag muted">Folder Not Linked</span>`;
+
+    // Card 4: Item Cache TTL Health
+    const staleCnt = Number(cache.staleCount) || 0;
+    const cacheCls = staleCnt > 0 ? "has-new" : "is-ok";
+    const oldestStr = cache.oldestFetchedAt ? formatAge(cache.oldestFetchedAt) : "empty";
+
+    mount.innerHTML = `
+      <div class="uh-card ${hfCls}">
+        <div class="uh-card-head">
+          <span class="uh-card-title">🔥 WoW: Forever Hotfixes &amp; Patch Notes ${hfTag}</span>
+          <div class="uh-card-actions">
+            <button type="button" class="mini-btn accent" onclick="closeAllModals(); openSite('${escHtml(hfUrl)}')">Patch Notes ↗</button>
+            <button type="button" class="mini-btn purple" onclick="closeAllModals(); if(typeof openRaidGuidesModal==='function') openRaidGuidesModal()">Update Raid Guides</button>
+          </div>
+        </div>
+        <div class="uh-card-sub">
+          ${hf.ok
+            ? `Active Raid Guides: <code>${escHtml(hf.currentGuideDate || "")}</code> · Latest Live: <strong>${escHtml(hf.latestLabel || hf.latestDate)}</strong>${hf.cacheInvalidated ? " · <span style='color:var(--gold);'>Item cache auto-flagged for refresh!</span>" : ""}`
+            : escHtml(hf.error || "Could not reach ForeverChanges or Blizzard hotfix feeds right now.")}
+        </div>
+        ${hfSources}
+        ${hfDigest}
+      </div>
+
+      <div class="uh-card ${bisCls}">
+        <div class="uh-card-head">
+          <span class="uh-card-title">📊 MythicSim BiS Engine Stamp ${bisTag}</span>
+          <div class="uh-card-actions">
+            <button type="button" class="mini-btn gold" onclick="closeAllModals(); openSite('${escHtml(bisUrl)}')">Open BiS Page ↗</button>
+            ${flags.bisNew ? `<button type="button" class="mini-btn green" onclick="markBisSeenUI()">Mark Current</button>` : ""}
+          </div>
+        </div>
+        <div class="uh-card-sub">
+          ${bis.ok
+            ? `Live: <strong>${escHtml(bis.latestLabel || bis.stamp)}</strong>${seenBis && seenBis !== bis.stamp ? ` · Previous: <code>${escHtml(seenBis)}</code>` : " · Watching for engine / date changes (full auto-import lands in Phase 2)."}`
+            : escHtml(bis.error || "Could not read mythicsim.com/wow-forever/bis right now.")}
+        </div>
+      </div>
+
+      <div class="uh-card ${adCls}">
+        <div class="uh-card-head">
+          <span class="uh-card-title">🧩 WoWForeverHubSync Companion Addon ${adTag}</span>
+          <div class="uh-card-actions">
+            ${addon.status === "update-available" || addon.status === "not-installed"
+              ? `<button type="button" class="mini-btn gold" onclick="updateAddonFromPopupUI()">Update to v${escHtml(addon.bundledVersion)}</button>`
+              : `<button type="button" class="mini-btn" onclick="closeAllModals(); if(typeof openAddonSyncModal==='function') openAddonSyncModal()">Manage Addon</button>`}
+          </div>
+        </div>
+        <div class="uh-card-sub">
+          ${addon.status === "update-available"
+            ? `v${escHtml(addon.bundledVersion)} adds <strong>live profession skill-rank sync</strong> (fixes stuck 299 Alchemy) and <strong>persistent bank gear snapshots</strong> (<code>/hubext</code> in-game).`
+            : addon.status === "up-to-date"
+              ? `Synced &amp; current. Remember to <code>/reload</code> once in-game after updating so professions &amp; bank snapshots populate.`
+              : `Link your <code>World of Warcraft\\_forever_</code> folder in Addon Manager to enable live sync.`}
+        </div>
+      </div>
+
+      <div class="uh-card ${cacheCls}">
+        <div class="uh-card-head">
+          <span class="uh-card-title">🧰 Item Tooltip Cache (<code>dataEnv=16</code> · ${cache.ttlHours || 48}h TTL) <span class="tag ${staleCnt > 0 ? "holy" : "green"}">${cache.itemCount || 0} Cached · ${staleCnt} Stale</span></span>
+          <div class="uh-card-actions">
+            <button type="button" class="mini-btn accent" id="btnUcRefreshItems" onclick="refreshAllTrackedItemsUI(false)">↻ Refresh Items</button>
+            <button type="button" class="mini-btn gold" onclick="refreshAllTrackedItemsUI(true)">Force Re-Fetch All</button>
+          </div>
+        </div>
+        <div class="uh-card-sub">
+          Oldest cached tooltip: <strong>${escHtml(oldestStr)}</strong>${cache.lastHotfixDate ? ` · Last hotfix stamp: <code>${escHtml(cache.lastHotfixDate)}</code>` : ""}${cache.lastReason ? ` · ${escHtml(cache.lastReason)}` : ""}.
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Actions (Refresh Items, Mark BiS Seen, Update Addon, Dismiss)
+  // ---------------------------------------------------------------------------
+  window.refreshAllTrackedItemsAfterHotfix = async function (hotfixDate) {
+    try {
+      if (typeof showToast === "function") {
+        showToast(`🔄 New hotfix (${hotfixDate}) — refreshing item tooltips in background...`);
+      }
+      if (typeof resolveAllCharacterItems === "function") {
+        await resolveAllCharacterItems(true, true);
+      }
+      if (typeof window.glRefreshTooltipsFromCache === "function") {
+        await window.glRefreshTooltipsFromCache(true);
+      }
+    } catch (_) {}
+  };
+
+  window.refreshAllTrackedItemsUI = async function (forceAll = false) {
+    const btn = document.getElementById("btnUcRefreshItems");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Refreshing..."; }
+    try {
+      if (forceAll && window.wowHub && typeof window.wowHub.invalidateItemCache === "function") {
+        await window.wowHub.invalidateItemCache("Manual force refresh");
+      }
+      if (typeof resolveAllCharacterItems === "function") {
+        await resolveAllCharacterItems(false, !!forceAll);
+      }
+      if (typeof window.glRefreshTooltipsFromCache === "function") {
+        await window.glRefreshTooltipsFromCache(!!forceAll);
+      }
+      if (window.wowHub && typeof window.wowHub.getItemCacheInfo === "function") {
+        const info = await window.wowHub.getItemCacheInfo();
+        if (latestBundle && info && info.ok) {
+          latestBundle.cache = info;
+          renderUpdateCenterModal(latestBundle);
+        }
+      }
+      if (typeof showToast === "function") showToast("✅ Refreshed item tooltips against live Forever DB!");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "↻ Refresh Items"; }
+    }
+  };
+
+  window.markBisSeenUI = function () {
+    if (latestBundle && latestBundle.bis && latestBundle.bis.stamp && typeof state === "object" && state) {
+      state.lastSeenBisStamp = latestBundle.bis.stamp;
+      persistState();
+      renderTopUpdatesPill(latestBundle);
+      renderUpdateCenterModal(latestBundle);
+      if (typeof showToast === "function") showToast("✓ Marked current MythicSim BiS stamp as seen.");
+    }
+  };
+
+  window.updateAddonFromPopupUI = async function () {
+    if (typeof window.installWowSyncAddonUI === "function") {
+      await window.installWowSyncAddonUI();
+    }
+    if (window.wowHub && typeof window.wowHub.getAddonStatus === "function") {
+      const dir = (typeof state === "object" && state && state.wowForeverDir) || "";
+      const st = await window.wowHub.getAddonStatus(dir);
+      if (latestBundle && st && st.ok) {
+        latestBundle.addon = st;
+        renderTopUpdatesPill(latestBundle);
+        renderUpdateCenterModal(latestBundle);
+      }
+    }
+  };
+
+  window.dismissCurrentUpdatesUI = function () {
+    if (latestBundle) {
+      const dis = getDismissed();
+      if (latestBundle.hotfixes && latestBundle.hotfixes.ok && latestBundle.hotfixes.hasUpdate) {
+        dis.hotfixDate = latestBundle.hotfixes.latestDate || dis.hotfixDate;
+      }
+      if (latestBundle.bis && latestBundle.bis.ok && latestBundle.bis.stamp) {
+        dis.bisStamp = latestBundle.bis.stamp;
+        if (typeof state === "object" && state) state.lastSeenBisStamp = latestBundle.bis.stamp;
+      }
+      if (latestBundle.addon && latestBundle.addon.status === "update-available") {
+        dis.addonVer = latestBundle.addon.bundledVersion || dis.addonVer;
+      }
+      persistState();
+      renderTopUpdatesPill(latestBundle);
+    }
+    if (typeof closeAllModals === "function") closeAllModals();
+    if (typeof showToast === "function") showToast("Updates dismissed until a newer release lands.");
+  };
+
+  window.openUpdateCenterModal = function (runCheckIfEmpty = false) {
+    ensureUpdatesDom();
+    renderUpdateCenterModal(latestBundle);
+    if (typeof openModal === "function") openModal("updateCenterModal");
+    if (runCheckIfEmpty || !latestBundle) {
+      window.runFullUpdateCheckUI(false, false);
+    }
+  };
+
+  window.runFullUpdateCheckUI = async function (isLaunchAuto = false, forceShowModal = false) {
+    ensureUpdatesDom();
+    if (isCheckingNow) return latestBundle;
+    if (!window.wowHub || typeof window.wowHub.checkAllUpdates !== "function") return null;
+    isCheckingNow = true;
+
+    const btn = document.getElementById("btnUcCheckNow");
+    const pill = document.getElementById("updatesStatusBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Checking..."; }
+    if (pill && !latestBundle) pill.textContent = "⏳ Updates...";
+
+    try {
+      const wowDir = (typeof state === "object" && state && state.wowForeverDir) || "";
+      const res = await window.wowHub.checkAllUpdates({ wowDir });
+      if (res && res.ok) {
+        latestBundle = res;
+
+        // First-time baseline for MythicSim BiS stamp so day 1 doesn't trigger a false popup
+        if (res.bis && res.bis.ok && res.bis.stamp && typeof state === "object" && state && !state.lastSeenBisStamp) {
+          state.lastSeenBisStamp = res.bis.stamp;
+          persistState();
+        }
+
+        if (typeof window.setLatestHotfixResult === "function" && res.hotfixes) {
+          window.setLatestHotfixResult(res.hotfixes);
+        }
+
+        if (res.hotfixes && res.hotfixes.cacheInvalidated) {
+          window.refreshAllTrackedItemsAfterHotfix(res.hotfixes.latestDate);
+        }
+
+        renderTopUpdatesPill(res);
+        renderUpdateCenterModal(res);
+
+        const flags = evaluateUpdateFlags(res);
+        const modalAlreadyOpen = !!document.querySelector(".modal-backdrop.open");
+        if (forceShowModal || (isLaunchAuto && flags.totalUndismissed > 0 && !modalAlreadyOpen)) {
+          if (typeof openModal === "function") openModal("updateCenterModal");
+        }
+      }
+      return res;
+    } catch (_) {
+      return null;
+    } finally {
+      isCheckingNow = false;
+      if (btn) { btn.disabled = false; btn.textContent = "↻ Check Now"; }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // 4. Native Fallback Dark-Theme Hover Tooltip (item-cache.json + dataEnv=16)
+  // ---------------------------------------------------------------------------
+  function isWowheadTooltipVisible() {
+    const tips = document.querySelectorAll(".wowhead-tooltip");
+    for (const el of tips) {
+      const st = window.getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      if (st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity) > 0.1 && rect.width > 40 && rect.height > 20) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function extractItemFromLinkEl(el) {
+    if (!el || !el.getAttribute) return null;
+    const raw = (el.getAttribute("data-wowhead") || "") + " " + (el.getAttribute("href") || "");
+    const idM = raw.match(/item=(\d{2,7})/i);
+    if (!idM) return null;
+    const enchM = raw.match(/ench=(\d{1,6})/i);
+    return { itemId: Number(idM[1]), enchId: enchM ? enchM[1] : "" };
+  }
+
+  function positionTooltip(x, y) {
+    const tip = document.getElementById("whFallbackTooltip");
+    if (!tip) return;
+    const pad = 16;
+    const w = tip.offsetWidth || 260;
+    const h = tip.offsetHeight || 160;
+    let left = x + pad;
+    let top = y + pad;
+    if (left + w > window.innerWidth - 12) left = Math.max(12, x - w - pad);
+    if (top + h > window.innerHeight - 12) top = Math.max(12, y - h - pad);
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideFallbackTooltip() {
+    clearTimeout(tooltipTimer);
+    tooltipTimer = null;
+    activeHoverAnchor = null;
+    const tip = document.getElementById("whFallbackTooltip");
+    if (tip) tip.classList.remove("show");
+  }
+
+  async function showFallbackTooltipFor(anchorEl, itemId, enchId) {
+    if (!anchorEl || activeHoverAnchor !== anchorEl) return;
+    if (isWowheadTooltipVisible()) return;
+    if (!window.wowHub || typeof window.wowHub.getCachedItem !== "function") return;
+
+    const tip = document.getElementById("whFallbackTooltip");
+    if (!tip) return;
+
+    const res = await window.wowHub.getCachedItem(itemId, enchId || "", true);
+    if (activeHoverAnchor !== anchorEl || isWowheadTooltipVisible()) return;
+    if (!res || !res.ok || !res.item || !res.item.name) return;
+
+    const it = res.item;
+    const q = it.quality != null ? Number(it.quality) : 1;
+    const lines = Array.isArray(it.tooltipLines) && it.tooltipLines.length > 0
+      ? it.tooltipLines
+      : [
+          it.ilvl ? { text: `Item Level ${it.ilvl}`, kind: "ilvl" } : null,
+          it.slot ? { text: it.slot, kind: "slot" } : null,
+          ...(Array.isArray(it.stats) ? it.stats.map(s => ({ text: s, kind: /^(Equip:|Use:)/i.test(s) ? "effect" : "stat" })) : [])
+        ].filter(Boolean);
+
+    const enchHtml = it.enchantText && !/^Enchant\s*#\d+$/i.test(it.enchantText)
+      ? `<div class="wht-line enchant">✦ ${escHtml(it.enchantText)}</div>`
+      : "";
+    const ageLabel = it.fetchedAt ? (it.stale ? `Stale · ${formatAge(it.fetchedAt)}` : `Cached ${formatAge(it.fetchedAt)}`) : "Live Forever DB";
+
+    tip.innerHTML = `
+      <div class="wht-name q-${q}">${escHtml(it.name)}</div>
+      ${lines.map(l => `<div class="wht-line ${escHtml(l.kind || "meta")}">${escHtml(l.text)}</div>`).join("")}
+      ${enchHtml}
+      <div class="wht-foot">
+        <span>Forever DB (${escHtml(ageLabel)})</span>
+        <span>ID ${it.id}</span>
+      </div>
+    `;
+    tip.classList.add("show");
+    positionTooltip(lastMouseX, lastMouseY);
+  }
+
+  function wireFallbackTooltips() {
+    document.addEventListener("mouseover", ev => {
+      const target = ev.target && ev.target.closest ? ev.target.closest('a[data-wowhead*="item="], a[href*="/item="]') : null;
+      if (!target) return;
+      const parsed = extractItemFromLinkEl(target);
+      if (!parsed) return;
+      if (target === activeHoverAnchor) return;
+      hideFallbackTooltip();
+      activeHoverAnchor = target;
+      lastMouseX = ev.clientX;
+      lastMouseY = ev.clientY;
+      tooltipTimer = setTimeout(() => {
+        showFallbackTooltipFor(target, parsed.itemId, parsed.enchId);
+      }, 260);
+    });
+
+    document.addEventListener("mousemove", ev => {
+      lastMouseX = ev.clientX;
+      lastMouseY = ev.clientY;
+      const tip = document.getElementById("whFallbackTooltip");
+      if (tip && tip.classList.contains("show")) {
+        if (isWowheadTooltipVisible()) {
+          hideFallbackTooltip();
+        } else {
+          positionTooltip(ev.clientX, ev.clientY);
+        }
+      }
+    });
+
+    document.addEventListener("mouseout", ev => {
+      if (!activeHoverAnchor) return;
+      const related = ev.relatedTarget;
+      if (!related || !activeHoverAnchor.contains(related)) {
+        hideFallbackTooltip();
+      }
+    });
+
+    document.addEventListener("scroll", hideFallbackTooltip, true);
+    document.addEventListener("mousedown", hideFallbackTooltip);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. Bootstrap on Launch
+  // ---------------------------------------------------------------------------
+  function bootUpdatesHub() {
+    ensureUpdatesDom();
+    wireFallbackTooltips();
+    // Run non-blocking launch auto-check after app finishes hydrating save.json
+    setTimeout(() => {
+      window.runFullUpdateCheckUI(true, false);
+    }, 2600);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootUpdatesHub);
+  } else {
+    bootUpdatesHub();
+  }
+})();

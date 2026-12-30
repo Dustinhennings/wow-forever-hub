@@ -1,8 +1,9 @@
 ## Interface: 16001
 ## Title: WoW Forever Hub Sync
-## Notes: Zero-manual multi-character & Equipment Manager auto-sync for WoW Forever Companion Hub (Gear, Live Tooltip Enchants, Bags, XP/Rested, Cooldowns, Recipes, Reputations, Gold, Reals & Raid Kills)
-## Author: WoWForeverHub
-## Version: 2.4.1
-## SavedVariables: WoWForeverHubSyncDB
+## Notes: Auto-syncs gear, enchants, professions, bank gear, cooldowns, gold, Reals, reps, and raid lockouts to WoW Forever Companion Hub.
+## Author: Stunnashadez
+## Version: 2.5.0
+## SavedVariables: WoWForeverHubSyncDB, WoWForeverHubSyncExtDB
 
 WoWForeverHubSync.lua
+WoWForeverHubSync_Ext.lua

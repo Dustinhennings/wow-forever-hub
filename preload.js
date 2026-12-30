@@ -10,14 +10,18 @@ contextBridge.exposeInMainWorld("wowHub", {
   loadState: () => ipcRenderer.invoke("state:load"),
   saveState: (data) => ipcRenderer.invoke("state:save", data),
 
-  // Live Wowhead Forever item & enchant resolution (dataEnv=16 + item-cache.json)
+  // Live Wowhead Forever item & enchant resolution (dataEnv=16 + 48h TTL item-cache.json)
   resolveItems: (entries, forceRefresh = false) => ipcRenderer.invoke("items:resolve-batch", entries, !!forceRefresh),
+  getCachedItem: (itemId, enchantId = "", fetchIfMissing = true) => ipcRenderer.invoke("items:get-cached", itemId, enchantId, fetchIfMissing !== false),
+  getItemCacheInfo: () => ipcRenderer.invoke("items:get-cache-info"),
+  invalidateItemCache: (reason, hotfixDate) => ipcRenderer.invoke("items:invalidate-stale", reason, hotfixDate),
   learnEnchants: (enchMap) => ipcRenderer.invoke("items:learn-enchants", enchMap),
   clearItemCache: () => ipcRenderer.invoke("items:clear-cache"),
   enrichRouteItems: (items) => ipcRenderer.invoke("items:enrich-route", items),
   enrichRecipes: (recipes) => ipcRenderer.invoke("items:enrich-recipes", recipes),
 
-  // Patchless Raid Guides & Live Hotfix Watcher (v1.14.0)
+  // Unified Launch Update Checker + Patchless Raid Guides & Hotfix Watcher
+  checkAllUpdates: (opts) => ipcRenderer.invoke("updates:check-all", opts || {}),
   loadRaidGuides: () => ipcRenderer.invoke("raid:load-guides"),
   saveRaidGuides: (payload) => ipcRenderer.invoke("raid:save-guides", payload),
   resetRaidGuides: () => ipcRenderer.invoke("raid:reset-guides"),

@@ -1,10 +1,10 @@
 // ==============================================================================
-// Custom Gear Lists & BiS Planner Tab (v1.16.0)
-// • Create, duplicate, rename & delete custom 17-slot gear sets per character
-// • Auto-detects Equipped & Bag/Alt-Set ownership from synced /msim & addon data
-// • Live Wowhead Forever (dataEnv=16) ID, quality, ilvl & tooltip resolution
-// • Smart Import modal: paste directly from Google Sheets (TSV/CSV), JSON, or Gemini
-// • 1-click Push missing targets to Upgrade Route & 1-click Gemini Set Audit
+// Custom Gear Lists & BiS Planner Tab (v1.17.0)
+// • Fixes resolved.results lookup & array/string stats formatting
+// • Fixes Gemini Drawer capture (res.rawText + wowhub-gearlist codeBlocks)
+// • Auto-detects Equipped, In Bags / Alt-Set, AND 🏦 In Bank (from Addon v2.5.0)
+// • Adds 1-click Δ FC ForeverChanges diff links for every item with an ID
+// • Exposes window.glRefreshTooltipsFromCache() for post-hotfix cache refreshes
 // • Strictly uses HTML modals + setViewsSuspended(true/false) — zero native dialogs
 // ==============================================================================
 (function () {
@@ -37,9 +37,14 @@
   let glSetModalMode = "create"; // create | edit
   let glLastParsedImport = null;
 
-  // ---------------------------------------------------------------------------
-  // Starter Presets (WoW: Forever Phase 1 Verified — Non-Tailor Friendly!)
-  // ---------------------------------------------------------------------------
+  function formatStatsText(statsVal) {
+    if (!statsVal) return "";
+    if (Array.isArray(statsVal)) {
+      return statsVal.map(x => String(x || "").trim()).filter(Boolean).slice(0, 5).join(" · ");
+    }
+    return String(statsVal).trim();
+  }
+
   function buildPresetSlots(templateKey) {
     if (templateKey === "holy_p1_raid") {
       return {
@@ -88,10 +93,10 @@
         head: { name: "Crown of the Shadowed Mind", source: "Phase 1 Raid (Verify T1 Shadow / Onyxia)", category: "Raid", enchant: "Arcanum of Focus (+8 SP)", alt: "Virtuous Shadow Crown (T0.5)", notes: "Target 70 Hit Rating cap (+5/5 Shadow Focus)" },
         neck: { name: "Choker of the Fire Lord / Hyjal Shadow Neck", source: "Hyjal Summit / Barrow Deeps", category: "Raid", enchant: "", alt: "Star of Mystaria (Hit)", notes: "Prioritize Hit until 70 Rating" },
         shoulder: { name: "Virtuous Shadow Mantle", source: "Tier 0.5 Questline / Hyjal T1", category: "Quest", enchant: "", alt: "Burial Shawl (Scholo)", notes: "T0.5 Shadow shoulders are strong early" },
-        back: { id: 272411, name: "Arcanoweave Cloak", source: "Pix Xizzix (Booty Bay — 75 Undermine Reals)", category: "Pix Xizzix", enchant: "Enchant Cloak - Subtlety / Resistance", alt: "Amplifying Cloak (DMW)", notes: "Great Shadow cloak from Reals" },
+        back: { id: 272411, name: "Arcanoweave Cloak", source: "Pix Xizzix (Booty Bay — 75 Undermine Reals)", category: "Pix Xizzix", enchant: "Enchant Cloak - Greater Resistance (+5 All)", alt: "Amplifying Cloak (DMW)", notes: "Great Shadow cloak from Reals" },
         chest: { name: "Tier 1 Shadow Chest / Hyjal Drop", source: "Hyjal Summit", category: "Raid", enchant: "Enchant Chest - Greater Stats (+4 All)", alt: "Robe of Winter Night (Tailoring BoE)", notes: "High Shadow SP" },
         wrist: { name: "Hyjal Caster Bracers", source: "Hyjal Summit / Barrow Deeps", category: "Raid", enchant: "Enchant Bracer - Healing/MP5", alt: "Dryad's Wrist Bindings (WSG)", notes: "" },
-        hands: { name: "Felcloth Gloves", source: "Tailoring (BoE / AH)", category: "Crafted / AH", enchant: "Enchant Gloves - Shadow Power / Minor Haste", alt: "T1 Shadow Hands", notes: "Easy Shadow SP craft" },
+        hands: { name: "Felcloth Gloves", source: "Tailoring (BoE / AH)", category: "Crafted / AH", enchant: "Enchant Gloves - Minor Haste (+1%)", alt: "T1 Shadow Hands", notes: "Easy Shadow SP craft" },
         waist: { id: 272393, name: "Magician's Cord", source: "Pix Xizzix (Booty Bay — 100 Undermine Reals)", category: "Pix Xizzix", enchant: "", alt: "Ban'thok Sash (BRD — Hit)", notes: "Strong Shadow belt" },
         legs: { name: "Hyjal Shadow Leggings / T1 Shadow", source: "Hyjal Summit / Barrow Deeps", category: "Raid", enchant: "Arcanum of Focus (+8 SP)", alt: "Skyshroud Leggings (LBRS)", notes: "" },
         feet: { name: "T1 Shadow Boots / Hyjal Drop", source: "Hyjal Summit", category: "Raid", enchant: "Enchant Boots - Speed (+8% Move Speed)", alt: "Maleki's Footwraps (Strat UD)", notes: "" },
@@ -117,7 +122,7 @@
             name: it.name || (it.id ? `Item #${it.id}` : ""),
             ilvl: it.ilvl || "",
             quality: it.quality || "",
-            stats: it.stats || "",
+            stats: formatStatsText(it.stats),
             source: "Copied from Equipped Gear",
             category: "PvP / Other",
             enchant: it.enchant || "",
@@ -131,9 +136,6 @@
     return {};
   }
 
-  // ---------------------------------------------------------------------------
-  // Helpers & Per-Character State Storage
-  // ---------------------------------------------------------------------------
   function escHtml(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
@@ -224,12 +226,14 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Owned / Equipped Auto-Detection Engine
+  // Owned / Equipped / Bags / Bank Auto-Detection Engine
   // ---------------------------------------------------------------------------
   function buildOwnedIndex() {
     const equippedIds = new Set();
     const equippedNames = new Set();
     const equippedBySlot = {};
+    const bankIds = new Set();
+    const bankNames = new Set();
     const allOwnedIds = new Set();
     const allOwnedNames = new Set();
 
@@ -254,22 +258,23 @@
       }
     });
 
-    Object.entries(loadouts).forEach(([lk, map]) => {
+    Object.entries(loadouts).forEach(([_lk, map]) => {
       if (!map || typeof map !== "object") return;
       Object.values(map).forEach(it => addToSet(it, allOwnedIds, allOwnedNames));
     });
 
     (ch.bagItems || []).forEach(it => addToSet(it, allOwnedIds, allOwnedNames));
+    (ch.bankItems || []).forEach(it => addToSet(it, bankIds, bankNames));
 
-    // Also inspect Pix Xizzix fallback IDs if item name wasn't resolved yet
     if (typeof PIX_XIZZIX_CASTER_ITEMS !== "undefined" && Array.isArray(PIX_XIZZIX_CASTER_ITEMS)) {
       PIX_XIZZIX_CASTER_ITEMS.forEach(p => {
         if (equippedIds.has(Number(p.id))) equippedNames.add(normName(p.name));
         if (allOwnedIds.has(Number(p.id))) allOwnedNames.add(normName(p.name));
+        if (bankIds.has(Number(p.id))) bankNames.add(normName(p.name));
       });
     }
 
-    return { equippedIds, equippedNames, equippedBySlot, allOwnedIds, allOwnedNames };
+    return { equippedIds, equippedNames, equippedBySlot, bankIds, bankNames, allOwnedIds, allOwnedNames };
   }
 
   function evaluateSlotStatus(slotId, entry, owned) {
@@ -279,7 +284,6 @@
     const nm = normName(entry.name);
     const idNum = entry.id ? Number(entry.id) : 0;
 
-    // Special placeholder detection like "(2H Staff Equipped...)"
     if (/^\(2h staff/i.test(String(entry.name || "").trim())) {
       const mh = owned.equippedBySlot.mainhand;
       const hasMh = !!(mh && (mh.name || mh.id));
@@ -294,15 +298,18 @@
     if (isBag) {
       return { state: "bags", label: "In Bags / Set", obtained: true, equippedItem: owned.equippedBySlot[slotId] || null };
     }
+    const isBank = (idNum > 0 && owned.bankIds.has(idNum)) || (nm && owned.bankNames.has(nm));
+    if (isBank) {
+      return { state: "bags", label: "In Bank", obtained: true, equippedItem: owned.equippedBySlot[slotId] || null };
+    }
     if (entry.manualObtained) {
       return { state: "manual", label: "Obtained", obtained: true, equippedItem: owned.equippedBySlot[slotId] || null };
     }
 
-    // Check if any listed Alt item is owned
     let altOwned = false;
     if (entry.alt) {
       const parts = String(entry.alt).split(/[\/,|;]+/).map(x => normName(x)).filter(Boolean);
-      altOwned = parts.some(p => p.length >= 4 && (owned.equippedNames.has(p) || owned.allOwnedNames.has(p)));
+      altOwned = parts.some(p => p.length >= 4 && (owned.equippedNames.has(p) || owned.allOwnedNames.has(p) || owned.bankNames.has(p)));
     }
     if (altOwned) {
       return { state: "alt-owned", label: "Alt Owned", obtained: false, equippedItem: owned.equippedBySlot[slotId] || null };
@@ -351,9 +358,6 @@
     return "q-default";
   }
 
-  // ---------------------------------------------------------------------------
-  // Modal Open / Close Helpers (Respects WebContentsView Suspension!)
-  // ---------------------------------------------------------------------------
   function showGlModal(id) {
     if (typeof openModal === "function") {
       openModal(id);
@@ -378,11 +382,7 @@
     if (typeof pushLayoutBounds === "function") pushLayoutBounds();
   }
 
-  // ---------------------------------------------------------------------------
-  // DOM Injection (Sidebar Button, Main Panel, 3 HTML Modals)
-  // ---------------------------------------------------------------------------
   function ensureDomMounted() {
-    // 1. Sidebar Nav Item (right after nav-route)
     if (!document.getElementById("nav-gearlists")) {
       const navRoute = document.getElementById("nav-route");
       if (navRoute && navRoute.parentNode) {
@@ -395,7 +395,6 @@
       }
     }
 
-    // 2. Main Local Panel (right after panel-route)
     if (!document.getElementById("panel-gearlists")) {
       const panelRoute = document.getElementById("panel-route");
       const mainStage = document.querySelector("main.main-stage");
@@ -412,11 +411,9 @@
       }
     }
 
-    // 3. Modals
     if (!document.getElementById("glSlotModal")) {
       const wrap = document.createElement("div");
       wrap.innerHTML = `
-        <!-- MODAL: EDIT GEAR LIST SLOT -->
         <div class="modal-backdrop" id="glSlotModal">
           <div class="modal">
             <div class="modal-head">
@@ -458,7 +455,7 @@
                   <input type="text" id="glSlotNotesInput" placeholder="e.g. 5pc T1 bonus, priority token, check MythicSim..." />
                 </div>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-                  <input type="checkbox" id="glSlotManualObtained" /> Mark as Obtained (manual override — e.g. stored in bank)
+                  <input type="checkbox" id="glSlotManualObtained" /> Mark as Obtained (manual override — e.g. stored on alt)
                 </label>
               </div>
               <div class="modal-foot">
@@ -470,7 +467,6 @@
           </div>
         </div>
 
-        <!-- MODAL: CREATE / EDIT GEAR SET -->
         <div class="modal-backdrop" id="glSetModal">
           <div class="modal">
             <div class="modal-head">
@@ -482,7 +478,7 @@
                 <div class="form-grid">
                   <div class="field">
                     <label>Gear List Name *</label>
-                    <input type="text" id="glSetNameInput" required placeholder="e.g. Holy P1 Raid BiS (DoubleZug)" />
+                    <input type="text" id="glSetNameInput" required placeholder="e.g. Holy P1 Raid BiS (MythicSim)" />
                   </div>
                   <div class="field">
                     <label>Spec / Role Color</label>
@@ -516,7 +512,6 @@
           </div>
         </div>
 
-        <!-- MODAL: IMPORT / PASTE FROM GOOGLE SHEETS OR JSON -->
         <div class="modal-backdrop" id="glImportModal">
           <div class="modal wide">
             <div class="modal-head">
@@ -546,9 +541,9 @@
               <div class="field">
                 <label>Paste Sheet Rows or JSON</label>
                 <textarea id="glImportRawInput" rows="10" placeholder="Example (Google Sheets copy-paste):
-Head	Halo of Conviction	Onyxia	Arcanum of Focus
-Neck	Whisperchain Amulet	Hyjal Summit — Kathris	Enchant Necklace - Healing Power
-Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImportText()"></textarea>
+Head\tHalo of Conviction\tOnyxia\tArcanum of Focus
+Neck\tWhisperchain Amulet\tHyjal Summit — Kathris\tEnchant Necklace - Healing Power
+Back\tShroud of Vitality\tHyjal Summit — Elder Minderel" oninput="glPreviewImportText()"></textarea>
               </div>
             </div>
             <div class="modal-foot">
@@ -564,9 +559,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Smart Parser for Google Sheets TSV/CSV & wowhub-gearlist JSON
-  // ---------------------------------------------------------------------------
   function mapSlotToken(raw, usedSlots) {
     const s = String(raw || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").trim();
     if (!s) return null;
@@ -613,12 +605,11 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     const text = String(raw || "").trim();
     if (!text) return null;
 
-    // 1. Try JSON (fenced ```wowhub-gearlist or ```json or raw JSON object)
     const fenced = text.match(/```(?:wowhub-gearlist|json)?\s*([\s\S]*?)```/i);
     const jsonCandidate = fenced ? fenced[1].trim() : (text.startsWith("{") ? text : "");
     if (jsonCandidate) {
       try {
-        const obj = JSON.parse(jsonCandidate);
+        const obj = JSON.parse(jsonCandidate.replace(/,\s*([}\]])/g, "$1"));
         if (obj && typeof obj === "object") {
           const slots = {};
           const used = new Set();
@@ -670,15 +661,13 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
       } catch (_) {}
     }
 
-    // 2. Parse Spreadsheet TSV / Pipe / Colon / CSV rows
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const slots = {};
     const used = new Set();
 
     lines.forEach(line => {
-      // Clean markdown table borders or bullets
       let clean = line.replace(/^[\-\*\•]\s*/, "").trim();
-      if (/^\|?[\s\-:]+\|/.test(clean)) return; // markdown separator row
+      if (/^\|?[\s\-:]+\|/.test(clean)) return;
 
       let cols = [];
       if (clean.includes("\t")) {
@@ -693,7 +682,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
       }
 
       if (cols.length < 2) return;
-      // Strip markdown bold/backticks
       cols = cols.map(c => c.replace(/\*\*/g, "").replace(/`/g, "").trim());
 
       const sk = mapSlotToken(cols[0], used);
@@ -702,7 +690,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
       const rawItem = cols[1] || "";
       if (!rawItem || /^(item|name|bis|gear)$/i.test(rawItem)) return;
 
-      // Extract markdown link [Name](url) if present
       let itemName = rawItem;
       let itemId = null;
       const mdLink = rawItem.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
@@ -754,16 +741,12 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     };
   }
 
-  // ---------------------------------------------------------------------------
-  // Main Render Function
-  // ---------------------------------------------------------------------------
   function renderGearListsTab() {
     ensureDomMounted();
     const bucket = getCharBucket();
     const activeSet = getActiveSet();
     const owned = buildOwnedIndex();
 
-    // Update sidebar badge
     const badge = document.getElementById("badge-gearlists");
     if (badge) {
       if (activeSet) {
@@ -780,7 +763,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     const prog = activeSet ? computeSetProgress(activeSet, owned) : { obtained: 0, total: 0, missingByCat: {} };
     const pct = prog.total > 0 ? Math.round((prog.obtained / prog.total) * 100) : 0;
 
-    // Build set pill tabs
     const setTabsHtml = bucket.sets.map(s => {
       const p = computeSetProgress(s, owned);
       const isAct = activeSet && s.id === activeSet.id;
@@ -798,7 +780,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
       .map(([cat, cnt]) => `<span class="gl-src-chip">${escHtml(cat)}: <strong>${cnt}</strong></span>`)
       .join("");
 
-    // Filter rows
     const q = glSearchText.trim().toLowerCase();
     const rowsHtml = activeSet ? SLOTS.map(slot => {
       const entry = (activeSet.slots && activeSet.slots[slot.id]) || null;
@@ -835,7 +816,11 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
         const whData = entry.id ? `data-wowhead="item=${entry.id}&domain=forever"` : "";
         const qCls = qualityClass(entry.quality);
         const ilvlHtml = entry.ilvl ? `<span class="gl-ilvl-pill">iLvl ${escHtml(entry.ilvl)}</span>` : "";
-        const statsHtml = entry.stats ? `<div class="gl-item-stats">${escHtml(entry.stats)}</div>` : "";
+        const fcBtn = entry.id
+          ? `<button type="button" class="gl-fc-btn" onclick="event.stopPropagation(); openSite('https://foreverchanges.pro/item/${entry.id}')" title="Check ForeverChanges item diffs &amp; hotfixes">Δ FC</button>`
+          : "";
+        const statsText = formatStatsText(entry.stats);
+        const statsHtml = statsText ? `<div class="gl-item-stats">${escHtml(statsText)}</div>` : "";
         const altHtml = entry.alt ? `<div class="gl-alt-line"><strong>Alt:</strong> ${escHtml(entry.alt)}</div>` : "";
         const noteHtml = entry.notes ? `<div class="gl-note-line">💡 ${escHtml(entry.notes)}</div>` : "";
 
@@ -843,6 +828,7 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
           <div class="gl-item-title">
             <a class="gl-item-link ${qCls}" href="${escHtml(whUrl)}" ${whData} onclick="event.preventDefault(); openSite('${escHtml(whUrl)}')">${escHtml(displayTitle)}</a>
             ${ilvlHtml}
+            ${fcBtn}
           </div>
           ${statsHtml}
           ${altHtml}
@@ -869,13 +855,13 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
         enchantCellHtml = tgtEnch + curEnchHtml;
       }
 
-      const statusIcon = st.state === "equipped" ? "✓ " : st.state === "bags" ? "🎒 " : st.state === "manual" ? "☑ " : st.state === "alt-owned" ? "★ " : "";
+      const statusIcon = st.state === "equipped" ? "✓ " : st.label === "In Bank" ? "🏦 " : st.state === "bags" ? "🎒 " : st.state === "manual" ? "☑ " : st.state === "alt-owned" ? "★ " : "";
       const canPushRoute = entry && entry.name && !st.obtained && !/^\(2h staff/i.test(entry.name);
 
       return `
         <tr class="${rowCls}">
           <td style="width:36px;text-align:center;">
-            <input type="checkbox" ${st.obtained ? "checked" : ""} ${st.state === "equipped" || st.state === "bags" ? 'title="Auto-detected from your synced gear (click to toggle manual flag)"' : 'title="Manually mark obtained"'} onchange="glToggleManualObtained('${slot.id}', this.checked)" />
+            <input type="checkbox" ${st.obtained ? "checked" : ""} ${st.state === "equipped" || st.state === "bags" ? 'title="Auto-detected from your synced gear/bags/bank (click to toggle manual flag)"' : 'title="Manually mark obtained"'} onchange="glToggleManualObtained('${slot.id}', this.checked)" />
           </td>
           <td>
             <div class="gl-slot-name">${escHtml(slot.label)}</div>
@@ -931,7 +917,7 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
                   <span>${escHtml(activeSet.name)}</span>
                   <span class="tag ${activeSet.specRole === "shadow" ? "shadow" : activeSet.specRole === "utility" ? "accent" : "holy"}">${escHtml((activeSet.specRole || "holy").toUpperCase())}</span>
                 </div>
-                <p class="gl-hero-desc">${escHtml(activeSet.description || "Track every target slot, backup drop, and Phase 1 enchant. Equipped & bag items auto-check whenever you sync from WoW.")}</p>
+                <p class="gl-hero-desc">${escHtml(activeSet.description || "Track every target slot, backup drop, and Phase 1 enchant. Equipped, bag & banked items auto-check whenever you sync from WoW.")}</p>
                 ${missingSrcChips ? `<div class="gl-source-chips"><span style="font-size:11px;color:var(--muted);align-self:center;">Still hunting:</span> ${missingSrcChips}</div>` : `<div class="gl-source-chips"><span class="tag green">🎉 Set Complete!</span></div>`}
               </div>
               <div class="gl-hero-progress">
@@ -940,7 +926,7 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
                   <strong>${prog.obtained} / ${prog.total || 17} (${pct}%)</strong>
                 </div>
                 <div class="gl-prog-track"><div class="gl-prog-fill" style="width:${pct}%;"></div></div>
-                <div style="font-size:10.8px;color:var(--muted);text-align:right;">Auto-synced with equipped gear &amp; bags</div>
+                <div style="font-size:10.8px;color:var(--muted);text-align:right;">Auto-synced w/ equipped, bags &amp; bank</div>
               </div>
             </div>
 
@@ -982,7 +968,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
       </div>
     `;
 
-    // Refresh Wowhead mouseover tooltips if loaded
     try {
       if (window.$WowheadPower && typeof window.$WowheadPower.refreshLinks === "function") {
         window.$WowheadPower.refreshLinks();
@@ -990,9 +975,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     } catch (_) {}
   }
 
-  // ---------------------------------------------------------------------------
-  // Interactive UI Actions (Exposed on window)
-  // ---------------------------------------------------------------------------
   window.renderGearListsTab = renderGearListsTab;
   window.glCloseModals = hideGlModals;
 
@@ -1031,7 +1013,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     renderGearListsTab();
   };
 
-  // --- Slot Editor Modal ---
   window.glOpenSlotModal = function (slotId) {
     ensureDomMounted();
     const activeSet = getActiveSet();
@@ -1052,6 +1033,13 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
 
     showGlModal("glSlotModal");
   };
+
+  function pickResolvedRecord(res, id) {
+    if (!res) return null;
+    const map = res.results || res.items || res;
+    if (!map || typeof map !== "object") return null;
+    return map[`${id}:`] || map[String(id)] || null;
+  }
 
   window.glSaveSlotForm = async function (ev) {
     ev.preventDefault();
@@ -1079,16 +1067,17 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     persist();
     renderGearListsTab();
 
-    // Auto-resolve item stats immediately if an ID was supplied
+    // Fixed (v1.17.0): Read res.results (not res.items) & cleanly format stats array
     if (parsedId && window.wowHub && typeof window.wowHub.resolveItems === "function") {
       try {
         const res = await window.wowHub.resolveItems([{ id: parsedId }]);
-        const info = res && (res[String(parsedId)] || (res.items && res.items[String(parsedId)]));
+        const info = pickResolvedRecord(res, parsedId);
         if (info && activeSet.slots[glEditingSlotId]) {
           if (info.name && !activeSet.slots[glEditingSlotId].name) activeSet.slots[glEditingSlotId].name = info.name;
           if (info.ilvl) activeSet.slots[glEditingSlotId].ilvl = info.ilvl;
           if (info.quality != null) activeSet.slots[glEditingSlotId].quality = info.quality;
-          if (info.stats) activeSet.slots[glEditingSlotId].stats = info.stats;
+          const statsStr = formatStatsText(info.stats);
+          if (statsStr) activeSet.slots[glEditingSlotId].stats = statsStr;
           persist();
           renderGearListsTab();
         }
@@ -1108,7 +1097,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     notify("Cleared slot target.");
   };
 
-  // --- Create / Rename / Duplicate / Delete Set ---
   window.glOpenNewSetModal = function () {
     ensureDomMounted();
     glSetModalMode = "create";
@@ -1198,7 +1186,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     notify(`Deleted Gear List "${activeSet.name}".`);
   };
 
-  // --- Import / Paste Sheet Modal ---
   window.glOpenImportModal = function () {
     ensureDomMounted();
     glLastParsedImport = null;
@@ -1239,6 +1226,7 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     box.innerHTML = `<strong>✓ Parsed ${keys.length} slot(s)</strong> (${escHtml(parsed.format)}): ${escHtml(previewList)}${keys.length > 6 ? ` … +${keys.length - 6} more` : ""}`;
   };
 
+  // Fixed (v1.17.0): Read res.rawText & codeBlocks matching main.js IPC return shape!
   window.glCaptureFromGemini = async function () {
     if (!window.wowHub || typeof window.wowHub.captureGeminiResponse !== "function") {
       notify("Gemini capture unavailable — copy & paste the JSON block directly.");
@@ -1246,14 +1234,20 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     }
     try {
       const res = await window.wowHub.captureGeminiResponse();
-      const text = (res && (res.text || res.content)) || (typeof res === "string" ? res : "");
+      if (!res || res.ok === false) {
+        notify((res && res.error) || "No Gemini reply found in the drawer — paste it manually.");
+        return;
+      }
+      const allBlocks = [...(res.routeCodeBlocks || []), ...(res.codeBlocks || [])];
+      const gearBlock = allBlocks.find(b => b && b.includes('"slots"') && b.includes("{") && b.includes("}"));
+      const text = gearBlock || res.rawText || res.text || res.content || (typeof res === "string" ? res : "");
       if (!text) {
         notify("No Gemini reply found in the drawer — paste it manually.");
         return;
       }
       document.getElementById("glImportRawInput").value = text;
       glPreviewImportText();
-      notify("Captured latest Gemini response!");
+      notify(gearBlock ? "✅ Captured wowhub-gearlist JSON from Gemini!" : "Captured latest Gemini response!");
     } catch (_) {
       notify("Could not read Gemini drawer — copy & paste the response directly.");
     }
@@ -1299,12 +1293,12 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     renderGearListsTab();
   };
 
-  // --- Resolve Live Forever Item IDs & Stats ---
-  window.glResolveActiveSetIds = async function () {
+  // Fixed (v1.17.0): Uses res.results & cleanly formats stats array
+  window.glResolveActiveSetIds = async function (forceRefresh = false, silent = false) {
     const activeSet = getActiveSet();
     if (!activeSet || !activeSet.slots) return;
     const btn = document.getElementById("btnGlResolveIds");
-    if (btn) { btn.disabled = true; btn.textContent = "⏳ Resolving..."; }
+    if (btn && !silent) { btn.disabled = true; btn.textContent = "⏳ Resolving..."; }
 
     try {
       const slotsToEnrich = [];
@@ -1319,7 +1313,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
         }
       });
 
-      // Step 1: Enrich missing item IDs by name using main.js enrichRouteItems
       if (slotsToEnrich.length > 0 && window.wowHub && typeof window.wowHub.enrichRouteItems === "function") {
         const res = await window.wowHub.enrichRouteItems(slotsToEnrich.map(x => ({ item: x.item, slot: x.slot })));
         const list = (res && (res.items || res)) || [];
@@ -1338,41 +1331,50 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
         }
       }
 
-      // Step 2: Resolve live WoW: Forever (dataEnv=16) ilvl, quality & stats
       if (idsToResolve.length > 0 && window.wowHub && typeof window.wowHub.resolveItems === "function") {
-        const resolved = await window.wowHub.resolveItems(idsToResolve.map(x => ({ id: x.id })));
-        const map = (resolved && resolved.items) || resolved || {};
+        const resolved = await window.wowHub.resolveItems(idsToResolve.map(x => ({ id: x.id })), !!forceRefresh);
+        let updatedCount = 0;
         idsToResolve.forEach(({ slotId, id }) => {
-          const info = map[String(id)];
+          const info = pickResolvedRecord(resolved, id);
           const entry = activeSet.slots[slotId];
           if (info && entry) {
             if (info.ilvl) entry.ilvl = info.ilvl;
             if (info.quality != null) entry.quality = info.quality;
-            if (info.stats) entry.stats = info.stats;
+            const statsStr = formatStatsText(info.stats);
+            if (statsStr) entry.stats = statsStr;
+            updatedCount++;
           }
         });
+        activeSet.updatedAt = Date.now();
+        persist();
+        renderGearListsTab();
+        if (!silent) notify(`📘 Resolved live WoW: Forever IDs & stats (${updatedCount} slots)!`);
+      } else {
+        activeSet.updatedAt = Date.now();
+        persist();
+        renderGearListsTab();
+        if (!silent) notify("No item IDs found to resolve.");
       }
-
-      activeSet.updatedAt = Date.now();
-      persist();
-      renderGearListsTab();
-      notify("📘 Resolved live WoW: Forever IDs & stats for this Gear List!");
     } catch (e) {
-      notify("Could not resolve all items — check connection or edit IDs manually.");
+      if (!silent) notify("Could not resolve all items — check connection or edit IDs manually.");
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "📘 Resolve Forever IDs"; }
+      if (btn && !silent) { btn.disabled = false; btn.textContent = "📘 Resolve Forever IDs"; }
     }
   };
 
-  // --- Push Missing Slot(s) to Upgrade Route ---
+  window.glRefreshTooltipsFromCache = async function (forceRefresh = false) {
+    await window.glResolveActiveSetIds(!!forceRefresh, true);
+  };
+
   function pushEntryIntoUpgradeRoute(slotMeta, entry, specRole) {
     if (typeof state !== "object" || !state) return false;
     if (!state.upgradeRoutes) state.upgradeRoutes = {};
     const routeKey = specRole === "shadow" ? "shadow" : "holy";
     if (!state.upgradeRoutes[routeKey]) {
-      state.upgradeRoutes[routeKey] = { updatedAt: Date.now(), items: [], rawNotes: "", history: [] };
+      state.upgradeRoutes[routeKey] = { updatedAt: Date.now(), steps: [], rawNotes: "", history: [] };
     }
-    const items = state.upgradeRoutes[routeKey].items;
+    const items = state.upgradeRoutes[routeKey].steps || state.upgradeRoutes[routeKey].items || [];
+    if (!Array.isArray(state.upgradeRoutes[routeKey].steps)) state.upgradeRoutes[routeKey].steps = items;
     const normTarget = normName(entry.name);
     const exists = items.some(it =>
       (entry.id && it.itemId && Number(it.itemId) === Number(entry.id)) ||
@@ -1390,7 +1392,7 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
       gain: "BiS Target",
       priority: items.length + 1,
       notes: [entry.notes, entry.alt ? `Alt: ${entry.alt}` : ""].filter(Boolean).join(" · "),
-      obtained: false
+      done: false
     });
     return true;
   }
@@ -1431,7 +1433,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     }
   };
 
-  // --- Export (Discord / JSON) ---
   window.glExportActiveSet = function (fmt) {
     const activeSet = getActiveSet();
     if (!activeSet) return;
@@ -1470,7 +1471,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     }
   };
 
-  // --- 1-Click Ask Gemini to Audit Active Gear List ---
   window.glAskGeminiAuditSet = function () {
     const activeSet = getActiveSet();
     if (!activeSet) return;
@@ -1505,9 +1505,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
     }
   };
 
-  // ---------------------------------------------------------------------------
-  // Hook switchMode & switchCharacter Cleanly (No app.js Edits Needed!)
-  // ---------------------------------------------------------------------------
   function installHooks() {
     ensureDomMounted();
 
@@ -1558,12 +1555,10 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
       const origRenderChar = window.renderCharacter;
       const wrappedRC = function () {
         const out = origRenderChar.apply(this, arguments);
-        // Keep badge & live equipped status synced when gear changes
         const panel = document.getElementById("panel-gearlists");
         if (panel && panel.classList.contains("active")) {
           renderGearListsTab();
         } else {
-          // Light badge refresh
           try {
             const activeSet = getActiveSet();
             const badge = document.getElementById("badge-gearlists");
@@ -1583,7 +1578,6 @@ Back	Shroud of Vitality	Hyjal Summit — Elder Minderel" oninput="glPreviewImpor
   function boot() {
     installHooks();
     renderGearListsTab();
-    // Restore active tab if user closed app while on Gear Lists
     setTimeout(() => {
       installHooks();
       renderGearListsTab();

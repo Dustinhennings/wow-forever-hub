@@ -1,16 +1,15 @@
 // ==============================================================================
-// Modular Raid Prep Hub (v1.14.0)
-//   • Externalizes raid boss guides into renderer/raid-guides.json + custom overrides
-//   • Live Blizzard / ForeverChanges Hotfix Watcher + Patchless Guide Updater
-//   • Automatic US Tuesday 7:00 AM PST (15:00 UTC) reset for bossKills & weeklyQuests
-//   • Live auto-synced Watchers reputation bar, Phase 1 factions & Brooch/Shards check
-//   • Merges both raidLockouts (with resetAt validation) & ENCOUNTER_END boss kills
-//   • Cleanly removes FR & Consumes subtab (prepped for future ForeverPrep integration)
+// Modular Raid Prep Hub (v1.17.0)
+// • Externalizes raid boss guides into renderer/raid-guides.json + custom overrides
+// • Upgraded multi-source Hotfix Watcher (ForeverChanges + Blizzard #24315281)
+// • Surfaces Hotfix Digest headlines & per-source diagnostics inside modal
+// • Automatic US Tuesday 7:00 AM PST (15:00 UTC) reset for bossKills & weeklyQuests
+// • Live auto-synced Watchers reputation bar, Phase 1 factions & Brooch/Shards check
+// • Merges both raidLockouts (with resetAt validation) & ENCOUNTER_END boss kills
 // ==============================================================================
 (function () {
   const REF_TUESDAY_UTC_MS = Date.UTC(2026, 0, 6, 15, 0, 0); // Tue Jan 6 2026 15:00 UTC (7:00 AM PST)
   const WEEK_MS = 7 * 86400 * 1000;
-  const HOTFIX_AUTO_INTERVAL_MS = 12 * 3600 * 1000;
 
   let loadedGuideMeta = {
     hotfixDate: "2026-12-17",
@@ -49,7 +48,6 @@
     const currentResetMs = getCurrentWeeklyResetMs(Date.now());
     let changed = false;
 
-    // 1. Reset account-level weekly quests (Pix Xizzix In Demand & Field of Honor)
     if (!state.weeklyQuests) {
       state.weeklyQuests = { inDemandRotation: "elven", inDemand: false, pvp: false, resetWeekMs: currentResetMs };
     }
@@ -67,7 +65,6 @@
       changed = true;
     }
 
-    // 2. Reset active character's bossKills if stamped from a prior reset week
     if (!state.altMeta) state.altMeta = {};
     const activePrevReset = Number(state.altMeta.lastWeeklyResetMs) || 0;
     if (activePrevReset > 0 && activePrevReset < currentResetMs) {
@@ -82,7 +79,6 @@
       changed = true;
     }
 
-    // 3. Reset every character stored in state.characters roster
     if (state.characters && typeof state.characters === "object") {
       Object.values(state.characters).forEach(rec => {
         if (!rec || typeof rec !== "object") return;
@@ -118,7 +114,6 @@
   // ---------------------------------------------------------------------------
   // 2. Synchronous Overrides (run BEFORE app.js init() completes!)
   // ---------------------------------------------------------------------------
-  // Remove FR & Consumes subtab cleanly (no-op so app.js init / switchCharacter never throw)
   window.renderRaidPrepSubtab = function () {};
   window.askGeminiRaidAudit = function () {};
 
@@ -135,7 +130,6 @@
     if (typeof scheduleSave === "function") scheduleSave();
   };
 
-  // Wrap updateResetTimers so crossing Tuesday 7:00 AM PST automatically resets kills/quests live
   const origUpdateResetTimers = window.updateResetTimers;
   if (typeof origUpdateResetTimers === "function" && !origUpdateResetTimers._raidHubWrapped) {
     const wrappedTimers = function () {
@@ -181,7 +175,6 @@
     const doorReady = wr.brooch || (isHonoredPlus && shardCount >= 5 && wr.filigree);
     const barColor = STANDING_COLOR[wr.standing] || "var(--accent)";
 
-    // Other synced Phase 1 reputations
     const allReps = (state && state.altMeta && state.altMeta.reputations) || {};
     const otherFactions = Object.entries(allReps).filter(([name]) => name !== "The Watchers");
     const otherRepsHtml = otherFactions.length
@@ -198,7 +191,7 @@
 
     const syncTag = wr.autoSynced
       ? `<span class="tag green" title="Pulled automatically from in-game WoWForeverHubSync">Auto-Synced ✓</span>`
-      : `<span class="tag muted" title="Update WoWForeverHubSync v2.4.0 via 🧩 Addon to pull rep automatically">Manual (Update Addon for Auto)</span>`;
+      : `<span class="tag muted" title="Update WoWForeverHubSync via 🧩 Addon to pull rep automatically">Manual (Update Addon for Auto)</span>`;
 
     return `
       <div class="watchers-card">
@@ -266,7 +259,6 @@
         if (clean === bClean || clean.includes(bClean) || bClean.includes(clean)) {
           candidates.push(b.id);
         } else {
-          // Handle twin/commander encounters like "Ravus" or "Valdrus Blackthorne" -> "The Wild King"
           const aliases = {
             bd_ravus: ["ravus", "darlissa"],
             bd_dellynar: ["del'lynar", "dellynar", "songwood"],
@@ -314,13 +306,12 @@
     }
     rec.altMeta.lastWeeklyResetMs = currentResetMs;
 
-    // 1. Validate raidLockouts against resetAt (ignore stale lockouts from prior week!)
     if (!rec.bossKills) rec.bossKills = {};
     if (Array.isArray(data.raidLockouts) && data.raidLockouts.length > 0) {
       data.raidLockouts.forEach(lk => {
         if (!lk) return;
         const resetAtMs = Number(lk.resetAt) ? Number(lk.resetAt) * 1000 : 0;
-        if (resetAtMs > 0 && resetAtMs <= nowMs) return; // expired lockout from last week!
+        if (resetAtMs > 0 && resetAtMs <= nowMs) return;
         const rName = String(lk.name || "").toLowerCase();
         const killedList = Array.isArray(lk.bosses) ? lk.bosses : [];
         if (rName.includes("onyxia") && ((Number(lk.killed) || 0) > 0 || killedList.length > 0)) {
@@ -339,7 +330,6 @@
       });
     }
 
-    // 2. Merge ENCOUNTER_END kills stamped for the CURRENT Tuesday reset week
     if (Array.isArray(data.encounterKills) && data.encounterKills.length > 0) {
       data.encounterKills.forEach(ek => {
         if (!ek || !ek.name) return;
@@ -354,7 +344,6 @@
       });
     }
 
-    // 3. Merge live Phase 1 Reputations (including The Watchers!)
     if (data.reputations && typeof data.reputations === "object" && Object.keys(data.reputations).length > 0) {
       rec.altMeta.reputations = data.reputations;
       const wRep = data.reputations["The Watchers"];
@@ -368,7 +357,6 @@
       }
     }
 
-    // 4. Auto-check Brooch of the Wardens, Intricate Filigree & 5 Corrupted Shards
     if (data.watchersItems && typeof data.watchersItems === "object") {
       if (!rec.watchersRep) rec.watchersRep = { standing: "Neutral", currentRep: 0, shards: {}, filigree: false, brooch: false };
       if (!rec.watchersRep.shards) rec.watchersRep.shards = {};
@@ -413,12 +401,23 @@
       pill.className = "tag holy";
       pill.textContent = `🔔 New Hotfix: ${lastHotfixCheck.latestDate}`;
       pill.title = `${lastHotfixCheck.latestLabel} — click Update Guides to refresh without a Patch ZIP!`;
+    } else if (lastHotfixCheck && !lastHotfixCheck.ok) {
+      pill.className = "tag muted";
+      pill.textContent = `⚠ Guides: ${loadedGuideMeta.hotfixLabel || loadedGuideMeta.hotfixDate}`;
+      pill.title = lastHotfixCheck.error || "Could not reach hotfix sources";
     } else {
       pill.className = "tag green";
       pill.textContent = `✓ Guides: ${loadedGuideMeta.hotfixLabel || loadedGuideMeta.hotfixDate}`;
       pill.title = loadedGuideMeta.sourceNote || "Raid Prep Hub guides are up to date";
     }
   }
+
+  window.setLatestHotfixResult = function (res) {
+    if (!res) return;
+    lastHotfixCheck = res;
+    updateHotfixStatusUI();
+    renderRaidGuidesModalStatus();
+  };
 
   window.checkRaidHotfixesUI = async function (silent = false) {
     if (!window.wowHub || typeof window.wowHub.checkRaidHotfixes !== "function") return null;
@@ -434,15 +433,23 @@
         }
         updateHotfixStatusUI();
         renderRaidGuidesModalStatus();
+        if (res.cacheInvalidated && typeof window.refreshAllTrackedItemsAfterHotfix === "function") {
+          window.refreshAllTrackedItemsAfterHotfix(res.latestDate);
+        }
         if (!silent && typeof showToast === "function") {
           if (res.hasUpdate) {
-            showToast(`🔔 New WoW: Forever hotfix detected (${res.latestDate})! Click Update Guides to pull it.`);
+            showToast(`🔔 New WoW: Forever hotfix detected (${res.latestDate})! Click Update Guides or open 🔔 Updates.`);
           } else {
             showToast(`✅ Raid guides are current through ${res.latestDate}!`);
           }
         }
-      } else if (!silent && typeof showToast === "function") {
-        showToast((res && res.error) || "Could not check hotfixes right now.");
+      } else {
+        lastHotfixCheck = res || { ok: false, error: "Could not check hotfixes right now." };
+        updateHotfixStatusUI();
+        renderRaidGuidesModalStatus();
+        if (!silent && typeof showToast === "function") {
+          showToast(lastHotfixCheck.error || "Could not check hotfixes right now.");
+        }
       }
       return res;
     } finally {
@@ -456,15 +463,28 @@
     const customBadge = loadedGuideMeta.isCustom ? " (Custom Saved)" : " (Bundled)";
     let extra = "";
     if (lastHotfixCheck && lastHotfixCheck.ok) {
+      const srcRow = Array.isArray(lastHotfixCheck.sources) && lastHotfixCheck.sources.length
+        ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${lastHotfixCheck.sources.map(s =>
+            s.ok
+              ? `<span class="tag green">✓ ${esc(s.name)}: ${esc(s.latestDate)}</span>`
+              : `<span class="tag muted" title="${esc(s.error || "")}">⚠ ${esc(s.name)}: Offline</span>`
+          ).join("")}</div>`
+        : "";
+      const digestHtml = Array.isArray(lastHotfixCheck.digest) && lastHotfixCheck.digest.length
+        ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:11.5px;color:#cbd5e1;line-height:1.45;">${lastHotfixCheck.digest.map(d => `<li>${esc(d)}</li>`).join("")}</ul>`
+        : "";
       if (lastHotfixCheck.hasUpdate) {
-        extra = `<div style="margin-top:6px;color:var(--gold);font-weight:700;">🔔 Newer hotfix live: ${esc(lastHotfixCheck.latestLabel)} — <a class="wow-link" href="#" onclick="event.preventDefault(); closeAllModals(); openSite('${esc(lastHotfixCheck.latestUrl)}')">Open Notes ↗</a></div>`;
+        const safeUrl = /^https?:\/\//i.test(lastHotfixCheck.latestUrl || "") ? lastHotfixCheck.latestUrl : "https://foreverchanges.pro/patch-notes";
+        extra = `<div style="margin-top:6px;color:var(--gold);font-weight:700;">🔔 Newer hotfix live: ${esc(lastHotfixCheck.latestLabel)} — <a class="wow-link" href="#" onclick="event.preventDefault(); closeAllModals(); openSite('${esc(safeUrl)}')">Open Notes ↗</a></div>${srcRow}${digestHtml}`;
       } else {
-        extra = `<div style="margin-top:5px;color:var(--green);">✓ Checked ${esc((lastHotfixCheck.sourcesChecked || []).join(" & "))} — latest hotfix is ${esc(lastHotfixCheck.latestDate)} (up to date).</div>`;
+        extra = `<div style="margin-top:5px;color:var(--green);">✓ Checked ${esc((lastHotfixCheck.sourcesChecked || []).join(" & "))} — latest hotfix is ${esc(lastHotfixCheck.latestDate)} (up to date).</div>${srcRow}`;
       }
+    } else if (lastHotfixCheck && !lastHotfixCheck.ok) {
+      extra = `<div style="margin-top:6px;color:#fca5a5;">⚠ ${esc(lastHotfixCheck.error || "Hotfix check failed.")}</div>`;
     }
     banner.innerHTML = `
       <div><strong>Active Raid Guides:</strong> <span style="color:var(--accent);">${esc(loadedGuideMeta.hotfixLabel)}</span>${customBadge} · Date: <code>${esc(loadedGuideMeta.hotfixDate)}</code></div>
-      <div style="font-size:11.5px;color:var(--muted);margin-top:3px;">Updates save directly to <code>raid-guides-custom.json</code> (protected from Patch ZIPs) — no app restart or Patch ZIP needed!</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:3px;">Updates save directly to <code>raid-guides-custom.json</code> (protected from Patch ZIPs) — no app restart needed!</div>
       ${extra}
     `;
   }
@@ -478,9 +498,9 @@
 
   window.askGeminiForRaidGuideUpdate = function () {
     const latestUrl = (lastHotfixCheck && lastHotfixCheck.latestUrl)
-      || "https://foreverchanges.pro/patch-notes/raid-changes/";
+      || "https://foreverchanges.pro/patch-notes";
     const prompt = [
-      `Check the latest WoW: Forever hotfixes and raid tuning changes (especially ${latestUrl} and Blizzard's running WoW: Forever Hotfixes post) since ${loadedGuideMeta.hotfixDate}.`,
+      `Check the latest WoW: Forever hotfixes and raid tuning changes (especially ${latestUrl} and Blizzard's running WoW: Forever Hotfixes post #24315281) since ${loadedGuideMeta.hotfixDate}.`,
       `Return an updated JSON block labeled \`wowhub-raid-guides\` matching this exact schema so my WoW Forever Hub app can apply it patchlessly into raid-guides-custom.json:`,
       "```wowhub-raid-guides",
       JSON.stringify({
@@ -581,7 +601,7 @@
   };
 
   // ---------------------------------------------------------------------------
-  // 6. Bootstrap on DOM Ready
+  // 6. Bootstrap on DOM Ready (auto-check handled centrally by updates-hub.js!)
   // ---------------------------------------------------------------------------
   window.addEventListener("DOMContentLoaded", () => {
     setTimeout(async () => {
@@ -596,18 +616,11 @@
 
       enforceTuesdayWeeklyReset(true);
 
-      // Update weekly reset note in Raid Prep Hub header
       const resetHintEl = document.getElementById("raidAutoResetHint");
       if (resetHintEl) {
         const curReset = getCurrentWeeklyResetMs(Date.now());
         resetHintEl.textContent = `Week of ${formatResetDateShort(curReset)} · Auto-resets Tue 7 AM PST`;
       }
-
-      // Background hotfix check (max once per 12h so startup stays snappy)
-      const lastChk = (typeof state === "object" && state && Number(state.lastHotfixCheckAt)) || 0;
-      if (Date.now() - lastChk >= HOTFIX_AUTO_INTERVAL_MS) {
-        window.checkRaidHotfixesUI(true);
-      }
-    }, 500);
+    }, 350);
   });
 })();

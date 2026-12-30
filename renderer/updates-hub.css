@@ -1,0 +1,169 @@
+/* ==============================================================================
+   Unified Launch Update Center, Startup Popup & Native Fallback Tooltips (v1.17.0)
+   ============================================================================== */
+
+.status-link.updates-btn {
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 5px;
+  padding: 1px 7px;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.status-link.updates-btn:hover {
+  background: var(--surface-hover);
+  text-decoration: none;
+  color: #fff;
+}
+.status-link.updates-btn.up-to-date {
+  color: var(--green);
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.38);
+}
+.status-link.updates-btn.has-updates {
+  color: var(--gold);
+  background: rgba(245, 196, 81, 0.18);
+  border-color: rgba(245, 196, 81, 0.65);
+  box-shadow: 0 0 10px rgba(245, 196, 81, 0.25);
+}
+
+.uh-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.uh-card {
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.uh-card.has-new {
+  border-color: rgba(245, 196, 81, 0.55);
+  background: linear-gradient(135deg, rgba(245, 196, 81, 0.08), #0b0e16 65%);
+}
+.uh-card.is-ok {
+  border-color: rgba(52, 211, 153, 0.38);
+}
+.uh-card.is-err {
+  border-color: rgba(248, 113, 113, 0.42);
+}
+
+.uh-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.uh-card-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.uh-card-sub {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.uh-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.uh-sources-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.uh-digest-list {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-size: 11.8px;
+  color: #dbe4f3;
+  line-height: 1.45;
+}
+.uh-digest-list li {
+  margin-bottom: 2px;
+}
+
+/* ForeverChanges Diff Mini-Button */
+.gl-fc-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1.25;
+}
+.gl-fc-btn:hover {
+  background: rgba(56, 189, 248, 0.24);
+  color: #fff;
+}
+
+/* Native Fallback Dark-Theme WoW Tooltip Card */
+#whFallbackTooltip {
+  position: fixed;
+  z-index: 12000;
+  max-width: 330px;
+  min-width: 220px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(11, 14, 22, 0.97);
+  border: 1px solid #3c4b73;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+  color: #e6ebf5;
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  display: none;
+}
+#whFallbackTooltip.show {
+  display: block;
+}
+.wht-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  margin-bottom: 3px;
+}
+.wht-name.q-0 { color: #9d9d9d; }
+.wht-name.q-1 { color: #ffffff; }
+.wht-name.q-2 { color: #1eff00; }
+.wht-name.q-3 { color: #0070dd; }
+.wht-name.q-4 { color: #a335ee; }
+.wht-name.q-5 { color: #ff8000; }
+
+.wht-line { font-size: 11.6px; }
+.wht-line.ilvl { color: #ffd100; font-weight: 700; }
+.wht-line.bind, .wht-line.slot, .wht-line.type, .wht-line.armor, .wht-line.damage, .wht-line.req { color: #e2e8f0; }
+.wht-line.stat { color: #f8fafc; }
+.wht-line.effect { color: #1eff00; margin-top: 2px; }
+.wht-line.set { color: #ffd100; margin-top: 2px; }
+.wht-line.enchant { color: #1eff00; margin-top: 4px; font-weight: 600; }
+.wht-line.flavor { color: #ffd100; font-style: italic; margin-top: 3px; }
+.wht-line.meta { color: #94a3b8; }
+
+.wht-foot {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(71, 85, 105, 0.7);
+  font-size: 10.5px;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
