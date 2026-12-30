@@ -1,6 +1,6 @@
 // ==============================================================================
-// Modular Raid Prep Hub (v1.17.1)
-// • Externalizes raid boss guides into renderer/raid-guides.json + custom overrides
+// Modular Raid Prep Hub & Patchless Delta Guide Engine (v1.20.0)
+// • Phase 4: Live Hotfix Digest Viewer + boss-ID delta merges (raid-guides-custom.json)
 // • Upgraded multi-source Hotfix Watcher (ForeverChanges + Blizzard #24315281)
 // • Surfaces Hotfix Digest headlines & per-source diagnostics inside modal
 // • Automatic US Tuesday 7:00 AM PST (15:00 UTC) reset for bossKills & weeklyQuests
@@ -372,90 +372,25 @@
     return { raidHits, repSynced };
   };
 
+// ---------------------------------------------------------------------------
+  // 5. Patchless Delta Raid Guides, Live Hotfix Digest Viewer & Boss Badges (v1.20.0)
   // ---------------------------------------------------------------------------
-  // 5. Patchless Raid Guide Loading & Hotfix Watcher UI
-  // ---------------------------------------------------------------------------
-  function applyLoadedGuidesToGlobal(guidesObj, isCustom) {
-    if (!guidesObj || !guidesObj.raids || typeof RAIDS !== "object") return false;
-    ["barrow", "hyjal", "onyxia"].forEach(k => {
-      if (guidesObj.raids[k] && Array.isArray(guidesObj.raids[k].bosses)) {
-        RAIDS[k] = guidesObj.raids[k];
-      }
-    });
-    loadedGuideMeta = {
-      hotfixDate: guidesObj.hotfixDate || "2026-12-17",
-      hotfixLabel: guidesObj.hotfixLabel || "Dec 16–17, 2026 Hotfixes",
-      updatedAt: Number(guidesObj.updatedAt) || 0,
-      isCustom: !!isCustom,
-      sourceNote: guidesObj.sourceNote || ""
-    };
-    updateHotfixStatusUI();
-    if (typeof renderRaidBosses === "function") renderRaidBosses();
-    return true;
+  let rgmActiveTab = "digest"; // digest | delta | history
+  let rgmDigestCat = "all";    // all | raid | matched | class | item_prof
+  let rgmDigestBossFilter = "";
+  let rgmSelectedDigestKeys = new Set();
+  let rgmHasBackup = false;
+  let rgmMergeHistory = [];
+  let rgmDiffPreviewHtml = "";
+  let rgmLastParsedKind = "";  // "delta" | "full" | ""
+
+  function normTipKey(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9%]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
   }
-
-  function updateHotfixStatusUI() {
-    const pill = document.getElementById("raidHotfixStatusPill");
-    if (!pill) return;
-    if (lastHotfixCheck && lastHotfixCheck.ok && lastHotfixCheck.hasUpdate) {
-      pill.className = "tag holy";
-      pill.textContent = `🔔 New Hotfix: ${lastHotfixCheck.latestDate}`;
-      pill.title = `${lastHotfixCheck.latestLabel} — click Update Guides to refresh without a Patch ZIP!`;
-    } else if (lastHotfixCheck && !lastHotfixCheck.ok) {
-      pill.className = "tag muted";
-      pill.textContent = `⚠ Guides: ${loadedGuideMeta.hotfixLabel || loadedGuideMeta.hotfixDate}`;
-      pill.title = lastHotfixCheck.error || "Could not reach hotfix sources";
-    } else {
-      pill.className = "tag green";
-      pill.textContent = `✓ Guides: ${loadedGuideMeta.hotfixLabel || loadedGuideMeta.hotfixDate}`;
-      pill.title = loadedGuideMeta.sourceNote || "Raid Prep Hub guides are up to date";
-    }
-  }
-
-  window.setLatestHotfixResult = function (res) {
-    if (!res) return;
-    lastHotfixCheck = res;
-    updateHotfixStatusUI();
-    renderRaidGuidesModalStatus();
-  };
-
-  window.checkRaidHotfixesUI = async function (silent = false) {
-    if (!window.wowHub || typeof window.wowHub.checkRaidHotfixes !== "function") return null;
-    const btn = document.getElementById("btnCheckRaidHotfixes");
-    if (btn && !silent) { btn.disabled = true; btn.textContent = "⏳ Checking..."; }
-    try {
-      const res = await window.wowHub.checkRaidHotfixes();
-      if (res && res.ok) {
-        lastHotfixCheck = res;
-        if (typeof state === "object" && state) {
-          state.lastHotfixCheckAt = Date.now();
-          if (typeof scheduleSave === "function") scheduleSave();
-        }
-        updateHotfixStatusUI();
-        renderRaidGuidesModalStatus();
-        if (res.cacheInvalidated && typeof window.refreshAllTrackedItemsAfterHotfix === "function") {
-          window.refreshAllTrackedItemsAfterHotfix(res.latestDate);
-        }
-        if (!silent && typeof showToast === "function") {
-          if (res.hasUpdate) {
-            showToast(`🔔 New WoW: Forever hotfix detected (${res.latestDate})! Click Update Guides or open 🔔 Updates.`);
-          } else {
-            showToast(`✅ Raid guides are current through ${res.latestDate}!`);
-          }
-        }
-      } else {
-        lastHotfixCheck = res || { ok: false, error: "Could not check hotfixes right now." };
-        updateHotfixStatusUI();
-        renderRaidGuidesModalStatus();
-        if (!silent && typeof showToast === "function") {
-          showToast(lastHotfixCheck.error || "Could not check hotfixes right now.");
-        }
-      }
-      return res;
-    } finally {
-      if (btn && !silent) { btn.disabled = false; btn.textContent = "🔍 Check Hotfixes"; }
-    }
-  };
 
   function decodeEntitiesSafe(s) {
     return String(s == null ? "" : s)
@@ -478,196 +413,680 @@
       .replace(/&amp;/gi, "&");
   }
 
+  function isEntryAlreadyInGuide(entry) {
+    if (!entry || !entry.text || typeof RAIDS !== "object") return false;
+    const tk = normTipKey(entry.text);
+    if (!tk || tk.length < 10) return false;
+    const checkText = hay => {
+      const hk = normTipKey(hay);
+      if (!hk) return false;
+      return hk.includes(tk) || (hk.length >= 25 && tk.includes(hk));
+    };
+    if (entry.raidKey && RAIDS[entry.raidKey]) {
+      const r = RAIDS[entry.raidKey];
+      if (entry.bossId) {
+        const b = (r.bosses || []).find(x => x.id === entry.bossId);
+        if (b && Array.isArray(b.raidTips)) {
+          return b.raidTips.some(t => checkText(t));
+        }
+      }
+      return checkText(r.desc || "");
+    }
+    return false;
+  }
+
+  function getUnappliedHotfixCountForBoss(bossId) {
+    if (!bossId || !lastHotfixCheck || !Array.isArray(lastHotfixCheck.structuredDigest)) return 0;
+    return lastHotfixCheck.structuredDigest.filter(e =>
+      e && e.bossId === bossId && !isEntryAlreadyInGuide(e)
+    ).length;
+  }
+
+  function applyLoadedGuidesToGlobal(guidesObj, isCustom, hasBackupFlag) {
+    if (!guidesObj || !guidesObj.raids || typeof RAIDS !== "object") return false;
+    ["barrow", "hyjal", "onyxia"].forEach(k => {
+      if (guidesObj.raids[k] && Array.isArray(guidesObj.raids[k].bosses)) {
+        RAIDS[k] = guidesObj.raids[k];
+      }
+    });
+    loadedGuideMeta = {
+      hotfixDate: guidesObj.hotfixDate || "2026-12-17",
+      hotfixLabel: guidesObj.hotfixLabel || "Dec 16–17, 2026 Hotfixes",
+      updatedAt: Number(guidesObj.updatedAt) || 0,
+      isCustom: !!isCustom,
+      sourceNote: guidesObj.sourceNote || ""
+    };
+    if (typeof hasBackupFlag === "boolean") rgmHasBackup = hasBackupFlag;
+    if (Array.isArray(guidesObj.mergeHistory)) rgmMergeHistory = guidesObj.mergeHistory;
+    updateHotfixStatusUI();
+    if (typeof renderRaidBosses === "function") renderRaidBosses();
+    return true;
+  }
+
+  function decorateBossCardsWithHotfixBadges() {
+    const grid = document.getElementById("bossGrid");
+    if (!grid) return;
+    const cards = grid.querySelectorAll(".boss-card");
+    cards.forEach(card => {
+      const cb = card.querySelector('input[type="checkbox"][onchange*="toggleBossKill"]');
+      const metaBar = card.querySelector(".boss-meta-bar");
+      if (!cb || !metaBar) return;
+      const m = (cb.getAttribute("onchange") || "").match(/toggleBossKill\('([^']+)'/);
+      if (!m) return;
+      const bossId = m[1];
+      const existing = metaBar.querySelector(".boss-hotfix-pill");
+      if (existing) existing.remove();
+      const cnt = getUnappliedHotfixCountForBoss(bossId);
+      if (cnt > 0) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "boss-hotfix-pill";
+        pill.textContent = `🔥 +${cnt} Hotfix${cnt === 1 ? "" : "es"}`;
+        pill.title = "Unapplied live hotfix note(s) found for this boss — click to review & merge!";
+        pill.onclick = ev => {
+          ev.stopPropagation();
+          window.openRaidGuidesModal({ tab: "digest", bossId });
+        };
+        metaBar.insertBefore(pill, metaBar.firstChild);
+      }
+    });
+  }
+
+  // Wrap renderRaidBosses cleanly so hotfix pills appear automatically on every render
+  function installBossRenderDecorator() {
+    if (typeof window.renderRaidBosses === "function" && !window.renderRaidBosses._v120HotfixHook) {
+      const origRender = window.renderRaidBosses;
+      const wrapped = function () {
+        const out = origRender.apply(this, arguments);
+        decorateBossCardsWithHotfixBadges();
+        return out;
+      };
+      wrapped._v120HotfixHook = true;
+      window.renderRaidBosses = wrapped;
+    }
+  }
+
+  function updateHotfixStatusUI() {
+    const pill = document.getElementById("raidHotfixStatusPill");
+    if (!pill) return;
+    const unappliedBossHits = (lastHotfixCheck && Array.isArray(lastHotfixCheck.structuredDigest))
+      ? lastHotfixCheck.structuredDigest.filter(e => e.raidKey && !isEntryAlreadyInGuide(e)).length
+      : 0;
+    if (lastHotfixCheck && lastHotfixCheck.ok && (lastHotfixCheck.hasUpdate || unappliedBossHits > 0)) {
+      pill.className = "tag holy";
+      pill.textContent = unappliedBossHits > 0
+        ? `🔥 ${unappliedBossHits} Hotfix Match${unappliedBossHits === 1 ? "" : "es"}`
+        : `🔔 New Hotfix: ${lastHotfixCheck.latestDate}`;
+      pill.title = `${lastHotfixCheck.latestLabel || lastHotfixCheck.latestDate} — click Update Guides to open Live Hotfix Digest!`;
+    } else if (lastHotfixCheck && !lastHotfixCheck.ok) {
+      pill.className = "tag muted";
+      pill.textContent = `⚠ Guides: ${loadedGuideMeta.hotfixLabel || loadedGuideMeta.hotfixDate}`;
+      pill.title = lastHotfixCheck.error || "Could not reach hotfix sources";
+    } else {
+      pill.className = "tag green";
+      pill.textContent = `✓ Guides: ${loadedGuideMeta.hotfixLabel || loadedGuideMeta.hotfixDate}`;
+      pill.title = loadedGuideMeta.sourceNote || "Raid Prep Hub guides are up to date";
+    }
+    decorateBossCardsWithHotfixBadges();
+  }
+
+  window.setLatestHotfixResult = function (res) {
+    if (!res) return;
+    lastHotfixCheck = res;
+    updateHotfixStatusUI();
+    renderRaidGuidesModalStatus();
+    if (document.getElementById("raidGuidesModal")?.classList.contains("open")) {
+      renderDigestTab();
+    }
+  };
+
+  window.checkRaidHotfixesUI = async function (silent = false) {
+    if (!window.wowHub || typeof window.wowHub.checkRaidHotfixes !== "function") return null;
+    const btn = document.getElementById("btnCheckRaidHotfixes");
+    const modalBtn = document.getElementById("btnRgmRecheck");
+    if (btn && !silent) { btn.disabled = true; btn.textContent = "⏳ Checking..."; }
+    if (modalBtn && !silent) { modalBtn.disabled = true; modalBtn.textContent = "⏳ Pulling..."; }
+    try {
+      const res = await window.wowHub.checkRaidHotfixes();
+      if (res && res.ok) {
+        lastHotfixCheck = res;
+        if (typeof state === "object" && state) {
+          state.lastHotfixCheckAt = Date.now();
+          if (typeof scheduleSave === "function") scheduleSave();
+        }
+        updateHotfixStatusUI();
+        renderRaidGuidesModalStatus();
+        renderDigestTab();
+        if (res.cacheInvalidated && typeof window.refreshAllTrackedItemsAfterHotfix === "function") {
+          window.refreshAllTrackedItemsAfterHotfix(res.latestDate);
+        }
+        if (!silent && typeof showToast === "function") {
+          const cnt = Array.isArray(res.structuredDigest) ? res.structuredDigest.filter(e => e.raidKey && !isEntryAlreadyInGuide(e)).length : 0;
+          if (cnt > 0) {
+            showToast(`🔥 Found ${cnt} unapplied raid hotfix line(s) through ${res.latestDate}!`);
+          } else if (res.hasUpdate) {
+            showToast(`🔔 New hotfix (${res.latestDate}) pulled — review Live Hotfix Digest!`);
+          } else {
+            showToast(`✅ Raid guides are current through ${res.latestDate}!`);
+          }
+        }
+      } else {
+        lastHotfixCheck = res || { ok: false, error: "Could not check hotfixes right now." };
+        updateHotfixStatusUI();
+        renderRaidGuidesModalStatus();
+        renderDigestTab();
+        if (!silent && typeof showToast === "function") {
+          showToast(lastHotfixCheck.error || "Could not check hotfixes right now.");
+        }
+      }
+      return res;
+    } finally {
+      if (btn && !silent) { btn.disabled = false; btn.textContent = "🔍 Check Hotfixes"; }
+      if (modalBtn && !silent) { modalBtn.disabled = false; modalBtn.textContent = "↻ Pull Latest Feed"; }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Modal DOM Builder (3 Tabs: Live Digest | Delta JSON | History & Undo)
+  // ---------------------------------------------------------------------------
+  function enhanceRaidGuidesModalUi() {
+    const modal = document.getElementById("raidGuidesModal");
+    if (!modal || modal.dataset.v120Enhanced === "1") return;
+    modal.dataset.v120Enhanced = "1";
+
+    const headTitle = modal.querySelector(".modal-head h3");
+    if (headTitle) headTitle.textContent = "🔥 Patchless Raid Guides & Hotfix Digest";
+
+    const body = modal.querySelector(".modal-body");
+    if (!body) return;
+
+    body.innerHTML = `
+      <div class="addon-modal-banner" id="rgmStatusBanner">Loading active guide status...</div>
+      <div class="rgm-tab-bar">
+        <button type="button" class="rgm-tab active" id="rgmTab-digest" onclick="rgmSwitchTab('digest')">🔥 Live Hotfix Digest</button>
+        <button type="button" class="rgm-tab" id="rgmTab-delta" onclick="rgmSwitchTab('delta')">⚡ Delta JSON (AI / Manual)</button>
+        <button type="button" class="rgm-tab" id="rgmTab-history" onclick="rgmSwitchTab('history')">📜 History &amp; Restore</button>
+      </div>
+
+      <!-- TAB 1: Live Hotfix Digest -->
+      <div class="rgm-pane active" id="rgmPane-digest"></div>
+
+      <!-- TAB 2: Delta JSON (AI / Manual) -->
+      <div class="rgm-pane" id="rgmPane-delta">
+        <div class="rgm-steps-grid">
+          <div class="rgm-step-card">
+            <div class="rgm-step-head"><span class="rgm-step-badge">STEP 1</span><span class="rgm-step-title">Ask Gemini for Delta</span></div>
+            <div class="rgm-step-desc">Requests a tiny <code>wowhub-raid-delta</code> JSON for <strong>only affected bosses</strong> — no 34KB full-file rewrite!</div>
+            <button type="button" class="bar-btn purple" onclick="askGeminiForRaidGuideUpdate()">✨ Ask Gemini for Delta JSON</button>
+          </div>
+          <div class="rgm-step-card">
+            <div class="rgm-step-head"><span class="rgm-step-badge gold">STEP 2</span><span class="rgm-step-title">Capture Reply</span></div>
+            <div class="rgm-step-desc">Accepts both compact <code>wowhub-raid-delta</code> and legacy full <code>wowhub-raid-guides</code> JSON blocks.</div>
+            <button type="button" class="bar-btn gold" onclick="captureRaidGuidesFromGemini()">📥 Capture from Gemini</button>
+          </div>
+          <div class="rgm-step-card">
+            <div class="rgm-step-head"><span class="rgm-step-badge green">STEP 3</span><span class="rgm-step-title">Preview &amp; Merge</span></div>
+            <div class="rgm-step-desc">Safely merges into <code>raid-guides-custom.json</code>. Personal guild notes &amp; kill checks stay untouched.</div>
+            <button type="button" class="mini-btn accent" onclick="rgmPasteSampleDelta()">📋 Load Sample Delta</button>
+          </div>
+        </div>
+        <div class="field" style="margin-top:8px;">
+          <label>Delta or Full Raid Guides JSON</label>
+          <textarea id="rgmJsonInput" rows="7" placeholder='{"hotfixDate":"2026-12-23","hotfixLabel":"Dec 23 Hotfix Delta","raids":{"barrow":{"bosses":[{"id":"bd_sonya","appendTips":["[Dec 18] Seat of the Raven combat bug fixed."]}]}}}'></textarea>
+          <div id="rgmJsonStatusLine" class="rgm-json-status">Paste or capture a wowhub-raid-delta (or full wowhub-raid-guides) JSON block above.</div>
+        </div>
+        <div id="rgmDiffPreviewMount"></div>
+      </div>
+
+      <!-- TAB 3: History & Restore -->
+      <div class="rgm-pane" id="rgmPane-history"></div>
+    `;
+
+    // Wire clean footer buttons
+    const foot = modal.querySelector(".modal-foot");
+    if (foot) {
+      foot.innerHTML = `
+        <button type="button" class="bar-btn" style="margin-right:auto;" id="btnRgmUndoFoot" onclick="rgmUndoLastMergeUI()" disabled>↩ Undo Last Merge</button>
+        <button type="button" class="bar-btn" onclick="resetRaidGuidesToBundled()">↺ Reset Bundled</button>
+        <button type="button" class="bar-btn" onclick="closeAllModals()">Close</button>
+        <button type="button" class="bar-btn green" id="btnRgmSaveFoot" onclick="saveRaidGuidesFromModal()">💾 Merge Delta Live</button>
+      `;
+    }
+
+    const ta = document.getElementById("rgmJsonInput");
+    if (ta) ta.addEventListener("input", updateRgmJsonValidationUI);
+  }
+
+  window.rgmSwitchTab = function (tab) {
+    rgmActiveTab = ["digest", "delta", "history"].includes(tab) ? tab : "digest";
+    ["digest", "delta", "history"].forEach(k => {
+      document.getElementById(`rgmTab-${k}`)?.classList.toggle("active", k === rgmActiveTab);
+      document.getElementById(`rgmPane-${k}`)?.classList.toggle("active", k === rgmActiveTab);
+    });
+    const saveBtn = document.getElementById("btnRgmSaveFoot");
+    if (saveBtn) {
+      saveBtn.style.display = rgmActiveTab === "delta" ? "inline-flex" : "none";
+    }
+    if (rgmActiveTab === "digest") renderDigestTab();
+    if (rgmActiveTab === "history") renderHistoryTab();
+  };
+
+  function renderRaidGuidesModalStatus() {
+    const banner = document.getElementById("rgmStatusBanner");
+    if (!banner) return;
+    const customBadge = loadedGuideMeta.isCustom ? " (Custom Delta Saved)" : " (Bundled)";
+    const srcRow = (lastHotfixCheck && Array.isArray(lastHotfixCheck.sources) && lastHotfixCheck.sources.length)
+      ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${lastHotfixCheck.sources.map(s =>
+          s.ok
+            ? `<span class="tag green">✓ ${esc(s.name)}: ${esc(s.latestDate)}</span>`
+            : `<span class="tag muted" title="${esc(s.error || "")}">⚠ ${esc(s.name)}: Offline</span>`
+        ).join("")}</div>`
+      : "";
+    banner.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">
+        <div><strong>Active Guides:</strong> <span style="color:var(--accent);">${esc(loadedGuideMeta.hotfixLabel)}</span>${customBadge} · Date: <code>${esc(loadedGuideMeta.hotfixDate)}</code></div>
+        <button type="button" class="mini-btn accent" id="btnRgmRecheck" onclick="checkRaidHotfixesUI(false)">↻ Pull Latest Feed</button>
+      </div>
+      <div style="font-size:11.2px;color:var(--muted);margin-top:3px;">🔒 Personal guild notes (<code>save.json</code>) &amp; weekly kill checkboxes are never touched by delta merges or Patch ZIPs.</div>
+      ${srcRow}
+    `;
+    const undoBtn = document.getElementById("btnRgmUndoFoot");
+    if (undoBtn) undoBtn.disabled = !rgmHasBackup;
+  }
+
+  function renderDigestTab() {
+    const mount = document.getElementById("rgmPane-digest");
+    if (!mount) return;
+
+    const allEntries = (lastHotfixCheck && Array.isArray(lastHotfixCheck.structuredDigest))
+      ? lastHotfixCheck.structuredDigest
+      : [];
+
+    if (!allEntries.length) {
+      mount.innerHTML = `
+        <div class="rgm-empty">
+          <strong>${lastHotfixCheck && !lastHotfixCheck.ok ? "Could not reach hotfix feeds right now." : "No live hotfix feed pulled yet this session."}</strong>
+          <div style="color:var(--muted);margin:6px 0 10px;font-size:12px;">Click <strong>↻ Pull Latest Feed</strong> to fetch categorized changes from ForeverChanges &amp; Blizzard News and match them straight to your 24 boss entries.</div>
+          <button type="button" class="bar-btn green" onclick="checkRaidHotfixesUI(false)">↻ Pull Live Hotfix Digest</button>
+        </div>
+      `;
+      return;
+    }
+
+    // Build boss filter dropdown options from matched entries
+    const bossOptsMap = new Map();
+    allEntries.forEach(e => {
+      if (e.bossId && e.bossLabel) bossOptsMap.set(e.bossId, e.bossLabel);
+    });
+    const bossOptsHtml = [...bossOptsMap.entries()]
+      .map(([id, lbl]) => `<option value="${esc(id)}" ${rgmDigestBossFilter === id ? "selected" : ""}>${esc(lbl)}</option>`)
+      .join("");
+
+    const filtered = allEntries.filter(e => {
+      if (rgmDigestBossFilter && e.bossId !== rgmDigestBossFilter) return false;
+      if (rgmDigestCat === "raid") return e.category === "raid" || !!e.raidKey;
+      if (rgmDigestCat === "matched") return !!e.bossId;
+      if (rgmDigestCat === "class") return e.category === "class";
+      if (rgmDigestCat === "item_prof") return e.category === "item" || e.category === "profession";
+      return true;
+    });
+
+    const raidUnapplied = allEntries.filter(e => e.raidKey && !isEntryAlreadyInGuide(e));
+    const selectedCount = [...rgmSelectedDigestKeys].filter(k => raidUnapplied.some(e => normTipKey(e.text) === k)).length;
+
+    const rowsHtml = filtered.map(e => {
+      const k = normTipKey(e.text);
+      const isRaidLine = !!e.raidKey;
+      const alreadyIn = isRaidLine && isEntryAlreadyInGuide(e);
+      const checked = rgmSelectedDigestKeys.has(k) && isRaidLine && !alreadyIn;
+      const catCls = e.category === "raid" ? "fire" : (e.category === "class" ? "shadow" : (e.category === "profession" ? "green" : "accent"));
+      const catLbl = e.category === "profession" ? "Prof" : (e.category.charAt(0).toUpperCase() + e.category.slice(1));
+      return `
+        <div class="rgm-digest-row ${alreadyIn ? "applied" : (e.bossId ? "matched" : "")}">
+          <div class="rgm-digest-left">
+            ${isRaidLine && !alreadyIn
+              ? `<input type="checkbox" ${checked ? "checked" : ""} onchange="rgmToggleDigestEntry('${esc(k)}', this.checked)" title="Select to merge into ${esc(e.bossLabel || e.raidKey)}" />`
+              : `<span class="rgm-check-spacer">${alreadyIn ? "✓" : "·"}</span>`}
+          </div>
+          <div class="rgm-digest-main">
+            <div class="rgm-digest-badges">
+              <span class="tag ${catCls}">${esc(catLbl)}</span>
+              ${e.date ? `<span class="tag muted">${esc(e.date)}</span>` : ""}
+              <span class="tag muted">${esc(e.source || "Feed")}</span>
+              ${e.bossLabel ? `<span class="tag gold">→ ${esc(e.bossLabel)}</span>` : ""}
+              ${alreadyIn ? `<span class="tag green">✓ Already in Guide</span>` : ""}
+            </div>
+            <div class="rgm-digest-text">${esc(decodeEntitiesSafe(e.text))}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    mount.innerHTML = `
+      <div class="rgm-digest-toolbar">
+        <div class="pill-tabs compact">
+          <button type="button" class="pill-tab ${rgmDigestCat === "all" ? "active" : ""}" onclick="rgmSetDigestCat('all')">All (${allEntries.length})</button>
+          <button type="button" class="pill-tab ${rgmDigestCat === "raid" ? "active fire" : ""}" onclick="rgmSetDigestCat('raid')">Raid</button>
+          <button type="button" class="pill-tab ${rgmDigestCat === "matched" ? "active holy" : ""}" onclick="rgmSetDigestCat('matched')">Boss Matches</button>
+          <button type="button" class="pill-tab ${rgmDigestCat === "class" ? "active shadow" : ""}" onclick="rgmSetDigestCat('class')">Classes</button>
+          <button type="button" class="pill-tab ${rgmDigestCat === "item_prof" ? "active accent" : ""}" onclick="rgmSetDigestCat('item_prof')">Items / Profs</button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          ${bossOptsHtml ? `<select onchange="rgmSetBossFilter(this.value)" class="rgm-boss-select"><option value="">All Bosses</option>${bossOptsHtml}</select>` : ""}
+          ${raidUnapplied.length > 0 ? `<button type="button" class="mini-btn" onclick="rgmSelectAllUnapplied()">Select Unapplied (${raidUnapplied.length})</button>` : ""}
+        </div>
+      </div>
+      <div class="rgm-digest-list">${rowsHtml || `<div class="rgm-empty">No entries match this filter.</div>`}</div>
+      <div class="rgm-digest-actionbar">
+        <span style="font-size:11.6px;color:var(--muted);">
+          ${raidUnapplied.length > 0
+            ? `Check raid/boss lines above to merge directly into <code>raid-guides-custom.json</code> — zero Gemini needed!`
+            : `✓ All matched raid/boss lines in this feed are already covered in your active guides.`}
+        </span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="mini-btn purple" onclick="rgmSwitchTab('delta')">Need Rewording? Delta JSON →</button>
+          <button type="button" class="bar-btn green" ${selectedCount === 0 ? "disabled" : ""} onclick="rgmApplySelectedDigestEntries()">⚡ Apply Selected (${selectedCount}) Live</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderHistoryTab() {
+    const mount = document.getElementById("rgmPane-history");
+    if (!mount) return;
+    const updStr = loadedGuideMeta.updatedAt
+      ? new Date(loadedGuideMeta.updatedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+      : "Bundled";
+    const histHtml = rgmMergeHistory.length
+      ? rgmMergeHistory.map(h => {
+          const dt = h.at ? new Date(h.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+          const details = Array.isArray(h.changes) && h.changes.length
+            ? `<ul class="rgm-hist-details">${h.changes.slice(0, 6).map(c => `<li><strong>${esc(c.bossName || c.raidKey)}</strong> · <code>${esc(c.field)}</code>: ${esc((c.after || c.detail || "").slice(0, 110))}</li>`).join("")}</ul>`
+            : "";
+          return `
+            <div class="rgm-hist-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                <div>
+                  <span class="tag ${h.kind === "delta" ? "green" : "accent"}">${esc((h.kind || "delta").toUpperCase())}</span>
+                  <strong style="color:#fff;margin-left:5px;">${esc(h.hotfixLabel || h.hotfixDate)}</strong>
+                  ${h.changeCount ? `<span class="tag muted" style="margin-left:4px;">${h.changeCount} change${h.changeCount === 1 ? "" : "s"}</span>` : ""}
+                </div>
+                <span style="font-size:11px;color:var(--muted);">${esc(dt)}</span>
+              </div>
+              ${h.summary ? `<div style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">${esc(h.summary)}</div>` : ""}
+              ${details}
+            </div>
+          `;
+        }).join("")
+      : `<div class="rgm-empty">No custom delta merges saved yet. Merges you apply from Live Hotfix Digest or Delta JSON will appear here with 1-click Undo.</div>`;
+
+    mount.innerHTML = `
+      <div class="rgm-hist-summary">
+        <div><strong>Current Source:</strong> ${loadedGuideMeta.isCustom ? "<code>raid-guides-custom.json</code>" : "Bundled <code>renderer/raid-guides.json</code>"} · Date: <code>${esc(loadedGuideMeta.hotfixDate)}</code> · Updated: ${esc(updStr)}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="mini-btn gold" onclick="rgmUndoLastMergeUI()" ${rgmHasBackup ? "" : "disabled"}>↩ Undo Last Merge</button>
+          <button type="button" class="mini-btn" onclick="resetRaidGuidesToBundled()">↺ Reset to Bundled</button>
+        </div>
+      </div>
+      <div class="rgm-digest-list">${histHtml}</div>
+    `;
+  }
+
+  window.rgmSetDigestCat = c => { rgmDigestCat = c; renderDigestTab(); };
+  window.rgmSetBossFilter = b => { rgmDigestBossFilter = b; renderDigestTab(); };
+  window.rgmToggleDigestEntry = (key, checked) => {
+    if (checked) rgmSelectedDigestKeys.add(key);
+    else rgmSelectedDigestKeys.delete(key);
+    renderDigestTab();
+  };
+  window.rgmSelectAllUnapplied = () => {
+    const list = (lastHotfixCheck && Array.isArray(lastHotfixCheck.structuredDigest)) ? lastHotfixCheck.structuredDigest : [];
+    list.forEach(e => {
+      if (e.raidKey && !isEntryAlreadyInGuide(e)) rgmSelectedDigestKeys.add(normTipKey(e.text));
+    });
+    renderDigestTab();
+  };
+
+  window.rgmApplySelectedDigestEntries = async () => {
+    const list = (lastHotfixCheck && Array.isArray(lastHotfixCheck.structuredDigest)) ? lastHotfixCheck.structuredDigest : [];
+    const chosen = list.filter(e => e.raidKey && !isEntryAlreadyInGuide(e) && rgmSelectedDigestKeys.has(normTipKey(e.text)));
+    if (!chosen.length) {
+      if (typeof showToast === "function") showToast("Select at least one unapplied raid/boss line first.");
+      return;
+    }
+    const maxDate = chosen.reduce((mx, e) => (e.date && e.date > mx ? e.date : mx), loadedGuideMeta.hotfixDate || "");
+    const res = await window.wowHub.mergeRaidGuidesDelta({
+      hotfixDate: maxDate || (lastHotfixCheck && lastHotfixCheck.latestDate) || loadedGuideMeta.hotfixDate,
+      hotfixLabel: `Live Digest Delta (${maxDate || new Date().toISOString().slice(0, 10)})`,
+      sourceNote: "Applied directly from Live Hotfix Digest",
+      directEntries: chosen
+    });
+    if (!res || !res.ok) {
+      if (typeof showToast === "function") showToast(`Merge failed: ${(res && res.error) || "Unknown error"}`);
+      return;
+    }
+    rgmSelectedDigestKeys.clear();
+    applyLoadedGuidesToGlobal(res.guides, true, !!res.hasBackup);
+    updateHotfixStatusUI();
+    renderRaidGuidesModalStatus();
+    renderDigestTab();
+    if (typeof showToast === "function") {
+      showToast(res.noOp
+        ? "All selected notes were already in your guide."
+        : `⚡ Merged ${res.changeLog.length} hotfix update(s) live into raid-guides-custom.json!`);
+    }
+  };
+
+  window.rgmUndoLastMergeUI = async () => {
+    if (!window.wowHub || typeof window.wowHub.undoRaidGuides !== "function") return;
+    const res = await window.wowHub.undoRaidGuides();
+    if (!res || !res.ok) {
+      if (typeof showToast === "function") showToast((res && res.error) || "Nothing to undo.");
+      return;
+    }
+    applyLoadedGuidesToGlobal(res.guides, true, !!res.hasBackup);
+    renderRaidGuidesModalStatus();
+    renderHistoryTab();
+    renderDigestTab();
+    if (typeof showToast === "function") showToast("↩ Restored previous raid-guides snapshot!");
+  };
+
+  // ---------------------------------------------------------------------------
+  // Delta JSON Parsing, Diff Preview & Save
+  // ---------------------------------------------------------------------------
+  function extractRaidGuidesJson(rawText, extraBlocks) {
+    const text = String(rawText || "").trim();
+    const candidates = [];
+    const fences = [...text.matchAll(/```(?:wowhub-raid-delta|wowhub-raid-guides|json)?\s*([\s\S]*?)```/gi)];
+    for (const m of fences) {
+      if (m[1] && (m[1].includes('"raids"') || m[1].includes('"bosses"'))) candidates.push(m[1].trim());
+    }
+    for (const blk of (extraBlocks || [])) {
+      if (blk && (blk.includes('"raids"') || blk.includes('"bosses"'))) candidates.push(blk.trim());
+    }
+    const fb = text.indexOf("{");
+    const lb = text.lastIndexOf("}");
+    if (fb !== -1 && lb > fb) {
+      const slice = text.slice(fb, lb + 1);
+      if (slice.includes('"raids"') || slice.includes('"bosses"')) candidates.push(slice);
+    }
+    for (const cand of candidates) {
+      try {
+        const cleaned = cand.replace(/,\s*([}\]])/g, "$1");
+        const parsed = JSON.parse(cleaned);
+        if (!parsed || typeof parsed !== "object") continue;
+        // Full legacy format: has all 3 raids with bosses arrays
+        if (parsed.raids && parsed.raids.barrow && Array.isArray(parsed.raids.barrow.bosses) && parsed.raids.hyjal && Array.isArray(parsed.raids.hyjal.bosses) && parsed.raids.onyxia && Array.isArray(parsed.raids.onyxia.bosses) && parsed.raids.hyjal.bosses.length >= 10) {
+          return { kind: "full", data: parsed };
+        }
+        // Compact Phase 4 delta format: partial raids OR flat bosses map/array!
+        if ((parsed.raids && typeof parsed.raids === "object") || parsed.bosses) {
+          return { kind: "delta", data: parsed };
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function buildDeltaPreviewHtml(extracted) {
+    if (!extracted) return "";
+    if (extracted.kind === "full") {
+      const r = extracted.data.raids;
+      return `<div class="rgm-diff-box"><strong style="color:var(--accent);">Full Legacy Payload Detected</strong> — ${r.barrow.bosses.length} Barrow, ${r.hyjal.bosses.length} Hyjal, ${r.onyxia.bosses.length} Onyxia entries. Existing <code>guildNote</code> &amp; kill checks will be preserved.</div>`;
+    }
+    const d = extracted.data;
+    const rows = [];
+    const scanBoss = (rKey, bp) => {
+      const list = (typeof RAIDS === "object" && RAIDS[rKey] && RAIDS[rKey].bosses) || [];
+      const cur = list.find(b => b.id === bp.id) || { name: bp.name || bp.id || "?", tag: "", raidTips: [] };
+      if (bp.tag && bp.tag !== cur.tag) rows.push(`<li><strong>${esc(cur.name)}</strong> · <code>tag</code>: <span style="color:#fca5a5;">${esc(cur.tag || "—")}</span> → <span style="color:#6ee7b7;">${esc(bp.tag)}</span></li>`);
+      if (bp.holy) rows.push(`<li><strong>${esc(cur.name)}</strong> · <code>holy</code>: <span style="color:#6ee7b7;">${esc(bp.holy)}</span></li>`);
+      if (bp.danger) rows.push(`<li><strong>${esc(cur.name)}</strong> · <code>danger</code>: <span style="color:#fde68a;">${esc(bp.danger)}</span></li>`);
+      const added = [...(bp.appendTips || []), ...(bp.raidTips || [])];
+      if (added.length) rows.push(`<li><strong>${esc(cur.name)}</strong> · <code>+${added.length} tip(s)</code>: ${esc(added[0].slice(0, 100))}${added.length > 1 ? "…" : ""}</li>`);
+    };
+    ["barrow", "hyjal", "onyxia"].forEach(rk => {
+      const rp = d.raids && d.raids[rk];
+      if (!rp) return;
+      if (rp.appendDesc) rows.push(`<li><strong>${esc(rk)}</strong> · <code>desc+</code>: ${esc(String(rp.appendDesc).slice(0, 110))}</li>`);
+      if (Array.isArray(rp.bosses)) rp.bosses.forEach(bp => scanBoss(rk, bp));
+      else if (rp.bosses && typeof rp.bosses === "object") Object.entries(rp.bosses).forEach(([id, bp]) => scanBoss(rk, { id, ...bp }));
+    });
+    if (Array.isArray(d.bosses)) d.bosses.forEach(bp => scanBoss(bp.raidKey || (String(bp.id).startsWith("hs_") ? "hyjal" : String(bp.id).startsWith("ony_") ? "onyxia" : "barrow"), bp));
+    else if (d.bosses && typeof d.bosses === "object") Object.entries(d.bosses).forEach(([id, bp]) => scanBoss(id.startsWith("hs_") ? "hyjal" : id.startsWith("ony_") ? "onyxia" : "barrow", { id, ...bp }));
+
+    return `
+      <div class="rgm-diff-box">
+        <div style="font-weight:700;color:#6ee7b7;margin-bottom:4px;">⚡ Targeted Delta Preview (${rows.length} change${rows.length === 1 ? "" : "s"} — untouched bosses preserved!)</div>
+        ${rows.length ? `<ul class="rgm-hist-details">${rows.slice(0, 12).join("")}</ul>` : `<div style="font-size:11.5px;color:var(--muted);">Metadata-only stamp or empty boss diff.</div>`}
+      </div>
+    `;
+  }
+
   function updateRgmJsonValidationUI() {
     const ta = document.getElementById("rgmJsonInput");
     const statusEl = document.getElementById("rgmJsonStatusLine");
-    const saveBtn = document.querySelector('#raidGuidesModal button[onclick*="saveRaidGuidesFromModal"]');
+    const previewEl = document.getElementById("rgmDiffPreviewMount");
+    const saveBtn = document.getElementById("btnRgmSaveFoot");
     if (!ta) return;
 
     const raw = (ta.value || "").trim();
-    const parsed = raw ? extractRaidGuidesJson(raw, pendingGuideCodeBlocks) : null;
+    const extracted = raw ? extractRaidGuidesJson(raw, pendingGuideCodeBlocks) : null;
+    rgmLastParsedKind = extracted ? extracted.kind : "";
 
-    if (parsed) {
-      const bCnt = (parsed.raids.barrow.bosses || []).length;
-      const hCnt = (parsed.raids.hyjal.bosses || []).length;
-      const oCnt = (parsed.raids.onyxia.bosses || []).length;
+    if (extracted) {
       if (statusEl) {
         statusEl.className = "rgm-json-status ok";
-        statusEl.textContent = `✓ Ready to save (${parsed.hotfixDate || "updated"} · ${bCnt} Barrow, ${hCnt} Hyjal, ${oCnt} Onyxia entries)`;
+        statusEl.textContent = extracted.kind === "delta"
+          ? `✓ Valid compact wowhub-raid-delta JSON ready (${extracted.data.hotfixDate || "live merge"})`
+          : `✓ Valid full wowhub-raid-guides JSON ready (${extracted.data.hotfixDate || "full replace"})`;
       }
+      if (previewEl) previewEl.innerHTML = buildDeltaPreviewHtml(extracted);
       if (saveBtn) {
         saveBtn.disabled = false;
-        saveBtn.title = "Save and apply these updated boss guides live (no restart needed)";
+        saveBtn.textContent = extracted.kind === "delta" ? "💾 Merge Delta Live" : "💾 Save Full Guides Live";
       }
     } else {
       if (statusEl) {
         statusEl.className = raw ? "rgm-json-status warn" : "rgm-json-status";
         statusEl.textContent = raw
-          ? "⚠ JSON not recognized yet — make sure it includes raids.barrow, raids.hyjal & raids.onyxia."
-          : "Paste or capture a wowhub-raid-guides JSON block in Step 2 to enable Save & Apply Live.";
+          ? "⚠ JSON not recognized yet — include raids.{barrow|hyjal|onyxia} or a flat bosses map."
+          : "Paste or capture a wowhub-raid-delta (or full wowhub-raid-guides) JSON block above.";
       }
-      if (saveBtn) {
-        saveBtn.disabled = true;
-        saveBtn.title = "Complete Step 1 & Step 2 first so valid JSON is loaded in the box";
-      }
+      if (previewEl) previewEl.innerHTML = "";
+      if (saveBtn) saveBtn.disabled = true;
     }
   }
 
-  function enhanceRaidGuidesModalUi() {
-    const modal = document.getElementById("raidGuidesModal");
-    if (!modal || modal.dataset.v1171Enhanced === "1") return;
-    modal.dataset.v1171Enhanced = "1";
-
-    const body = modal.querySelector(".modal-body");
-    const banner = document.getElementById("rgmStatusBanner");
+  window.rgmPasteSampleDelta = () => {
     const ta = document.getElementById("rgmJsonInput");
-    if (!body || !ta) return;
-
-    // Replace the ambiguous flat 3-button row with a clear 1 → 2 → 3 workflow
-    const oldBtnRow = modal.querySelector('button[onclick*="askGeminiForRaidGuideUpdate"]')?.parentElement;
-    if (oldBtnRow && oldBtnRow.parentNode === body) {
-      const stepsWrap = document.createElement("div");
-      stepsWrap.className = "rgm-steps-grid";
-      stepsWrap.innerHTML = `
-        <div class="rgm-step-card">
-          <div class="rgm-step-head">
-            <span class="rgm-step-badge">STEP 1</span>
-            <span class="rgm-step-title">Ask Gemini for JSON</span>
-          </div>
-          <div class="rgm-step-desc">Closes this popup and loads a prompt in the Gemini drawer. Press <strong>Enter</strong> and wait for the reply to finish.</div>
-          <button type="button" class="bar-btn purple" onclick="askGeminiForRaidGuideUpdate()">✨ Ask Gemini for Updated Guides JSON</button>
-        </div>
-        <div class="rgm-step-card">
-          <div class="rgm-step-head">
-            <span class="rgm-step-badge gold">STEP 2</span>
-            <span class="rgm-step-title">Capture Reply</span>
-          </div>
-          <div class="rgm-step-desc">Reopen this window once Gemini finishes, then pull its <code>wowhub-raid-guides</code> JSON straight into the box below.</div>
-          <button type="button" class="bar-btn gold" onclick="captureRaidGuidesFromGemini()">📥 Capture from Gemini</button>
-        </div>
-        <div class="rgm-step-card">
-          <div class="rgm-step-head">
-            <span class="rgm-step-badge green">STEP 3</span>
-            <span class="rgm-step-title">Save &amp; Apply Live</span>
-          </div>
-          <div class="rgm-step-desc">Click <strong>💾 Save &amp; Apply Live</strong> below. Saves to <code>raid-guides-custom.json</code> without losing kill checks or notes.</div>
-          <button type="button" class="mini-btn accent" onclick="checkRaidHotfixesUI(false)" title="Only checks Blizzard &amp; ForeverChanges for a newer date — does not fill the JSON box">↻ Re-Check Dates Only</button>
-        </div>
-      `;
-      body.replaceChild(stepsWrap, oldBtnRow);
-    }
-
-    // Add live JSON status chip right below the textarea
-    if (!document.getElementById("rgmJsonStatusLine") && ta.parentElement) {
-      const statusDiv = document.createElement("div");
-      statusDiv.id = "rgmJsonStatusLine";
-      statusDiv.className = "rgm-json-status";
-      statusDiv.textContent = "Paste or capture a wowhub-raid-guides JSON block in Step 2 to enable Save & Apply Live.";
-      ta.parentElement.appendChild(statusDiv);
-    }
-
-    ta.addEventListener("input", updateRgmJsonValidationUI);
-    // Keep banner tidy before steps
-    if (banner && banner.nextSibling) {
-      // already placed at top
-    }
-  }
-
-  function renderRaidGuidesModalStatus() {
-    const banner = document.getElementById("rgmStatusBanner");
-    if (!banner) return;
-    const customBadge = loadedGuideMeta.isCustom ? " (Custom Saved)" : " (Bundled)";
-    let extra = "";
-    if (lastHotfixCheck && lastHotfixCheck.ok) {
-      const srcRow = Array.isArray(lastHotfixCheck.sources) && lastHotfixCheck.sources.length
-        ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${lastHotfixCheck.sources.map(s =>
-            s.ok
-              ? `<span class="tag green">✓ ${esc(s.name)}: ${esc(s.latestDate)}</span>`
-              : `<span class="tag muted" title="${esc(s.error || "")}">⚠ ${esc(s.name)}: Offline</span>`
-          ).join("")}</div>`
-        : "";
-      const digestHtml = Array.isArray(lastHotfixCheck.digest) && lastHotfixCheck.digest.length
-        ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:11.5px;color:#cbd5e1;line-height:1.45;">${lastHotfixCheck.digest.map(d => `<li>${esc(decodeEntitiesSafe(d))}</li>`).join("")}</ul>`
-        : "";
-      if (lastHotfixCheck.hasUpdate) {
-        const safeUrl = /^https?:\/\//i.test(lastHotfixCheck.latestUrl || "") ? lastHotfixCheck.latestUrl : "https://foreverchanges.pro/patch-notes";
-        extra = `<div style="margin-top:6px;color:var(--gold);font-weight:700;">🔔 Newer hotfix live: ${esc(lastHotfixCheck.latestLabel)} — <a class="wow-link" href="#" onclick="event.preventDefault(); closeAllModals(); openSite('${esc(safeUrl)}')">Open Notes ↗</a></div>${srcRow}${digestHtml}`;
-      } else {
-        extra = `<div style="margin-top:5px;color:var(--green);">✓ Checked ${esc((lastHotfixCheck.sourcesChecked || []).join(" & "))} — latest hotfix is ${esc(lastHotfixCheck.latestDate)} (up to date).</div>${srcRow}`;
+    if (!ta) return;
+    ta.value = JSON.stringify({
+      hotfixDate: "2026-12-18",
+      hotfixLabel: "Dec 18 Hotfix Delta",
+      sourceNote: "Blizzard #24315281 verified fixes",
+      raids: {
+        barrow: {
+          bosses: [
+            {
+              id: "bd_sonya",
+              appendTips: ["Dec 18 Fix: Players no longer get stuck in combat inside Seat of the Raven; Cache of the Wardens spawns unlocked for all participants."]
+            },
+            {
+              id: "bd_well",
+              appendTips: ["Dec 17–18 Fix: Casting is no longer blocked when both Power Overwhelming and Clearcasting are active."]
+            }
+          ]
+        },
+        hyjal: {
+          appendDesc: "Dec 14–18 Fix: Underdusk Frenzies melee power significantly reduced."
+        }
       }
-    } else if (lastHotfixCheck && !lastHotfixCheck.ok) {
-      extra = `<div style="margin-top:6px;color:#fca5a5;">⚠ ${esc(lastHotfixCheck.error || "Hotfix check failed.")}</div>`;
-    }
-    banner.innerHTML = `
-      <div><strong>Active Raid Guides:</strong> <span style="color:var(--accent);">${esc(loadedGuideMeta.hotfixLabel)}</span>${customBadge} · Date: <code>${esc(loadedGuideMeta.hotfixDate)}</code></div>
-      <div style="font-size:11.5px;color:var(--muted);margin-top:3px;">Updates save directly to <code>raid-guides-custom.json</code> (protected from Patch ZIPs) — no app restart needed!</div>
-      ${extra}
-    `;
-  }
+    }, null, 2);
+    updateRgmJsonValidationUI();
+  };
 
-  window.openRaidGuidesModal = function () {
+  window.openRaidGuidesModal = async function (opts = {}) {
     enhanceRaidGuidesModalUi();
+    // Refresh status metadata (backup availability & merge history)
+    if (window.wowHub && typeof window.wowHub.getRaidGuidesStatus === "function") {
+      try {
+        const st = await window.wowHub.getRaidGuidesStatus();
+        if (st && st.ok) {
+          rgmHasBackup = !!st.hasBackup;
+          rgmMergeHistory = Array.isArray(st.mergeHistory) ? st.mergeHistory : rgmMergeHistory;
+        }
+      } catch (_) {}
+    }
+    rgmDigestBossFilter = (opts && opts.bossId) ? String(opts.bossId) : "";
+    if (rgmDigestBossFilter) rgmDigestCat = "matched";
     renderRaidGuidesModalStatus();
     const ta = document.getElementById("rgmJsonInput");
     if (ta) ta.value = "";
     updateRgmJsonValidationUI();
+    window.rgmSwitchTab((opts && opts.tab) || "digest");
     if (typeof openModal === "function") openModal("raidGuidesModal");
   };
 
   window.askGeminiForRaidGuideUpdate = function () {
     const latestUrl = (lastHotfixCheck && lastHotfixCheck.latestUrl)
       || "https://foreverchanges.pro/patch-notes";
+    const bossIds = [
+      "Barrow Deeps: bd_chillhowl, bd_tangleclaw, bd_khalith, bd_well, bd_amethrax, bd_ravus, bd_dellynar, bd_sonya",
+      "Hyjal Summit: hs_bandalar, hs_gloomlurker, hs_gharalis, hs_kathris, hs_anara, hs_minderel, hs_stillwind, hs_decay, hs_battalion, hs_sylvestris, hs_council, hs_nythus, hs_wildking",
+      "Onyxia's Lair: ony_p1, ony_p2, ony_p3"
+    ].join(" | ");
     const prompt = [
-      `Check the latest WoW: Forever hotfixes and raid tuning changes (especially ${latestUrl} and Blizzard's running WoW: Forever Hotfixes post #24315281) since ${loadedGuideMeta.hotfixDate}.`,
-      `Return an updated JSON block labeled \`wowhub-raid-guides\` matching this exact schema so my WoW Forever Hub app can apply it patchlessly into raid-guides-custom.json:`,
-      "```wowhub-raid-guides",
+      `Check WoW: Forever hotfixes and raid tuning changes (especially ${latestUrl} and Blizzard's running hotfix post #24315281) strictly since ${loadedGuideMeta.hotfixDate}.`,
+      `Return ONLY a compact DELTA JSON block labeled \`wowhub-raid-delta\` containing ONLY bosses/raids that actually changed (do NOT repeat unchanged bosses!):`,
+      "```wowhub-raid-delta",
       JSON.stringify({
         hotfixDate: new Date().toISOString().slice(0, 10),
-        hotfixLabel: "Updated Hotfixes Label",
-        sourceNote: "Short source note",
+        hotfixLabel: "Short Date Label",
+        sourceNote: "Source citation",
         raids: {
-          barrow: RAIDS.barrow,
-          hyjal: RAIDS.hyjal,
-          onyxia: RAIDS.onyxia
+          barrow: {
+            appendDesc: "Optional new raid-wide / trash / loot note",
+            bosses: [
+              {
+                id: "bd_sonya",
+                tag: "Optional short updated badge",
+                appendTips: ["New verified hotfix tip to prepend to boss card"],
+                holy: "Optional updated healer note (omit if unchanged)"
+              }
+            ]
+          }
         }
-      }, null, 2).slice(0, 1800) + "\n  // ...keep all 8 Barrow Deeps, 13 Hyjal Summit, and 3 Onyxia phase entries intact with updated numbers/tips",
+      }, null, 2),
       "```",
-      `Keep every boss id (bd_*, hs_*, ony_*) unchanged so my weekly kill checkboxes and custom guild notes stay intact. Only output valid JSON with no comments or trailing commas.`
+      `Valid boss IDs: ${bossIds}. Omit any unchanged field or unchanged boss. Output valid JSON with no comments or trailing commas.`
     ].join("\n\n");
 
     if (typeof closeAllModals === "function") closeAllModals();
     if (typeof sendContextToGemini === "function") {
-      sendContextToGemini(prompt, "Raid Guide Hotfix Update");
+      sendContextToGemini(prompt, "Raid Guide Delta Request");
     }
   };
-
-  function extractRaidGuidesJson(rawText, extraBlocks) {
-    const text = String(rawText || "").trim();
-    const candidates = [];
-    const fences = [...text.matchAll(/```(?:wowhub-raid-guides|json)?\s*([\s\S]*?)```/gi)];
-    for (const m of fences) {
-      if (m[1] && m[1].includes('"raids"')) candidates.push(m[1].trim());
-    }
-    for (const blk of (extraBlocks || [])) {
-      if (blk && blk.includes('"raids"')) candidates.push(blk.trim());
-    }
-    const fb = text.indexOf("{");
-    const lb = text.lastIndexOf("}");
-    if (fb !== -1 && lb > fb) {
-      const slice = text.slice(fb, lb + 1);
-      if (slice.includes('"raids"')) candidates.push(slice);
-    }
-    for (const cand of candidates) {
-      try {
-        const cleaned = cand.replace(/,\s*([}\]])/g, "$1");
-        const parsed = JSON.parse(cleaned);
-        if (parsed && parsed.raids && parsed.raids.barrow && parsed.raids.hyjal && parsed.raids.onyxia) {
-          return parsed;
-        }
-      } catch (_) {}
-    }
-    return null;
-  }
 
   window.captureRaidGuidesFromGemini = async function () {
     if (!window.wowHub || typeof window.wowHub.captureGeminiResponse !== "function") return;
@@ -677,58 +1096,77 @@
       return;
     }
     pendingGuideCodeBlocks = [...(res.routeCodeBlocks || []), ...(res.codeBlocks || [])];
-    const parsed = extractRaidGuidesJson(res.rawText || "", pendingGuideCodeBlocks);
+    const extracted = extractRaidGuidesJson(res.rawText || "", pendingGuideCodeBlocks);
     const ta = document.getElementById("rgmJsonInput");
     if (ta) {
-      ta.value = parsed ? JSON.stringify(parsed, null, 2) : (res.rawText || "");
+      ta.value = extracted ? JSON.stringify(extracted.data, null, 2) : (res.rawText || "");
     }
     updateRgmJsonValidationUI();
     if (typeof showToast === "function") {
-      showToast(parsed ? "✅ Captured valid wowhub-raid-guides JSON from Gemini — click Step 3: Save & Apply Live!" : "Captured Gemini text — verify valid JSON before saving.");
+      showToast(extracted
+        ? `✅ Captured valid ${extracted.kind === "delta" ? "wowhub-raid-delta" : "full wowhub-raid-guides"} JSON — check the diff preview & click Merge Live!`
+        : "Captured Gemini text — verify valid JSON before merging.");
     }
   };
 
   window.saveRaidGuidesFromModal = async function () {
     const raw = (document.getElementById("rgmJsonInput")?.value || "").trim();
-    const parsed = extractRaidGuidesJson(raw, pendingGuideCodeBlocks);
-    if (!parsed) {
-      if (typeof showToast === "function") showToast("Could not parse valid raid guides JSON (needs raids.barrow, raids.hyjal & raids.onyxia).");
+    const extracted = extractRaidGuidesJson(raw, pendingGuideCodeBlocks);
+    if (!extracted) {
+      if (typeof showToast === "function") showToast("Could not parse valid delta or full raid guides JSON.");
       return;
     }
-    const res = await window.wowHub.saveRaidGuides(parsed);
+
+    let res;
+    if (extracted.kind === "delta" && typeof window.wowHub.mergeRaidGuidesDelta === "function") {
+      res = await window.wowHub.mergeRaidGuidesDelta(extracted.data);
+    } else {
+      res = await window.wowHub.saveRaidGuides(extracted.data);
+    }
+
     if (!res || !res.ok) {
-      if (typeof showToast === "function") showToast(`Save failed: ${(res && res.error) || "Unknown error"}`);
+      if (typeof showToast === "function") showToast(`Merge failed: ${(res && res.error) || "Unknown error"}`);
       return;
     }
-    applyLoadedGuidesToGlobal(res.guides, true);
+    applyLoadedGuidesToGlobal(res.guides, true, !!res.hasBackup);
     if (lastHotfixCheck && res.guides.hotfixDate >= (lastHotfixCheck.latestDate || "")) {
       lastHotfixCheck.hasUpdate = false;
-      updateHotfixStatusUI();
     }
+    updateHotfixStatusUI();
     pendingGuideCodeBlocks = [];
     if (typeof closeAllModals === "function") closeAllModals();
-    if (typeof showToast === "function") showToast(`✅ Raid guides updated live (${res.guides.hotfixLabel})!`);
+    if (typeof showToast === "function") {
+      showToast(res.noOp
+        ? "No new changes to merge (all items already present)."
+        : `✅ Merged live into raid-guides-custom.json (${res.guides.hotfixLabel})!`);
+    }
   };
 
   window.resetRaidGuidesToBundled = async function () {
     const res = await window.wowHub.resetRaidGuides();
     if (res && res.ok && res.guides) {
-      applyLoadedGuidesToGlobal(res.guides, false);
+      rgmHasBackup = false;
+      rgmMergeHistory = [];
+      applyLoadedGuidesToGlobal(res.guides, false, false);
       renderRaidGuidesModalStatus();
+      renderHistoryTab();
+      renderDigestTab();
       if (typeof showToast === "function") showToast("Restored bundled Raid Prep Hub guides.");
     }
   };
 
   // ---------------------------------------------------------------------------
-  // 6. Bootstrap on DOM Ready (auto-check handled centrally by updates-hub.js!)
+  // 6. Bootstrap on DOM Ready
   // ---------------------------------------------------------------------------
   window.addEventListener("DOMContentLoaded", () => {
+    installBossRenderDecorator();
     setTimeout(async () => {
+      installBossRenderDecorator();
       try {
         if (window.wowHub && typeof window.wowHub.loadRaidGuides === "function") {
           const res = await window.wowHub.loadRaidGuides();
           if (res && res.ok && res.guides) {
-            applyLoadedGuidesToGlobal(res.guides, res.isCustom);
+            applyLoadedGuidesToGlobal(res.guides, res.isCustom, !!res.hasBackup);
           }
         }
       } catch (_) {}
@@ -740,6 +1178,7 @@
         const curReset = getCurrentWeeklyResetMs(Date.now());
         resetHintEl.textContent = `Week of ${formatResetDateShort(curReset)} · Auto-resets Tue 7 AM PST`;
       }
+      decorateBossCardsWithHotfixBadges();
     }, 350);
   });
 })();

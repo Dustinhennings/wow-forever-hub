@@ -1,5 +1,5 @@
 /* ==============================================================================
-   Unified Launch Update Center, Startup Popup, Fallback Tooltips & Raid Guide Steps (v1.17.1)
+   Unified Launch Update Center, Startup Popup, Fallback Tooltips & Raid Guide Steps (v1.20.0)
    ============================================================================== */
 
 .status-link.updates-btn {
@@ -253,4 +253,158 @@
 #raidGuidesModal button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* ==============================================================================
+   Phase 4 (v1.20.0): Live Hotfix Digest, Delta Merge Diff Preview & Boss Badges
+   ============================================================================== */
+.rgm-tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.rgm-tab {
+  border: 1px solid var(--border);
+  background: #0c101a;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.rgm-tab:hover { background: var(--surface-hover); color: #fff; }
+.rgm-tab.active {
+  background: rgba(245, 196, 81, 0.14);
+  border-color: rgba(245, 196, 81, 0.55);
+  color: var(--gold);
+}
+.rgm-pane { display: none; flex-direction: column; gap: 9px; }
+.rgm-pane.active { display: flex; }
+
+.rgm-digest-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 7px;
+}
+.rgm-boss-select {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #0a0d15;
+  color: var(--gold);
+  font-size: 11.4px;
+  font-weight: 700;
+}
+.rgm-digest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 295px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.rgm-digest-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #0b0e16;
+  border: 1px solid var(--border);
+}
+.rgm-digest-row.matched {
+  border-color: rgba(245, 196, 81, 0.45);
+  background: rgba(245, 196, 81, 0.05);
+}
+.rgm-digest-row.applied {
+  opacity: 0.65;
+  border-color: rgba(52, 211, 153, 0.35);
+}
+.rgm-digest-left { padding-top: 2px; flex-shrink: 0; }
+.rgm-check-spacer { display: inline-block; width: 15px; text-align: center; color: var(--green); font-weight: 800; }
+.rgm-digest-main { min-width: 0; flex: 1; }
+.rgm-digest-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.rgm-digest-text { font-size: 12px; color: #e2e8f0; line-height: 1.42; }
+
+.rgm-digest-actionbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(42, 51, 77, 0.8);
+}
+.rgm-empty {
+  padding: 18px;
+  text-align: center;
+  color: var(--muted);
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.rgm-diff-box {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(52, 211, 153, 0.07);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  font-size: 12px;
+}
+.rgm-hist-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #0a0d15;
+  border: 1px solid var(--border);
+  font-size: 11.8px;
+}
+.rgm-hist-card {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #0b0e16;
+  border: 1px solid var(--border);
+}
+.rgm-hist-details {
+  margin: 5px 0 0;
+  padding-left: 18px;
+  font-size: 11.2px;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+.rgm-hist-details code {
+  background: #151a28;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: var(--accent);
+}
+
+/* Per-boss card unapplied hotfix pill inside Raid Prep Hub */
+.boss-hotfix-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 196, 81, 0.65);
+  background: rgba(245, 196, 81, 0.16);
+  color: var(--gold);
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.boss-hotfix-pill:hover {
+  background: rgba(245, 196, 81, 0.3);
+  color: #fff;
 }

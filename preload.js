@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld("wowHub", {
   saveRaidGuides: (payload) => ipcRenderer.invoke("raid:save-guides", payload),
   resetRaidGuides: () => ipcRenderer.invoke("raid:reset-guides"),
   checkRaidHotfixes: () => ipcRenderer.invoke("raid:check-hotfixes"),
+  mergeRaidGuidesDelta: (payload) => ipcRenderer.invoke("raid:merge-delta", payload || {}),
+  undoRaidGuides: () => ipcRenderer.invoke("raid:undo-guides"),
+  getRaidGuidesStatus: () => ipcRenderer.invoke("raid:guides-status"),
 
   // Multi-Source BiS Fetcher & Watcher (v1.18.0)
   fetchBisSource: (opts) => ipcRenderer.invoke("bis:fetch-source", opts || {}),

@@ -1,5 +1,5 @@
 // ==============================================================================
-// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.18.0)
+// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.20.0)
 // • Auto-checks 3 tracks ~2.5s after launch: Hotfixes, MythicSim BiS, Addon
 // • Shows top-bar 🔔 Updates pill + Startup Update Popup when undismissed news lands
 // • Respects "Dismiss until newer" persisted in save.json (dismissedUpdates)
@@ -273,9 +273,21 @@
             : `<span class="tag muted" title="${escHtml(s.error || "")}">⚠ ${escHtml(s.name)}: ${escHtml(String(s.error || "Failed").slice(0, 40))}</span>`
         ).join("")}</div>`
       : "";
-    const hfDigest = Array.isArray(hf.digest) && hf.digest.length
-      ? `<ul class="uh-digest-list">${hf.digest.map(d => `<li>${escHtml(decodeEntitiesSafe(d))}</li>`).join("")}</ul>`
+    const structList = Array.isArray(hf.structuredDigest) ? hf.structuredDigest : [];
+    const raidMatchPill = hf.ok
+      ? (Number(hf.raidMatchCount) > 0
+          ? `<span class="tag gold">⚡ ${Number(hf.raidMatchCount)} Raid Match${Number(hf.raidMatchCount) === 1 ? "" : "es"}</span>`
+          : `<span class="tag muted">No New Boss Tuning</span>`)
       : "";
+    const hfDigest = structList.length
+      ? `<ul class="uh-digest-list">${structList.slice(0, 5).map(e => {
+          const catCls = e.category === "raid" ? "fire" : (e.category === "class" ? "shadow" : (e.category === "profession" ? "green" : "accent"));
+          const catLbl = e.category === "profession" ? "Prof" : (String(e.category || "gen").charAt(0).toUpperCase() + String(e.category || "gen").slice(1));
+          return `<li><span class="tag ${catCls}" style="font-size:9.5px;padding:0 5px;margin-right:4px;">${escHtml(catLbl)}</span>${e.bossLabel ? `<strong style="color:var(--gold);margin-right:4px;">[${escHtml(e.bossLabel)}]</strong>` : ""}${escHtml(decodeEntitiesSafe(e.text))}</li>`;
+        }).join("")}</ul>`
+      : (Array.isArray(hf.digest) && hf.digest.length
+          ? `<ul class="uh-digest-list">${hf.digest.map(d => `<li>${escHtml(decodeEntitiesSafe(d))}</li>`).join("")}</ul>`
+          : "");
     const hfUrl = safeUrl(hf.latestUrl, "https://foreverchanges.pro/patch-notes");
 
     // Card 2: MythicSim BiS Tracker
@@ -304,10 +316,11 @@
     mount.innerHTML = `
       <div class="uh-card ${hfCls}">
         <div class="uh-card-head">
-          <span class="uh-card-title">🔥 WoW: Forever Hotfixes &amp; Patch Notes ${hfTag}</span>
+          <span class="uh-card-title">🔥 WoW: Forever Hotfixes &amp; Patch Notes ${hfTag} ${raidMatchPill}</span>
           <div class="uh-card-actions">
             <button type="button" class="mini-btn accent" onclick="closeAllModals(); openSite('${escHtml(hfUrl)}')">Patch Notes ↗</button>
-            <button type="button" class="mini-btn purple" onclick="closeAllModals(); if(typeof openRaidGuidesModal==='function') openRaidGuidesModal()">Update Raid Guides</button>
+            <button type="button" class="mini-btn green" onclick="closeAllModals(); if(typeof openRaidGuidesModal==='function') openRaidGuidesModal({tab:'digest'})">🔥 Digest &amp; Merge</button>
+            <button type="button" class="mini-btn purple" onclick="closeAllModals(); if(typeof openRaidGuidesModal==='function') openRaidGuidesModal({tab:'delta'})">⚡ Delta JSON</button>
           </div>
         </div>
         <div class="uh-card-sub">
