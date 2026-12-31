@@ -1,5 +1,5 @@
 // ==============================================================================
-// main/patcher.js — Safe Flat-Root Patch ZIP Updater (v1.27.0)
+// main/patcher.js — Safe Flat-Root Patch ZIP Updater (v1.27.1)
 // ==============================================================================
 const fs = require("fs");
 const path = require("path");
@@ -40,6 +40,8 @@ function expandZipWindows(zipPath, destDir) {
 function findPatchRoot(dir) {
   const hasAppFile = (d) =>
     fs.existsSync(path.join(d, "main.js")) ||
+    fs.existsSync(path.join(d, "README.md")) ||
+    fs.existsSync(path.join(d, "project_context.md")) ||
     fs.existsSync(path.join(d, "preload.js")) ||
     fs.existsSync(path.join(d, "wcl-api.js")) ||
     fs.existsSync(path.join(d, "renderer", "index.html")) ||
