@@ -17,7 +17,7 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.22.1";
+const APP_VERSION = "1.22.2";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");

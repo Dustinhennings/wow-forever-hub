@@ -1,5 +1,5 @@
 /* ==============================================================================
-   BagBrother Live Bags, Bank & Mail Viewer (v1.22.0)
+   BagBrother Live Bags, Bank & Mail Viewer (v1.22.2)
    ============================================================================== */
 
 .bb-top-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
@@ -99,17 +99,28 @@
 
 .bb-slot {
   position: relative;
+  display: block !important;
   width: 42px;
   height: 42px;
-  border-radius: 6px;
-  background: #090c14;
+  padding: 0 !important;
+  margin: 0;
+  border-radius: 5px;
+  background-color: #090c14 !important;
+  background-image: none !important;
   border: 2px solid #232b42;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.7);
   overflow: hidden;
   text-decoration: none;
+  box-sizing: border-box;
   transition: transform 0.1s ease, opacity 0.12s ease, box-shadow 0.12s ease;
+}
+/* Block Wowhead power.js iconizeLinks from injecting duplicate tiny icons into bag slots */
+.bb-slot ins,
+.bb-slot .icontiny,
+.bb-slot .icontinyl,
+.bb-slot .icontinyr,
+.bb-slot > span:not(.bb-icon-fallback):not(.bb-stack):not(.bb-ench-pip):not(.bb-bis-pip) {
+  display: none !important;
 }
 .bb-slot.empty {
   background: rgba(10, 13, 22, 0.55);
@@ -137,12 +148,20 @@
 }
 
 .bb-icon-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  border-radius: 3px;
 }
 .bb-icon-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-size: 10px;
   font-weight: 800;
   color: var(--muted);
@@ -150,6 +169,7 @@
 }
 
 .bb-stack {
+  z-index: 2;
   position: absolute;
   right: 2px;
   bottom: 1px;
@@ -162,6 +182,7 @@
 }
 
 .bb-ench-pip {
+  z-index: 2;
   position: absolute;
   left: 1px;
   top: 1px;
@@ -176,6 +197,7 @@
 }
 
 .bb-bis-pip {
+  z-index: 2;
   position: absolute;
   right: 1px;
   top: 0;

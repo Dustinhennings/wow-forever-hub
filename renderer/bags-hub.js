@@ -1,5 +1,5 @@
 // ==============================================================================
-// BagBrother Live Bags, Bank & Mail Viewer (v1.22.0)
+// BagBrother Live Bags, Bank & Mail Viewer (v1.22.2)
 // • Reads WTF\Account\<ACCOUNT>\SavedVariables\BagBrother.lua directly (4s watch)
 // • Renders exact in-game Bagnon slot order with Wowhead icons, quality borders,
 //   stack counts, enchant pip, BiS pip & native Wowhead Forever hover tooltips
@@ -67,7 +67,7 @@
   function iconUrl(iconName) {
     if (!iconName) return "";
     const clean = String(iconName).trim().toLowerCase().replace(/\.jpg$/i, "");
-    return clean ? `https://wow.zamimg.com/images/wow/icons/medium/${encodeURIComponent(clean)}.jpg` : "";
+    return clean ? `https://wow.zamimg.com/images/wow/icons/large/${encodeURIComponent(clean)}.jpg` : "";
   }
 
   function normNm(s) {
@@ -405,7 +405,7 @@
   // ---------------------------------------------------------------------------
   function renderSlotCell(item, containerKind, bisIdx, hasActiveFilter) {
     if (!item) {
-      return `<div class="bb-slot empty" title="Empty slot"></div>`;
+      return `<div class="bb-slot empty"></div>`;
     }
     const matched = !hasActiveFilter || matchesSearchAndFilter(item, containerKind, bisIdx);
     const dimCls = hasActiveFilter ? (matched ? "match" : "dimmed") : "";
@@ -413,16 +413,16 @@
     const url = `https://www.wowhead.com/forever/item=${item.id}`;
     const imgSrc = iconUrl(item.icon);
     const isBis = isItemOnBis(item, bisIdx);
-    const titleTip = `${item.name || "Item #" + item.id}${item.count > 1 ? " x" + item.count : ""}${item.enchantText ? " [" + item.enchantText + "]" : ""}`;
+    const whAttr = `item=${item.id}&domain=forever${item.enchantId ? "&ench=" + encodeURIComponent(item.enchantId) : ""}`;
 
     return `
-      <a class="bb-slot filled ${qCls} ${dimCls}" href="${esc(url)}" data-wowhead="item=${item.id}&domain=forever" title="${esc(titleTip)}" onclick="event.preventDefault(); openSite('${esc(url)}')">
+      <a class="bb-slot filled ${qCls} ${dimCls}" href="${esc(url)}" data-wowhead="${esc(whAttr)}" data-wh-icon-size="0" data-wh-rename-link="false" onclick="event.preventDefault(); openSite('${esc(url)}')">
         ${imgSrc
           ? `<img class="bb-icon-img" src="${esc(imgSrc)}" alt="" loading="lazy" />`
           : `<span class="bb-icon-fallback">${esc((item.name || "#" + item.id).slice(0, 3))}</span>`}
         ${item.count > 1 ? `<span class="bb-stack">${item.count}</span>` : ""}
-        ${item.enchantId ? `<span class="bb-ench-pip" title="${esc(item.enchantText || "Enchanted")}">E</span>` : ""}
-        ${isBis ? `<span class="bb-bis-pip" title="On your BiS / Alt ladder">★</span>` : ""}
+        ${item.enchantId ? `<span class="bb-ench-pip">E</span>` : ""}
+        ${isBis ? `<span class="bb-bis-pip">★</span>` : ""}
       </a>
     `;
   }
