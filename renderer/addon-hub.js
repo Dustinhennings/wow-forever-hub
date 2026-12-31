@@ -1,5 +1,5 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.22.0)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.22.1)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
 // • Dynamically loads modular route-hub, gear-lists & updates-hub CSS/JS
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
@@ -10,7 +10,7 @@
 // • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.22.0";
+  const HUB_MODULE_VERSION = "1.22.1";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
@@ -523,9 +523,7 @@
             if (typeof state === "object" && state && state.character && String(state.character.name || "").toLowerCase() === targetCharName) {
               applyTo(state.character.bankItems);
             }
-            installBankRenderHook();
-      if (typeof renderCharacter === "function") renderCharacter();
-      resolveUnresolvedActiveBankItems();
+            if (typeof renderCharacter === "function") renderCharacter();
             if (typeof renderGearListsTab === "function") renderGearListsTab();
             if (typeof scheduleSave === "function") scheduleSave();
           }).catch(() => {});
@@ -1102,7 +1100,9 @@
         setAppVersionBadge(HUB_MODULE_VERSION);
       }
       runSaveHygienePass();
+      installBankRenderHook();
       if (typeof renderCharacter === "function") renderCharacter();
+      resolveUnresolvedActiveBankItems();
       if (typeof renderUpgradeRoute === "function") renderUpgradeRoute();
       if (typeof renderProfessionsTab === "function") renderProfessionsTab();
       if (typeof renderRosterTab === "function") renderRosterTab();

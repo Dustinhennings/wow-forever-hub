@@ -17,7 +17,7 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.22.0";
+const APP_VERSION = "1.22.1";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -2027,7 +2027,6 @@ async function fetchGoogleSheetBis(url, phase, opts = {}) {
       contentHash,
       remoteStamp: `${new Date().toISOString().slice(0, 10)}|${contentHash}`,
       fetchedAt: Date.now(),
-      diagNote: (extracted && extracted.diagNote) || "",
       slots
     };
   } catch (_) {
@@ -3286,6 +3285,7 @@ async function fetchBisSourceData(opts = {}) {
       contentHash,
       remoteStamp,
       fetchedAt: Date.now(),
+      diagNote: (extracted && extracted.diagNote) || "",
       slots
     };
   } catch (err) {
@@ -5657,7 +5657,7 @@ function parseBagBrotherItemToken(rawToken, slotNum, cacheItems, cacheEnchants) 
     id: itemId,
     count,
     enchantId: enchId,
-    enchantText,
+    enchantText: enchText,
     name: cached ? (cached.name || "") : "",
     icon: cached ? (cached.icon || "") : "",
     quality: cached && cached.quality != null ? cached.quality : null,
