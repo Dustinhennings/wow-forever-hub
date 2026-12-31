@@ -1,5 +1,5 @@
 // ==============================================================================
-// Modular Raid Prep Hub & Patchless Delta Guide Engine (v1.24.0)
+// Modular Raid Prep Hub & Patchless Delta Guide Engine (v1.27.1)
 // • Live Hotfix Digest Viewer + boss-ID delta merges (raid-guides-custom.json)
 // • Multi-source Hotfix Watcher (ForeverChanges + Blizzard #24315281)
 // • Automatic US Tuesday 7:00 AM PST (15:00 UTC) reset for bossKills & weeklyQuests
@@ -458,6 +458,22 @@
     ).length;
   }
 
+  window.raidHubCountUnappliedHotfixes = function (hfBundle) {
+    const src = hfBundle || lastHotfixCheck;
+    const rawList = (src && Array.isArray(src.structuredDigest)) ? src.structuredDigest : [];
+    const clean = rawList.filter(e => !isNoiseDigestEntry(e));
+    const raidEntries = clean.filter(e => e && e.raidKey);
+    const unappliedEntries = raidEntries.filter(e => !isEntryAlreadyInGuide(e));
+    return {
+      totalCleanCount: clean.length,
+      totalRaidCount: raidEntries.length,
+      unappliedCount: unappliedEntries.length,
+      unappliedEntries
+    };
+  };
+
+  window.raidHubIsEntryInGuide = isEntryAlreadyInGuide;
+
   function applyLoadedGuidesToGlobal(guidesObj, isCustom, hasBackupFlag) {
     if (!guidesObj || !guidesObj.raids || typeof RAIDS !== "object") return false;
     ["barrow", "hyjal", "onyxia"].forEach(k => {
@@ -533,16 +549,18 @@
     const pill = document.getElementById("raidHotfixStatusPill");
     if (!pill) return;
     const unappliedBossHits = getCleanStructuredDigest().filter(e => e.raidKey && !isEntryAlreadyInGuide(e)).length;
-    if (lastHotfixCheck && lastHotfixCheck.ok && (lastHotfixCheck.hasUpdate || unappliedBossHits > 0)) {
+    if (lastHotfixCheck && lastHotfixCheck.ok && unappliedBossHits > 0) {
       pill.className = "tag holy";
-      pill.textContent = unappliedBossHits > 0
-        ? `🔥 ${unappliedBossHits} Hotfix Match${unappliedBossHits === 1 ? "" : "es"}`
-        : `🔔 New Hotfix: ${lastHotfixCheck.latestDate}`;
-      pill.title = `${lastHotfixCheck.latestLabel || lastHotfixCheck.latestDate} — click Update Guides to open Live Hotfix Digest!`;
+      pill.textContent = `🔥 ${unappliedBossHits} Unapplied Raid Match${unappliedBossHits === 1 ? "" : "es"}`;
+      pill.title = `${lastHotfixCheck.latestLabel || lastHotfixCheck.latestDate} — click Update Guides to merge into raid guides!`;
     } else if (lastHotfixCheck && !lastHotfixCheck.ok) {
       pill.className = "tag muted";
       pill.textContent = `⚠ Guides: ${loadedGuideMeta.hotfixLabel || loadedGuideMeta.hotfixDate}`;
       pill.title = lastHotfixCheck.error || "Could not reach hotfix sources";
+    } else if (lastHotfixCheck && lastHotfixCheck.ok && lastHotfixCheck.hasUpdate) {
+      pill.className = "tag green";
+      pill.textContent = `✓ Guides Current (${loadedGuideMeta.hotfixDate})`;
+      pill.title = `All raid boss matches covered · Latest non-raid hotfix: ${lastHotfixCheck.latestDate}`;
     } else {
       pill.className = "tag green";
       pill.textContent = `✓ Guides: ${loadedGuideMeta.hotfixLabel || loadedGuideMeta.hotfixDate}`;
@@ -792,9 +810,14 @@
         <span style="font-size:11.6px;color:var(--muted);">
           ${raidUnapplied.length > 0
             ? `Check raid/boss lines above to merge directly into <code>raid-guides-custom.json</code> — zero Gemini needed!`
-            : `✓ All matched raid/boss lines in this feed are already covered in your active guides.`}
+            : (lastHotfixCheck && lastHotfixCheck.latestDate && lastHotfixCheck.latestDate > (loadedGuideMeta.hotfixDate || "")
+              ? `✓ All raid matches are already covered (${esc(lastHotfixCheck.latestDate)} feed has non-raid changes only).`
+              : `✓ All matched raid/boss lines in this feed are already covered in your active guides.`)}
         </span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${raidUnapplied.length === 0 && lastHotfixCheck && lastHotfixCheck.latestDate && lastHotfixCheck.latestDate > (loadedGuideMeta.hotfixDate || "")
+            ? `<button type="button" class="mini-btn green" onclick="rgmStampGuidesCurrentUI()">✓ Stamp Current (${esc(lastHotfixCheck.latestDate)})</button>`
+            : ""}
           <button type="button" class="mini-btn purple" onclick="rgmSwitchTab('delta')">Need Rewording? Delta JSON →</button>
           <button type="button" class="bar-btn green" ${selectedCount === 0 ? "disabled" : ""} onclick="rgmApplySelectedDigestEntries()">⚡ Apply Selected (${selectedCount}) Live</button>
         </div>
@@ -879,11 +902,34 @@
     updateHotfixStatusUI();
     renderRaidGuidesModalStatus();
     renderDigestTab();
+    if (typeof window.ucRefreshHotfixSyncUI === "function") window.ucRefreshHotfixSyncUI();
     if (typeof showToast === "function") {
       showToast(res.noOp
         ? "All selected notes were already in your guide."
         : `⚡ Merged ${res.changeLog.length} hotfix update(s) live into raid-guides-custom.json!`);
     }
+  };
+
+  window.rgmStampGuidesCurrentUI = async () => {
+    const latestDate = (lastHotfixCheck && lastHotfixCheck.latestDate) || "";
+    if (!latestDate || !window.wowHub || typeof window.wowHub.mergeRaidGuidesDelta !== "function") return;
+    const res = await window.wowHub.mergeRaidGuidesDelta({
+      hotfixDate: latestDate,
+      hotfixLabel: `Verified Current (${latestDate})`,
+      sourceNote: `All raid boss matches verified through ${latestDate} (non-raid hotfix)`,
+      forceStamp: true
+    });
+    if (!res || !res.ok) {
+      if (typeof showToast === "function") showToast(`Stamp failed: ${(res && res.error) || "Unknown error"}`);
+      return;
+    }
+    if (lastHotfixCheck) lastHotfixCheck.hasUpdate = false;
+    applyLoadedGuidesToGlobal(res.guides, true, !!res.hasBackup);
+    updateHotfixStatusUI();
+    renderRaidGuidesModalStatus();
+    renderDigestTab();
+    if (typeof window.ucRefreshHotfixSyncUI === "function") window.ucRefreshHotfixSyncUI();
+    if (typeof showToast === "function") showToast(`✓ Stamped raid guides current through ${latestDate}!`);
   };
 
   window.rgmUndoLastMergeUI = async () => {
@@ -1169,6 +1215,7 @@
           const res = await window.wowHub.loadRaidGuides();
           if (res && res.ok && res.guides) {
             applyLoadedGuidesToGlobal(res.guides, res.isCustom, !!res.hasBackup);
+            if (typeof window.ucRefreshHotfixSyncUI === "function") window.ucRefreshHotfixSyncUI();
           }
         }
       } catch (_) {}

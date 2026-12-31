@@ -1,5 +1,5 @@
 // ==============================================================================
-// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.24.0)
+// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.27.1)
 // • Auto-checks 3 tracks ~2.5s after launch: Hotfixes, MythicSim BiS, Addon
 // • Shows top-bar 🔔 Updates pill + Startup Update Popup when undismissed news lands
 // • Respects "Dismiss until newer" persisted in save.json (dismissedUpdates)
@@ -187,6 +187,29 @@
     }
   }
 
+  function getHotfixRaidStats(hf) {
+    if (!hf || !hf.ok) {
+      return { totalRaidCount: 0, unappliedCount: 0, hasDigest: false };
+    }
+    const hasDigest = Array.isArray(hf.structuredDigest) && hf.structuredDigest.length > 0;
+    if (typeof window.raidHubCountUnappliedHotfixes === "function") {
+      const stats = window.raidHubCountUnappliedHotfixes(hf);
+      return {
+        totalRaidCount: stats.totalRaidCount,
+        unappliedCount: stats.unappliedCount,
+        hasDigest
+      };
+    }
+    const clean = (Array.isArray(hf.structuredDigest) ? hf.structuredDigest : [])
+      .filter(e => e && e.text && !NOISE_DEV_NOTE_RE.test(String(e.text).trim()));
+    const raidCnt = clean.filter(e => e.raidKey).length;
+    return {
+      totalRaidCount: raidCnt,
+      unappliedCount: hf.hasUpdate ? raidCnt : 0,
+      hasDigest
+    };
+  }
+
   function evaluateUpdateFlags(bundle) {
     const dis = getDismissed();
     const disTracked = dis.trackedBisStamps || {};
@@ -196,7 +219,11 @@
     const bis = bundle && bundle.bis;
     const addon = bundle && bundle.addon;
 
-    const hotfixNew = !!(hf && hf.ok && hf.hasUpdate);
+    // Only flag hotfixes as an actionable update when there are UNAPPLIED raid/boss matches
+    // (or when a newer hotfix date landed without a structured digest we could verify)
+    const hfStats = getHotfixRaidStats(hf);
+    const hotfixNonRaidOnly = !!(hf && hf.ok && hf.hasUpdate && hfStats.hasDigest && hfStats.unappliedCount === 0);
+    const hotfixNew = !!(hf && hf.ok && (hfStats.unappliedCount > 0 || (hf.hasUpdate && !hfStats.hasDigest)));
     const hotfixUndismissed = hotfixNew && hf.latestDate !== dis.hotfixDate;
 
     const trackedList = (bundle && Array.isArray(bundle.trackedBis)) ? bundle.trackedBis : [];
@@ -221,6 +248,9 @@
 
     return {
       hotfixNew,
+      hotfixNonRaidOnly,
+      hotfixUnappliedRaidCount: hfStats.unappliedCount,
+      hotfixTotalRaidCount: hfStats.totalRaidCount,
       hotfixUndismissed,
       bisNew,
       bisUndismissed,
@@ -279,7 +309,11 @@
     const hfCls = !hf.ok ? "is-err" : (flags.hotfixUndismissed ? "has-new" : "is-ok");
     const hfTag = !hf.ok
       ? `<span class="tag muted">Unreachable</span>`
-      : (flags.hotfixNew ? `<span class="tag holy">New: ${escHtml(hf.latestDate)}</span>` : `<span class="tag green">Current (${escHtml(hf.latestDate || "")})</span>`);
+      : (flags.hotfixNew
+        ? `<span class="tag holy">New Raid Tuning: ${escHtml(hf.latestDate)}</span>`
+        : (flags.hotfixNonRaidOnly
+          ? `<span class="tag green">Raids Current · ${escHtml(hf.latestDate)} Non-Raid</span>`
+          : `<span class="tag green">Current (${escHtml(hf.latestDate || "")})</span>`));
     const hfSources = Array.isArray(hf.sources) && hf.sources.length
       ? `<div class="uh-sources-row">${hf.sources.map(s =>
           s.ok
@@ -290,15 +324,27 @@
     const structList = (Array.isArray(hf.structuredDigest) ? hf.structuredDigest : [])
       .filter(e => e && e.text && !NOISE_DEV_NOTE_RE.test(String(e.text).trim()));
     const raidMatchPill = hf.ok
-      ? (Number(hf.raidMatchCount) > 0
-        ? `<span class="tag gold">⚡ ${Number(hf.raidMatchCount)} Raid Match${Number(hf.raidMatchCount) === 1 ? "" : "es"}</span>`
-        : `<span class="tag muted">No New Boss Tuning</span>`)
+      ? (flags.hotfixUnappliedRaidCount > 0
+        ? `<span class="tag gold">⚡ ${flags.hotfixUnappliedRaidCount} Unapplied Raid Match${flags.hotfixUnappliedRaidCount === 1 ? "" : "es"}</span>`
+        : (flags.hotfixTotalRaidCount > 0
+          ? `<span class="tag green">✓ All ${flags.hotfixTotalRaidCount} Raid Matches in Guide</span>`
+          : `<span class="tag muted">No New Boss Tuning</span>`))
       : "";
-    const hfDigest = structList.length
-      ? `<ul class="uh-digest-list">${structList.slice(0, 5).map(e => {
+    const checkInGuide = (typeof window.raidHubIsEntryInGuide === "function") ? window.raidHubIsEntryInGuide : null;
+    const previewItems = structList.slice().sort((a, b) => {
+      const aUn = (a.raidKey && (!checkInGuide || !checkInGuide(a))) ? 1 : 0;
+      const bUn = (b.raidKey && (!checkInGuide || !checkInGuide(b))) ? 1 : 0;
+      if (bUn !== aUn) return bUn - aUn;
+      return String(b.date || "").localeCompare(String(a.date || ""));
+    });
+    const hfDigest = previewItems.length
+      ? `<ul class="uh-digest-list">${previewItems.slice(0, 5).map(e => {
           const catCls = e.category === "raid" ? "fire" : (e.category === "class" ? "shadow" : (e.category === "profession" ? "green" : "accent"));
           const catLbl = e.category === "profession" ? "Prof" : (String(e.category || "gen").charAt(0).toUpperCase() + String(e.category || "gen").slice(1));
-          return `<li><span class="tag ${catCls}" style="font-size:9.5px;padding:0 5px;margin-right:4px;">${escHtml(catLbl)}</span>${e.bossLabel ? `<strong style="color:var(--gold);margin-right:4px;">[${escHtml(e.bossLabel)}]</strong>` : ""}${escHtml(decodeEntitiesSafe(e.text))}</li>`;
+          const inGuideBadge = (e.raidKey && checkInGuide && checkInGuide(e))
+            ? `<span class="tag green" style="font-size:9px;padding:0 4px;margin-right:4px;">✓ In Guide</span>`
+            : "";
+          return `<li><span class="tag ${catCls}" style="font-size:9.5px;padding:0 5px;margin-right:4px;">${escHtml(catLbl)}</span>${inGuideBadge}${e.bossLabel ? `<strong style="color:var(--gold);margin-right:4px;">[${escHtml(e.bossLabel)}]</strong>` : ""}${escHtml(decodeEntitiesSafe(e.text))}</li>`;
         }).join("")}</ul>`
       : (Array.isArray(hf.digest) && hf.digest.length
         ? `<ul class="uh-digest-list">${hf.digest.filter(d => !NOISE_DEV_NOTE_RE.test(String(d || "").trim())).map(d => `<li>${escHtml(decodeEntitiesSafe(d))}</li>`).join("")}</ul>`
@@ -539,6 +585,14 @@
     }
     if (typeof closeAllModals === "function") closeAllModals();
     if (typeof showToast === "function") showToast("Updates dismissed until a newer release lands.");
+  };
+
+  window.ucRefreshHotfixSyncUI = function () {
+    if (!latestBundle) return;
+    renderTopUpdatesPill(latestBundle);
+    if (document.getElementById("updateCenterModal")?.classList.contains("open")) {
+      renderUpdateCenterModal(latestBundle);
+    }
   };
 
   window.openUpdateCenterModal = function (runCheckIfEmpty = false) {
