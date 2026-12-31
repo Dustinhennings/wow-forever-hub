@@ -1,15 +1,18 @@
 // ==============================================================================
-// Modular Raid Prep Hub & Patchless Delta Guide Engine (v1.20.0)
-// • Phase 4: Live Hotfix Digest Viewer + boss-ID delta merges (raid-guides-custom.json)
-// • Upgraded multi-source Hotfix Watcher (ForeverChanges + Blizzard #24315281)
-// • Surfaces Hotfix Digest headlines & per-source diagnostics inside modal
+// Modular Raid Prep Hub & Patchless Delta Guide Engine (v1.24.0)
+// • Live Hotfix Digest Viewer + boss-ID delta merges (raid-guides-custom.json)
+// • Multi-source Hotfix Watcher (ForeverChanges + Blizzard #24315281)
 // • Automatic US Tuesday 7:00 AM PST (15:00 UTC) reset for bossKills & weeklyQuests
 // • Live auto-synced Watchers reputation bar, Phase 1 factions & Brooch/Shards check
-// • Merges both raidLockouts (with resetAt validation) & ENCOUNTER_END boss kills
+// • v1.24.0: Filters contextless "Developers' notes: This hotfix did not work..."
+//   lines from both Live Hotfix Digest and loaded raid banner descriptions
 // ==============================================================================
 (function () {
   const REF_TUESDAY_UTC_MS = Date.UTC(2026, 0, 6, 15, 0, 0); // Tue Jan 6 2026 15:00 UTC (7:00 AM PST)
   const WEEK_MS = 7 * 86400 * 1000;
+
+  const ORPHAN_DEV_NOTE_RE = /\s*(?:\[\d{4}-\d{2}-\d{2}\]\s*)?Developers?'?\s+notes?:\s*(?:This\s+hotfix\s+did\s+not\s+work[^.\n]*\.?|We'?ve\s+removed\s+it[^.\n]*\.?)/gi;
+  const NOISE_DIGEST_LINE_RE = /^(?:\[\d{4}-\d{2}-\d{2}\]\s*)?developers?'?\s+notes?:\s*(?:this\s+hotfix\s+did\s+not\s+work|we'?ve\s+removed\s+it|reverted)/i;
 
   let loadedGuideMeta = {
     hotfixDate: "2026-12-17",
@@ -20,6 +23,16 @@
   };
   let lastHotfixCheck = null;
   let pendingGuideCodeBlocks = [];
+
+  function scrubOrphanDevNotes(str) {
+    if (typeof str !== "string" || !str) return str;
+    return str.replace(ORPHAN_DEV_NOTE_RE, "").replace(/\s{2,}/g, " ").trim();
+  }
+
+  function isNoiseDigestEntry(entry) {
+    if (!entry || !entry.text) return true;
+    return NOISE_DIGEST_LINE_RE.test(String(entry.text).trim());
+  }
 
   // ---------------------------------------------------------------------------
   // 1. US Tuesday 7:00 AM PST (15:00 UTC) Automatic Weekly Reset Engine
@@ -372,17 +385,15 @@
     return { raidHits, repSynced };
   };
 
-// ---------------------------------------------------------------------------
-  // 5. Patchless Delta Raid Guides, Live Hotfix Digest Viewer & Boss Badges (v1.20.0)
   // ---------------------------------------------------------------------------
-  let rgmActiveTab = "digest"; // digest | delta | history
-  let rgmDigestCat = "all";    // all | raid | matched | class | item_prof
+  // 5. Patchless Delta Raid Guides, Live Hotfix Digest Viewer & Boss Badges
+  // ---------------------------------------------------------------------------
+  let rgmActiveTab = "digest";
+  let rgmDigestCat = "all";
   let rgmDigestBossFilter = "";
   let rgmSelectedDigestKeys = new Set();
   let rgmHasBackup = false;
   let rgmMergeHistory = [];
-  let rgmDiffPreviewHtml = "";
-  let rgmLastParsedKind = "";  // "delta" | "full" | ""
 
   function normTipKey(str) {
     return String(str || "")
@@ -413,6 +424,11 @@
       .replace(/&amp;/gi, "&");
   }
 
+  function getCleanStructuredDigest() {
+    if (!lastHotfixCheck || !Array.isArray(lastHotfixCheck.structuredDigest)) return [];
+    return lastHotfixCheck.structuredDigest.filter(e => !isNoiseDigestEntry(e));
+  }
+
   function isEntryAlreadyInGuide(entry) {
     if (!entry || !entry.text || typeof RAIDS !== "object") return false;
     const tk = normTipKey(entry.text);
@@ -436,8 +452,8 @@
   }
 
   function getUnappliedHotfixCountForBoss(bossId) {
-    if (!bossId || !lastHotfixCheck || !Array.isArray(lastHotfixCheck.structuredDigest)) return 0;
-    return lastHotfixCheck.structuredDigest.filter(e =>
+    if (!bossId) return 0;
+    return getCleanStructuredDigest().filter(e =>
       e && e.bossId === bossId && !isEntryAlreadyInGuide(e)
     ).length;
   }
@@ -445,8 +461,16 @@
   function applyLoadedGuidesToGlobal(guidesObj, isCustom, hasBackupFlag) {
     if (!guidesObj || !guidesObj.raids || typeof RAIDS !== "object") return false;
     ["barrow", "hyjal", "onyxia"].forEach(k => {
-      if (guidesObj.raids[k] && Array.isArray(guidesObj.raids[k].bosses)) {
-        RAIDS[k] = guidesObj.raids[k];
+      const srcRaid = guidesObj.raids[k];
+      if (srcRaid && Array.isArray(srcRaid.bosses)) {
+        const cleaned = JSON.parse(JSON.stringify(srcRaid));
+        if (cleaned.desc) cleaned.desc = scrubOrphanDevNotes(cleaned.desc);
+        cleaned.bosses.forEach(b => {
+          if (Array.isArray(b.raidTips)) {
+            b.raidTips = b.raidTips.filter(t => !NOISE_DIGEST_LINE_RE.test(String(t || "").trim()));
+          }
+        });
+        RAIDS[k] = cleaned;
       }
     });
     loadedGuideMeta = {
@@ -492,7 +516,6 @@
     });
   }
 
-  // Wrap renderRaidBosses cleanly so hotfix pills appear automatically on every render
   function installBossRenderDecorator() {
     if (typeof window.renderRaidBosses === "function" && !window.renderRaidBosses._v120HotfixHook) {
       const origRender = window.renderRaidBosses;
@@ -509,9 +532,7 @@
   function updateHotfixStatusUI() {
     const pill = document.getElementById("raidHotfixStatusPill");
     if (!pill) return;
-    const unappliedBossHits = (lastHotfixCheck && Array.isArray(lastHotfixCheck.structuredDigest))
-      ? lastHotfixCheck.structuredDigest.filter(e => e.raidKey && !isEntryAlreadyInGuide(e)).length
-      : 0;
+    const unappliedBossHits = getCleanStructuredDigest().filter(e => e.raidKey && !isEntryAlreadyInGuide(e)).length;
     if (lastHotfixCheck && lastHotfixCheck.ok && (lastHotfixCheck.hasUpdate || unappliedBossHits > 0)) {
       pill.className = "tag holy";
       pill.textContent = unappliedBossHits > 0
@@ -561,7 +582,7 @@
           window.refreshAllTrackedItemsAfterHotfix(res.latestDate);
         }
         if (!silent && typeof showToast === "function") {
-          const cnt = Array.isArray(res.structuredDigest) ? res.structuredDigest.filter(e => e.raidKey && !isEntryAlreadyInGuide(e)).length : 0;
+          const cnt = getCleanStructuredDigest().filter(e => e.raidKey && !isEntryAlreadyInGuide(e)).length;
           if (cnt > 0) {
             showToast(`🔥 Found ${cnt} unapplied raid hotfix line(s) through ${res.latestDate}!`);
           } else if (res.hasUpdate) {
@@ -586,9 +607,6 @@
     }
   };
 
-  // ---------------------------------------------------------------------------
-  // Modal DOM Builder (3 Tabs: Live Digest | Delta JSON | History & Undo)
-  // ---------------------------------------------------------------------------
   function enhanceRaidGuidesModalUi() {
     const modal = document.getElementById("raidGuidesModal");
     if (!modal || modal.dataset.v120Enhanced === "1") return;
@@ -608,10 +626,8 @@
         <button type="button" class="rgm-tab" id="rgmTab-history" onclick="rgmSwitchTab('history')">📜 History &amp; Restore</button>
       </div>
 
-      <!-- TAB 1: Live Hotfix Digest -->
       <div class="rgm-pane active" id="rgmPane-digest"></div>
 
-      <!-- TAB 2: Delta JSON (AI / Manual) -->
       <div class="rgm-pane" id="rgmPane-delta">
         <div class="rgm-steps-grid">
           <div class="rgm-step-card">
@@ -638,11 +654,9 @@
         <div id="rgmDiffPreviewMount"></div>
       </div>
 
-      <!-- TAB 3: History & Restore -->
       <div class="rgm-pane" id="rgmPane-history"></div>
     `;
 
-    // Wire clean footer buttons
     const foot = modal.querySelector(".modal-foot");
     if (foot) {
       foot.innerHTML = `
@@ -698,9 +712,7 @@
     const mount = document.getElementById("rgmPane-digest");
     if (!mount) return;
 
-    const allEntries = (lastHotfixCheck && Array.isArray(lastHotfixCheck.structuredDigest))
-      ? lastHotfixCheck.structuredDigest
-      : [];
+    const allEntries = getCleanStructuredDigest();
 
     if (!allEntries.length) {
       mount.innerHTML = `
@@ -713,7 +725,6 @@
       return;
     }
 
-    // Build boss filter dropdown options from matched entries
     const bossOptsMap = new Map();
     allEntries.forEach(e => {
       if (e.bossId && e.bossLabel) bossOptsMap.set(e.bossId, e.bossLabel);
@@ -840,16 +851,14 @@
     renderDigestTab();
   };
   window.rgmSelectAllUnapplied = () => {
-    const list = (lastHotfixCheck && Array.isArray(lastHotfixCheck.structuredDigest)) ? lastHotfixCheck.structuredDigest : [];
-    list.forEach(e => {
+    getCleanStructuredDigest().forEach(e => {
       if (e.raidKey && !isEntryAlreadyInGuide(e)) rgmSelectedDigestKeys.add(normTipKey(e.text));
     });
     renderDigestTab();
   };
 
   window.rgmApplySelectedDigestEntries = async () => {
-    const list = (lastHotfixCheck && Array.isArray(lastHotfixCheck.structuredDigest)) ? lastHotfixCheck.structuredDigest : [];
-    const chosen = list.filter(e => e.raidKey && !isEntryAlreadyInGuide(e) && rgmSelectedDigestKeys.has(normTipKey(e.text)));
+    const chosen = getCleanStructuredDigest().filter(e => e.raidKey && !isEntryAlreadyInGuide(e) && rgmSelectedDigestKeys.has(normTipKey(e.text)));
     if (!chosen.length) {
       if (typeof showToast === "function") showToast("Select at least one unapplied raid/boss line first.");
       return;
@@ -891,9 +900,6 @@
     if (typeof showToast === "function") showToast("↩ Restored previous raid-guides snapshot!");
   };
 
-  // ---------------------------------------------------------------------------
-  // Delta JSON Parsing, Diff Preview & Save
-  // ---------------------------------------------------------------------------
   function extractRaidGuidesJson(rawText, extraBlocks) {
     const text = String(rawText || "").trim();
     const candidates = [];
@@ -915,11 +921,9 @@
         const cleaned = cand.replace(/,\s*([}\]])/g, "$1");
         const parsed = JSON.parse(cleaned);
         if (!parsed || typeof parsed !== "object") continue;
-        // Full legacy format: has all 3 raids with bosses arrays
         if (parsed.raids && parsed.raids.barrow && Array.isArray(parsed.raids.barrow.bosses) && parsed.raids.hyjal && Array.isArray(parsed.raids.hyjal.bosses) && parsed.raids.onyxia && Array.isArray(parsed.raids.onyxia.bosses) && parsed.raids.hyjal.bosses.length >= 10) {
           return { kind: "full", data: parsed };
         }
-        // Compact Phase 4 delta format: partial raids OR flat bosses map/array!
         if ((parsed.raids && typeof parsed.raids === "object") || parsed.bosses) {
           return { kind: "delta", data: parsed };
         }
@@ -972,7 +976,6 @@
 
     const raw = (ta.value || "").trim();
     const extracted = raw ? extractRaidGuidesJson(raw, pendingGuideCodeBlocks) : null;
-    rgmLastParsedKind = extracted ? extracted.kind : "";
 
     if (extracted) {
       if (statusEl) {
@@ -1028,7 +1031,6 @@
 
   window.openRaidGuidesModal = async function (opts = {}) {
     enhanceRaidGuidesModalUi();
-    // Refresh status metadata (backup availability & merge history)
     if (window.wowHub && typeof window.wowHub.getRaidGuidesStatus === "function") {
       try {
         const st = await window.wowHub.getRaidGuidesStatus();
@@ -1179,6 +1181,6 @@
         resetHintEl.textContent = `Week of ${formatResetDateShort(curReset)} · Auto-resets Tue 7 AM PST`;
       }
       decorateBossCardsWithHotfixBadges();
-    }, 350);
+    }, 500);
   });
 })();

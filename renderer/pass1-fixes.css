@@ -1,0 +1,93 @@
+/* ==============================================================================
+   WoW Forever Hub — Pass 1 Stability & Layout Fixes (v1.24.0)
+   • Fixes My Character Paperdoll right-column clipping (minmax(0, 1fr))
+   • Fixes Professions Herb Calculator mid-word ellipsis clipping
+   • Enforces tabular-nums on timers, gold/Real totals, KPIs & WCL metrics
+   • Styles collapsible Lv 60 Alt Prep Checklist & Gear Planner icon spacing
+   ============================================================================== */
+
+/* 1. Paperdoll Grid Clipping Fix (My Character) */
+.paperdoll-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+}
+.pd-col,
+.pd-slot,
+.pd-slot-main {
+  min-width: 0;
+}
+.pd-slot-main {
+  overflow: hidden;
+}
+.pd-stats {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pd-weapons {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 960px) {
+  .paperdoll-grid,
+  .pd-weapons {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* 2. Tabular Numerals for Jitter-Free Timers & Aligned Data Tables */
+.status-strip,
+.kpi-val,
+.xmute-timer,
+.wcl-diag-val,
+.bb-money-pill,
+.bb-acct-gold,
+.side-badge,
+.gl-ep-pill,
+table td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 3. Professions Herb Calculator Wrapping (No Mid-Word Clipping) */
+.herb-calc-grid {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+.herb-calc-row > div:first-child > div:first-child {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  line-height: 1.25;
+}
+
+/* 4. Gear Planner "Now:" Item Icon Spacing */
+.gl-now-line .wow-link,
+.gl-now-line a {
+  margin-left: 3px;
+}
+
+/* 5. Collapsible Alt Leveling Prep Checklist (Auto-Collapsed on Lv 60 Mains) */
+.roster-prep-toggle-btn {
+  margin-left: 4px;
+}
+.roster-prep-collapsed .card-body {
+  display: none !important;
+}
+
+/* 6. WCL Non-Priest General Combat Summary Banner */
+.wcl-class-note {
+  padding: 10px 13px;
+  border-radius: 9px;
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wcl-class-note strong {
+  color: #e2e8f0;
+}

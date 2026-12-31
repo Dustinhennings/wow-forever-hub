@@ -1,10 +1,10 @@
 // ==============================================================================
-// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.20.0)
+// Unified Launch Update Center, Startup Popup & Fallback Hover Tooltips (v1.24.0)
 // • Auto-checks 3 tracks ~2.5s after launch: Hotfixes, MythicSim BiS, Addon
 // • Shows top-bar 🔔 Updates pill + Startup Update Popup when undismissed news lands
 // • Respects "Dismiss until newer" persisted in save.json (dismissedUpdates)
-// • Auto-refreshes stale/hotfix-invalidated equipped, bag, bank & Gear List items
-// • Crisp dark-theme fallback hover tooltip backed by item-cache.json (dataEnv=16)
+// • v1.24.0: Protects live BiS source snapshot IDs during cache pruning, fixes
+//   trackedBis dismissal sticking the "1 Update" badge & filters dev-note noise
 // ==============================================================================
 (function () {
   let latestBundle = null;
@@ -13,6 +13,8 @@
   let lastMouseX = 0;
   let lastMouseY = 0;
   let isCheckingNow = false;
+
+  const NOISE_DEV_NOTE_RE = /^(?:\[\d{4}-\d{2}-\d{2}\]\s*)?developers?'?\s+notes?:\s*(?:this\s+hotfix\s+did\s+not\s+work|we'?ve\s+removed\s+it|reverted)/i;
 
   function escHtml(s) {
     return String(s == null ? "" : s)
@@ -68,6 +70,16 @@
         (b.steps || b.items || []).forEach(s => { if (s && (s.itemId || s.id)) addId(s.itemId || s.id); });
       });
     };
+    const scanSlotsMap = (slotsObj) => {
+      if (!slotsObj || typeof slotsObj !== "object") return;
+      Object.values(slotsObj).forEach(slot => {
+        if (!slot || typeof slot !== "object") return;
+        if (slot.id) addId(slot.id);
+        if (Array.isArray(slot.candidates)) {
+          slot.candidates.forEach(c => { if (c && c.id) addId(c.id); });
+        }
+      });
+    };
     if (typeof state === "object" && state) {
       scanCharObj(state.character);
       scanRoutesObj(state.upgradeRoutes);
@@ -86,11 +98,9 @@
       }
       if (state.gearListsByChar && typeof state.gearListsByChar === "object") {
         Object.values(state.gearListsByChar).forEach(bucket => {
-          if (!bucket || !Array.isArray(bucket.sets)) return;
-          bucket.sets.forEach(setObj => {
-            if (!setObj || !setObj.slots) return;
-            Object.values(setObj.slots).forEach(slot => { if (slot && slot.id) addId(slot.id); });
-          });
+          if (!bucket || typeof bucket !== "object") return;
+          (bucket.sets || []).forEach(setObj => scanSlotsMap(setObj && setObj.slots));
+          (bucket.sources || []).forEach(src => scanSlotsMap(src && src.snapshot && src.snapshot.slots));
         });
       }
     }
@@ -115,9 +125,12 @@
   }
 
   function getDismissed() {
-    if (typeof state !== "object" || !state) return {};
+    if (typeof state !== "object" || !state) return { hotfixDate: "", bisStamp: "", addonVer: "", trackedBisStamps: {} };
     if (!state.dismissedUpdates || typeof state.dismissedUpdates !== "object") {
-      state.dismissedUpdates = { hotfixDate: "", bisStamp: "", addonVer: "" };
+      state.dismissedUpdates = { hotfixDate: "", bisStamp: "", addonVer: "", trackedBisStamps: {} };
+    }
+    if (!state.dismissedUpdates.trackedBisStamps || typeof state.dismissedUpdates.trackedBisStamps !== "object") {
+      state.dismissedUpdates.trackedBisStamps = {};
     }
     return state.dismissedUpdates;
   }
@@ -126,11 +139,7 @@
     if (typeof scheduleSave === "function") scheduleSave();
   }
 
-  // ---------------------------------------------------------------------------
-  // 1. Mount Top-Bar 🔔 Updates Pill + Update Center Modal + Tooltip Element
-  // ---------------------------------------------------------------------------
   function ensureUpdatesDom() {
-    // Top-bar pill right before #addonStatusBtn
     if (!document.getElementById("updatesStatusBtn")) {
       const addonBtn = document.getElementById("addonStatusBtn");
       if (addonBtn && addonBtn.parentNode) {
@@ -144,7 +153,6 @@
       }
     }
 
-    // Update Center Modal
     if (!document.getElementById("updateCenterModal")) {
       const wrap = document.createElement("div");
       wrap.innerHTML = `
@@ -172,7 +180,6 @@
       }
     }
 
-    // Native Fallback Hover Tooltip Element
     if (!document.getElementById("whFallbackTooltip")) {
       const tip = document.createElement("div");
       tip.id = "whFallbackTooltip";
@@ -180,11 +187,9 @@
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // 2. Compute Pending / Undismissed Updates
-  // ---------------------------------------------------------------------------
   function evaluateUpdateFlags(bundle) {
     const dis = getDismissed();
+    const disTracked = dis.trackedBisStamps || {};
     const seenBis = (typeof state === "object" && state && state.lastSeenBisStamp) || "";
 
     const hf = bundle && bundle.hotfixes;
@@ -194,9 +199,19 @@
     const hotfixNew = !!(hf && hf.ok && hf.hasUpdate);
     const hotfixUndismissed = hotfixNew && hf.latestDate !== dis.hotfixDate;
 
-    const trackedUpdated = !!(bundle && Array.isArray(bundle.trackedBis) && bundle.trackedBis.some(t => t && t.hasUpdate));
-    const bisNew = !!((bis && bis.ok && bis.stamp && seenBis && bis.stamp !== seenBis) || trackedUpdated);
-    const bisUndismissed = bisNew && bis.stamp !== dis.bisStamp;
+    const trackedList = (bundle && Array.isArray(bundle.trackedBis)) ? bundle.trackedBis : [];
+    const trackedUpdated = trackedList.some(t => t && t.hasUpdate);
+    const trackedUndismissed = trackedList.some(t => {
+      if (!t || !t.hasUpdate) return false;
+      const key = String(t.id || t.url || t.name || "");
+      const stamp = String(t.latestStamp || t.latestDate || "1");
+      return !key || disTracked[key] !== stamp;
+    });
+
+    const mainBisNew = !!(bis && bis.ok && bis.stamp && seenBis && bis.stamp !== seenBis);
+    const mainBisUndismissed = mainBisNew && bis.stamp !== dis.bisStamp;
+    const bisNew = mainBisNew || trackedUpdated;
+    const bisUndismissed = mainBisUndismissed || trackedUndismissed;
 
     const addonNew = !!(addon && addon.status === "update-available");
     const addonUndismissed = addonNew && addon.bundledVersion !== dis.addonVer;
@@ -225,9 +240,9 @@
       return;
     }
     const flags = evaluateUpdateFlags(bundle);
-    if (flags.totalNew > 0) {
+    if (flags.totalUndismissed > 0) {
       btn.classList.add("has-updates");
-      btn.textContent = `🔔 ${flags.totalNew} Update${flags.totalNew === 1 ? "" : "s"}`;
+      btn.textContent = `🔔 ${flags.totalUndismissed} Update${flags.totalUndismissed === 1 ? "" : "s"}`;
       btn.title = "New hotfix, BiS sim, or addon update available — click to review!";
     } else {
       btn.classList.add("up-to-date");
@@ -247,9 +262,9 @@
 
     const flags = evaluateUpdateFlags(bundle);
     if (badge) {
-      if (flags.totalNew > 0) {
+      if (flags.totalUndismissed > 0) {
         badge.className = "tag holy";
-        badge.textContent = `${flags.totalNew} Available`;
+        badge.textContent = `${flags.totalUndismissed} Available`;
       } else {
         badge.className = "tag green";
         badge.textContent = "All Current ✓";
@@ -261,8 +276,7 @@
     const addon = bundle.addon || {};
     const cache = bundle.cache || {};
 
-    // Card 1: Hotfixes & Raid Guides
-    const hfCls = !hf.ok ? "is-err" : (flags.hotfixNew ? "has-new" : "is-ok");
+    const hfCls = !hf.ok ? "is-err" : (flags.hotfixUndismissed ? "has-new" : "is-ok");
     const hfTag = !hf.ok
       ? `<span class="tag muted">Unreachable</span>`
       : (flags.hotfixNew ? `<span class="tag holy">New: ${escHtml(hf.latestDate)}</span>` : `<span class="tag green">Current (${escHtml(hf.latestDate || "")})</span>`);
@@ -273,11 +287,12 @@
             : `<span class="tag muted" title="${escHtml(s.error || "")}">⚠ ${escHtml(s.name)}: ${escHtml(String(s.error || "Failed").slice(0, 40))}</span>`
         ).join("")}</div>`
       : "";
-    const structList = Array.isArray(hf.structuredDigest) ? hf.structuredDigest : [];
+    const structList = (Array.isArray(hf.structuredDigest) ? hf.structuredDigest : [])
+      .filter(e => e && e.text && !NOISE_DEV_NOTE_RE.test(String(e.text).trim()));
     const raidMatchPill = hf.ok
       ? (Number(hf.raidMatchCount) > 0
-          ? `<span class="tag gold">⚡ ${Number(hf.raidMatchCount)} Raid Match${Number(hf.raidMatchCount) === 1 ? "" : "es"}</span>`
-          : `<span class="tag muted">No New Boss Tuning</span>`)
+        ? `<span class="tag gold">⚡ ${Number(hf.raidMatchCount)} Raid Match${Number(hf.raidMatchCount) === 1 ? "" : "es"}</span>`
+        : `<span class="tag muted">No New Boss Tuning</span>`)
       : "";
     const hfDigest = structList.length
       ? `<ul class="uh-digest-list">${structList.slice(0, 5).map(e => {
@@ -286,29 +301,26 @@
           return `<li><span class="tag ${catCls}" style="font-size:9.5px;padding:0 5px;margin-right:4px;">${escHtml(catLbl)}</span>${e.bossLabel ? `<strong style="color:var(--gold);margin-right:4px;">[${escHtml(e.bossLabel)}]</strong>` : ""}${escHtml(decodeEntitiesSafe(e.text))}</li>`;
         }).join("")}</ul>`
       : (Array.isArray(hf.digest) && hf.digest.length
-          ? `<ul class="uh-digest-list">${hf.digest.map(d => `<li>${escHtml(decodeEntitiesSafe(d))}</li>`).join("")}</ul>`
-          : "");
+        ? `<ul class="uh-digest-list">${hf.digest.filter(d => !NOISE_DEV_NOTE_RE.test(String(d || "").trim())).map(d => `<li>${escHtml(decodeEntitiesSafe(d))}</li>`).join("")}</ul>`
+        : "");
     const hfUrl = safeUrl(hf.latestUrl, "https://foreverchanges.pro/patch-notes");
 
-    // Card 2: MythicSim BiS Tracker
     const seenBis = (typeof state === "object" && state && state.lastSeenBisStamp) || "";
-    const bisCls = !bis.ok ? "is-err" : (flags.bisNew ? "has-new" : "is-ok");
+    const bisCls = !bis.ok ? "is-err" : (flags.bisUndismissed ? "has-new" : "is-ok");
     const bisTag = !bis.ok
       ? `<span class="tag muted">Check Failed</span>`
-      : (flags.bisNew ? `<span class="tag holy">Updated!</span>` : `<span class="tag green">Tracked ✓</span>`);
+      : (flags.bisUndismissed ? `<span class="tag holy">Updated!</span>` : `<span class="tag green">Tracked ✓</span>`);
     const bisUrl = safeUrl(bis.url, "https://mythicsim.com/wow-forever/bis");
 
-    // Card 3: Companion Addon (WoWForeverHubSync)
     const adCls = addon.status === "update-available" || addon.status === "not-installed" ? "has-new" : (addon.status === "up-to-date" ? "is-ok" : "");
     const adTag = addon.status === "update-available"
-      ? `<span class="tag holy">v${escHtml(addon.installedVersion || "?")} → v${escHtml(addon.bundledVersion || "2.5.0")}</span>`
+      ? `<span class="tag holy">v${escHtml(addon.installedVersion || "?")} → v${escHtml(addon.bundledVersion || "2.5.1")}</span>`
       : addon.status === "not-installed"
-        ? `<span class="tag holy">Not Installed</span>`
-        : addon.status === "up-to-date"
-          ? `<span class="tag green">v${escHtml(addon.bundledVersion)} Installed ✓</span>`
-          : `<span class="tag muted">Folder Not Linked</span>`;
+      ? `<span class="tag holy">Not Installed</span>`
+      : addon.status === "up-to-date"
+      ? `<span class="tag green">v${escHtml(addon.bundledVersion)} Installed ✓</span>`
+      : `<span class="tag muted">Folder Not Linked</span>`;
 
-    // Card 4: Item Cache TTL Health
     const staleCnt = Number(cache.staleCount) || 0;
     const cacheCls = staleCnt > 0 ? "has-new" : "is-ok";
     const oldestStr = cache.oldestFetchedAt ? formatAge(cache.oldestFetchedAt) : "empty";
@@ -338,7 +350,7 @@
           <div class="uh-card-actions">
             <button type="button" class="mini-btn accent" onclick="closeAllModals(); if(typeof switchMode==='function') switchMode('gearplanner');">Open Gear Planner</button>
             <button type="button" class="mini-btn gold" onclick="closeAllModals(); openSite('${escHtml(bisUrl)}')">Open BiS Page ↗</button>
-            ${flags.bisNew ? `<button type="button" class="mini-btn green" onclick="markBisSeenUI()">Mark Current</button>` : ""}
+            ${flags.bisUndismissed ? `<button type="button" class="mini-btn green" onclick="markBisSeenUI()">Mark Current</button>` : ""}
           </div>
         </div>
         <div class="uh-card-sub">
@@ -368,8 +380,8 @@
           ${addon.status === "update-available"
             ? `v${escHtml(addon.bundledVersion)} adds <strong>live profession skill-rank sync</strong> (fixes stuck 299 Alchemy) and <strong>persistent bank gear snapshots</strong> (<code>/hubext</code> in-game).`
             : addon.status === "up-to-date"
-              ? `Synced &amp; current. Remember to <code>/reload</code> once in-game after updating so professions &amp; bank snapshots populate.`
-              : `Link your <code>World of Warcraft\\_forever_</code> folder in Addon Manager to enable live sync.`}
+            ? `Synced &amp; current. Remember to <code>/reload</code> once in-game after updating so professions &amp; bank snapshots populate.`
+            : `Link your <code>World of Warcraft\\_forever_</code> folder in Addon Manager to enable live sync.`}
         </div>
       </div>
 
@@ -388,9 +400,6 @@
     `;
   }
 
-  // ---------------------------------------------------------------------------
-  // 3. Actions (Refresh Items, Mark BiS Seen, Update Addon, Dismiss)
-  // ---------------------------------------------------------------------------
   window.refreshAllTrackedItemsAfterHotfix = async function (hotfixDate) {
     try {
       if (typeof showToast === "function") {
@@ -445,7 +454,6 @@
         await window.wowHub.invalidateItemCache("Manual force refresh");
       }
 
-      // Sync UI paperdoll & active Gear List cleanly from the fresh local cache
       if (typeof resolveAllCharacterItems === "function") {
         await resolveAllCharacterItems(true, false);
       }
@@ -468,12 +476,24 @@
   };
 
   window.markBisSeenUI = function () {
-    if (latestBundle && latestBundle.bis && latestBundle.bis.stamp && typeof state === "object" && state) {
-      state.lastSeenBisStamp = latestBundle.bis.stamp;
+    if (latestBundle) {
+      const dis = getDismissed();
+      if (latestBundle.bis && latestBundle.bis.stamp && typeof state === "object" && state) {
+        state.lastSeenBisStamp = latestBundle.bis.stamp;
+        dis.bisStamp = latestBundle.bis.stamp;
+      }
+      if (Array.isArray(latestBundle.trackedBis)) {
+        latestBundle.trackedBis.forEach(t => {
+          if (t && t.hasUpdate) {
+            const key = String(t.id || t.url || t.name || "");
+            if (key) dis.trackedBisStamps[key] = String(t.latestStamp || t.latestDate || "1");
+          }
+        });
+      }
       persistState();
       renderTopUpdatesPill(latestBundle);
       renderUpdateCenterModal(latestBundle);
-      if (typeof showToast === "function") showToast("✓ Marked current MythicSim BiS stamp as seen.");
+      if (typeof showToast === "function") showToast("✓ Marked current BiS source stamps as seen.");
     }
   };
 
@@ -502,11 +522,20 @@
         dis.bisStamp = latestBundle.bis.stamp;
         if (typeof state === "object" && state) state.lastSeenBisStamp = latestBundle.bis.stamp;
       }
+      if (Array.isArray(latestBundle.trackedBis)) {
+        latestBundle.trackedBis.forEach(t => {
+          if (t && t.hasUpdate) {
+            const key = String(t.id || t.url || t.name || "");
+            if (key) dis.trackedBisStamps[key] = String(t.latestStamp || t.latestDate || "1");
+          }
+        });
+      }
       if (latestBundle.addon && latestBundle.addon.status === "update-available") {
         dis.addonVer = latestBundle.addon.bundledVersion || dis.addonVer;
       }
       persistState();
       renderTopUpdatesPill(latestBundle);
+      renderUpdateCenterModal(latestBundle);
     }
     if (typeof closeAllModals === "function") closeAllModals();
     if (typeof showToast === "function") showToast("Updates dismissed until a newer release lands.");
@@ -541,7 +570,6 @@
       if (res && res.ok) {
         latestBundle = res;
 
-        // First-time baseline for MythicSim BiS stamp so day 1 doesn't trigger a false popup
         if (res.bis && res.bis.ok && res.bis.stamp && typeof state === "object" && state && !state.lastSeenBisStamp) {
           state.lastSeenBisStamp = res.bis.stamp;
           persistState();
@@ -577,9 +605,6 @@
     }
   };
 
-  // ---------------------------------------------------------------------------
-  // 4. Native Fallback Dark-Theme Hover Tooltip (item-cache.json + dataEnv=16)
-  // ---------------------------------------------------------------------------
   function isWowheadTooltipVisible() {
     const tips = document.querySelectorAll(".wowhead-tooltip");
     for (const el of tips) {
@@ -704,13 +729,9 @@
     document.addEventListener("mousedown", hideFallbackTooltip);
   }
 
-  // ---------------------------------------------------------------------------
-  // 5. Bootstrap on Launch
-  // ---------------------------------------------------------------------------
   function bootUpdatesHub() {
     ensureUpdatesDom();
     wireFallbackTooltips();
-    // Run non-blocking launch auto-check after app finishes hydrating save.json
     setTimeout(() => {
       window.runFullUpdateCheckUI(true, false);
     }, 2600);

@@ -1,12 +1,14 @@
 // ==============================================================================
-// Auto-Sim Runner & Local Stat-Weight Scorer (v1.19.0)
+// Auto-Sim Runner & Local Stat-Weight Scorer (v1.24.0)
 // • Preloaded WoW: Forever 1.60.1 profiles: DoubleZug Holy Priest + MythicSim /
 //   WoWHandbook profiles for Shadow, Arms, Fury, Protection, Combat & Assassination
 // • Fully editable per-character profiles + Pawn string Import / Export
 // • Instant local EP scorer over item-cache.json (equipped, bags, bank & lookup)
 // • Cap-aware Hit / Expertise rating meters + DoubleZug Trinket HPS reference
 // • Offscreen automated MythicSim Runner (Quick Sim / Best Gear / Droptimizer)
-// • Live EP delta badges inside Gear Planner -> Endgame BiS (gear-lists.js)
+// • v1.24.0: Fixed WoW: Forever "+Healing by up to X and damage by up to Y"
+//   stat parser & Forever enchant shorthands ("Healing Spells +11", "Haste +1%",
+//   "All Stats +4", "Spell Power +6"), plus unified MythicSim export with bags!
 // ==============================================================================
 (function () {
   const RATING_PER_PCT = { hit: 10, crit: 14, haste: 10, expertise: 10 };
@@ -61,8 +63,8 @@
         mp5: 2.08,
         spi: 1.53,
         int: 0.84,
-        crit: 0.74,   // 10.36 / 14 rating per 1%
-        haste: 0.65,  // est. starting value (editable)
+        crit: 0.74,
+        haste: 0.65,
         stam: 0.05
       })
     },
@@ -204,7 +206,6 @@
     }
   };
 
-  // DoubleZug Pre-BiS Trinket HPS Benchmarks (trinketdata tab)
   const DOUBLEZUG_TRINKET_HPS = [
     { name: "Mark of the Chosen", hps: 30, note: "100% uptime proxy" },
     { name: "Burst of Knowledge", hps: 29, note: "Active haste/mana burst" },
@@ -216,9 +217,8 @@
     { name: "Dormant Heart of the Mountain", hps: 19, note: "Early pre-BiS option" }
   ];
 
-  // Runtime state
-  let cacheItemsMap = {};     // idStr -> item-cache record
-  let cacheEnchantsMap = {};  // enchIdStr -> name
+  let cacheItemsMap = {};
+  let cacheEnchantsMap = {};
   let cacheLoaded = false;
   let simRunning = false;
   let simProgress = { stage: "", pct: 0, detail: "" };
@@ -231,9 +231,6 @@
   let quickLookupError = "";
   let quickLookupQuery = "";
 
-  // ---------------------------------------------------------------------------
-  // 1. Helpers & Persistence (save.json)
-  // ---------------------------------------------------------------------------
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
@@ -273,13 +270,11 @@
       state.statWeightProfiles = {};
     }
     const merged = {};
-    // Always keep base defaults unless user explicitly deleted/overrode
     Object.entries(DEFAULT_PROFILES).forEach(([k, def]) => {
       merged[k] = state.statWeightProfiles[k]
         ? { ...def, ...state.statWeightProfiles[k], weights: makeWeights(state.statWeightProfiles[k].weights) }
         : { ...def, weights: makeWeights(def.weights) };
     });
-    // Include custom user-created profiles
     Object.entries(state.statWeightProfiles).forEach(([k, p]) => {
       if (!merged[k] && p && p.name) {
         merged[k] = { ...p, weights: makeWeights(p.weights) };
@@ -346,9 +341,6 @@
     persist();
   }
 
-  // ---------------------------------------------------------------------------
-  // 2. Cache Hydration (instant local read via items:get-all-cached)
-  // ---------------------------------------------------------------------------
   async function loadLocalCache(force = false) {
     if (cacheLoaded && !force) return cacheItemsMap;
     if (!window.wowHub || typeof window.wowHub.getAllCachedItems !== "function") return cacheItemsMap;
@@ -381,9 +373,49 @@
       const ln = raw.replace(/\s+/g, " ").trim();
       if (!ln || /^set:/i.test(ln) || /^\(\d+\)\s*set:/i.test(ln)) continue;
 
-      // Primary attributes: "+14 Intellect", "+8 All Stats"
       let m;
-      if ((m = ln.match(/^\+?(\d+)\s+all\s+stats/i)) || (m = ln.match(/:\s*\+?(\d+)\s+all\s+stats/i))) {
+
+      // Live WoW: Forever Enchant shorthand strings ("All Stats +4", "Haste +1%",
+      // "Healing Spells +11, Damage Spells +4", "Spell Power +6 and Armor +40", "+55 Healing", etc.)
+      if (/^enchant:/i.test(ln)) {
+        if ((m = ln.match(/(?:all\s+stats\s*\+(\d+)|\+(\d+)\s*all\s+stats)/i))) {
+          const av = parseFloat(m[1] || m[2]);
+          out.str += av; out.agi += av; out.stam += av; out.int += av; out.spi += av;
+        } else if ((m = ln.match(/\+(\d+)\s*stat\b/i))) {
+          const av = parseFloat(m[1]);
+          out.str += av; out.agi += av; out.stam += av; out.int += av; out.spi += av;
+        }
+        if ((m = ln.match(/healing(?:\s+spells|\s+power)?\s*\+(\d+)|\+(\d+)\s*heal(?:ing)?\b/i))) {
+          out.heal += parseFloat(m[1] || m[2]);
+        }
+        if ((m = ln.match(/(?:spell\s+power|damage\s+spells|spell\s+damage)\s*\+(\d+)|\+(\d+)\s*(?:spell\s+power|sp\b|spell\s+damage)/i))) {
+          const spv = parseFloat(m[1] || m[2]);
+          out.sp += spv;
+          if (/damage\s*(?:&|and)\s*healing/i.test(ln) && !/healing\s*\+\d+|\+\d+\s*heal/i.test(ln)) {
+            out.heal += spv;
+          }
+        }
+        if ((m = ln.match(/\+(\d+)\s*mp5|mp5\s*\+(\d+)|(\d+)\s*mana\s+per\s+5/i))) {
+          out.mp5 += parseFloat(m[1] || m[2] || m[3]);
+        }
+        if ((m = ln.match(/(?:haste\s*\+(\d+(?:\.\d+)?)%|\+(\d+(?:\.\d+)?)%\s*haste)/i))) {
+          out.haste += parseFloat(m[1] || m[2]) * RATING_PER_PCT.haste;
+        }
+        const enchPrim = [
+          ["str", /(?:strength\s*\+(\d+)|\+(\d+)\s*strength)/i],
+          ["agi", /(?:agility\s*\+(\d+)|\+(\d+)\s*agility)/i],
+          ["stam", /(?:stamina\s*\+(\d+)|\+(\d+)\s*stamina)/i],
+          ["int", /(?:intellect\s*\+(\d+)|\+(\d+)\s*intellect)/i],
+          ["spi", /(?:spirit\s*\+(\d+)|\+(\d+)\s*spirit)/i]
+        ];
+        for (const [pk, pre] of enchPrim) {
+          if ((m = ln.match(pre))) out[pk] += parseFloat(m[1] || m[2]);
+        }
+        continue;
+      }
+
+      // Primary attributes
+      if ((m = ln.match(/^\+?(\d+)\s+all\s+stats/i)) || (m = ln.match(/all\s+stats\s*\+(\d+)/i))) {
         const n = parseFloat(m[1]);
         out.str += n; out.agi += n; out.stam += n; out.int += n; out.spi += n;
         continue;
@@ -402,7 +434,7 @@
           if (!isNaN(val)) { out[k] += val; matchedPrimary = true; }
         }
       }
-      if (matchedPrimary && !/equip:|enchant:/i.test(ln)) continue;
+      if (matchedPrimary && !/equip:/i.test(ln)) continue;
 
       // Weapon DPS
       if ((m = ln.match(/\(([\d.]+)\s+damage\s+per\s+second\)/i))) {
@@ -410,40 +442,37 @@
         continue;
       }
 
-      // Combined Healing + Spell Damage (never double-count!)
-      if ((m = ln.match(/Increases\s+(?:damage\s+and\s+healing|healing\s+and\s+damage)\s+done\s+by\s+(?:magical\s+)?spells\s+and\s+effects\s+by\s+up\s+to\s+(\d+)/i))) {
+      // WoW: Forever Split Healing + Spell Damage line:
+      // "Equip: Increases healing done by up to 37 and damage done by up to 12 for all magical spells and effects."
+      if ((m = ln.match(/Increases\s+healing\s+done\s+by\s+up\s+to\s+(\d+)\s+and\s+damage\s+done\s+by\s+up\s+to\s+(\d+)/i))) {
+        out.heal += parseFloat(m[1]);
+        out.sp += parseFloat(m[2]);
+        continue;
+      }
+
+      // Combined Healing + Spell Damage (equal value)
+      if ((m = ln.match(/Increases\s+(?:damage\s+and\s+healing|healing\s+and\s+damage)\s+done\s+(?:by\s+(?:magical\s+)?spells\s+and\s+effects\s+)?by\s+up\s+to\s+(\d+)/i))) {
         const n = parseFloat(m[1]);
         out.heal += n;
         out.sp += n;
         continue;
       }
-      if ((m = ln.match(/Increases\s+healing\s+done\s+by\s+(?:magical\s+)?spells\s+and\s+effects\s+by\s+up\s+to\s+(\d+)/i))) {
+
+      // Pure Healing Power (both Classic & Forever phrasing)
+      if ((m = ln.match(/Increases\s+healing\s+done\s+(?:by\s+(?:magical\s+)?spells\s+and\s+effects\s+)?by\s+up\s+to\s+(\d+)/i))) {
         out.heal += parseFloat(m[1]);
         continue;
       }
+
+      // Shadow Spell Damage
       if ((m = ln.match(/Increases\s+damage\s+done\s+by\s+Shadow\s+spells\s+and\s+effects\s+by\s+up\s+to\s+(\d+)/i))) {
         out.shadow_sp += parseFloat(m[1]);
         continue;
       }
-      if ((m = ln.match(/Increases\s+damage\s+done\s+by\s+(?:magical\s+)?spells\s+and\s+effects\s+by\s+up\s+to\s+(\d+)/i))) {
-        out.sp += parseFloat(m[1]);
-        continue;
-      }
 
-      // Enchant shorthand lines: "+55 Healing", "+30 SP", "+8 Spell Damage & Healing", "+6 Spell Power", "+11 Heal / +4 SP"
-      if (/^enchant:/i.test(ln)) {
-        if ((m = ln.match(/\+(\d+)\s*healing/i))) out.heal += parseFloat(m[1]);
-        if ((m = ln.match(/\+(\d+)\s*(?:spell\s+power|sp\b|spell\s+damage)/i))) {
-          const spv = parseFloat(m[1]);
-          out.sp += spv;
-          if (/damage\s*(?:&|and)\s*healing/i.test(ln) && !/\+\d+\s*heal/i.test(ln)) out.heal += spv;
-        }
-        if ((m = ln.match(/\+(\d+)\s*mp5|(\d+)\s*mana\s+per\s+5/i))) out.mp5 += parseFloat(m[1] || m[2]);
-        if ((m = ln.match(/\+(\d+)%\s*haste/i))) out.haste += parseFloat(m[1]) * RATING_PER_PCT.haste;
-        if ((m = ln.match(/\+(\d+)\s*stat/i))) {
-          const av = parseFloat(m[1]);
-          out.str += av; out.agi += av; out.stam += av; out.int += av; out.spi += av;
-        }
+      // General Spell Damage
+      if ((m = ln.match(/Increases\s+damage\s+done\s+(?:by\s+(?:magical\s+)?spells\s+and\s+effects\s+)?by\s+up\s+to\s+(\d+)/i))) {
+        out.sp += parseFloat(m[1]);
         continue;
       }
 
@@ -477,7 +506,7 @@
         continue;
       }
 
-      // Legacy % phrasing converted to WoW: Forever Rating (10/14/10/10)
+      // Legacy % phrasing converted to WoW: Forever Rating
       if ((m = ln.match(/chance\s+to\s+hit(?:\s+with\s+spells)?\s+by\s+(\d+(?:\.\d+)?)%/i))) {
         out.hit += parseFloat(m[1]) * RATING_PER_PCT.hit;
         continue;
@@ -706,7 +735,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Build MythicSim / WoWSims-Compatible Character Export JSON
+  // 5. Unified MythicSim Character Export JSON (includes bags + bank swaps!)
   // ---------------------------------------------------------------------------
   function buildDefaultSimExportJson() {
     const ch = (typeof state === "object" && state && state.character) || {};
@@ -715,27 +744,56 @@
     const override = (state && state.simOverrideJsonByChar && state.simOverrideJsonByChar[charKey]) || "";
     if (override.trim()) return { source: "override", json: override.trim() };
 
+    if (typeof window.buildAutoMsimJsonFromActiveLoadout === "function") {
+      try {
+        const autoJson = window.buildAutoMsimJsonFromActiveLoadout();
+        if (autoJson && autoJson.length > 20) {
+          const parsed = JSON.parse(autoJson);
+          const bagIds = new Set((parsed.bags || []).map(b => Number(b && b.id)).filter(Boolean));
+          (ch.bankItems || []).forEach(b => {
+            const idNum = Number(b && b.id);
+            if (idNum && !bagIds.has(idNum)) {
+              bagIds.add(idNum);
+              if (!Array.isArray(parsed.bags)) parsed.bags = [];
+              parsed.bags.push({ id: idNum });
+            }
+          });
+          return { source: "synced", json: JSON.stringify(parsed, null, 2) };
+        }
+      } catch (_) {}
+    }
+
     const activeLk = ch.activeLoadout || "holy";
     const eqMap = (ch.loadouts && ch.loadouts[activeLk]) || {};
     const orderedSlots = ["head", "neck", "shoulder", "back", "chest", "wrist", "hands", "waist", "legs", "feet", "ring1", "ring2", "trinket1", "trinket2", "mainhand", "offhand", "ranged"];
     const items = orderedSlots.map(sk => {
       const it = eqMap[sk];
-      if (!it || !it.id) return { id: 0 };
+      if (!it || !it.id) return null;
       const obj = { id: Number(it.id) };
       if (it.enchantId) obj.enchant = Number(it.enchantId);
       return obj;
     });
 
+    const bagSeen = new Set();
+    const bags = [];
+    [...(ch.bagItems || []), ...(ch.bankItems || [])].forEach(b => {
+      const idNum = Number(b && b.id);
+      if (idNum && !bagSeen.has(idNum)) {
+        bagSeen.add(idNum);
+        bags.push({ id: idNum });
+      }
+    });
+
     const raceMatch = String(am.race || ch.raceClass || "Gnome").match(/\b(Human|Dwarf|Night Elf|Gnome|High Elf|Skyborne|Orc|Undead|Tauren|Troll)\b/i);
     const classMatch = String(am.className || ch.raceClass || "Priest").match(/\b(Priest|Warrior|Rogue|Mage|Warlock|Hunter|Paladin|Shaman|Druid)\b/i);
     const payload = {
-      apiVersion: 1,
       name: ch.name || "Character",
-      race: raceMatch ? `Race${raceMatch[1].replace(/\s+/g, "")}` : "RaceGnome",
-      class: classMatch ? `Class${classMatch[1]}` : "ClassPriest",
+      race: raceMatch ? raceMatch[1] : "Gnome",
+      class: classMatch ? classMatch[1] : "Priest",
       level: Number(am.level) || 60,
-      talentsString: String(ch.talents || "").replace(/[^0-9-]/g, ""),
-      equipment: { items }
+      talents: String(ch.talents || "").replace(/^Talents:\s*/i, "").trim(),
+      gear: { items },
+      bags
     };
     return { source: "synced", json: JSON.stringify(payload, null, 2) };
   }
@@ -823,7 +881,6 @@
     const history = getSimHistoryForChar();
     const overrideVal = (state && state.simOverrideJsonByChar && state.simOverrideJsonByChar[getActiveCharKey()]) || "";
 
-    // Hit & Expertise cap meters
     const hitCapPct = Number(prof.hitCapPct) || 0;
     const hitGearRating = Math.round(eqData.totals.hit || 0);
     const hitTalentRating = Math.round((Number(prof.talentHitPct) || 0) * RATING_PER_PCT.hit);
@@ -837,18 +894,15 @@
     const expCapRating = Math.round(expCapPct * RATING_PER_PCT.expertise);
     const expPct = expCapRating > 0 ? Math.min(100, Math.round((expRating / expCapRating) * 100)) : 100;
 
-    // Key stat pills rollup
     const statPills = STAT_DEFS.filter(d => (eqData.totals[d.key] || 0) > 0 && (effW[d.key] || 0) > 0)
       .slice(0, 10)
       .map(d => `<span class="sh-stat-pill">${esc(d.label)}: <strong>${Math.round(eqData.totals[d.key] * 10) / 10}</strong></span>`)
       .join("");
 
-    // Profile options
     const profileOptions = Object.values(profiles).map(p =>
       `<option value="${esc(p.id)}" ${p.id === prof.id ? "selected" : ""}>${esc(p.name)}</option>`
     ).join("");
 
-    // Inline editor grid
     const editorHtml = showEditor ? `
       <div class="sh-editor-card">
         <div class="sh-editor-head">
@@ -880,7 +934,6 @@
       </div>
     ` : "";
 
-    // Trinket Reference card (DoubleZug trinketdata)
     const trinketRefHtml = showTrinketRef ? `
       <div class="sh-ref-card">
         <div style="font-size:12px;font-weight:800;color:var(--gold);margin-bottom:6px;">🏆 DoubleZug Pre-BiS Trinket HPS Benchmarks</div>
@@ -896,7 +949,6 @@
       </div>
     ` : "";
 
-    // Auto-Sim Progress / Error / Results
     let simStatusHtml = "";
     if (simRunning) {
       simStatusHtml = `
@@ -955,7 +1007,6 @@
       `;
     }
 
-    // Bag / Bank Scanner rows
     const bagRowsHtml = bagComp.slice(0, 20).map(item => {
       const whUrl = `https://www.wowhead.com/forever/item=${item.id}`;
       const cls = !item.cached ? "uncached" : (item.delta > 0.25 ? "upgrade" : (item.delta < -0.25 ? "downgrade" : "sidegrade"));
@@ -979,7 +1030,6 @@
       `;
     }).join("");
 
-    // Quick Item Lookup result
     let lookupResultHtml = "";
     if (quickLookupError) {
       lookupResultHtml = `<div style="font-size:11.5px;color:#fca5a5;margin-top:6px;">${esc(quickLookupError)}</div>`;
@@ -1000,7 +1050,6 @@
       `;
     }
 
-    // History rows
     const histHtml = history.length ? `
       <div class="sh-history-list">
         ${history.slice(0, 6).map(h => `
@@ -1016,7 +1065,6 @@
     ` : `<div style="font-size:11.8px;color:var(--muted);">No automated sim runs recorded yet for this character.</div>`;
 
     mount.innerHTML = `
-      <!-- 1. Automated In-App MythicSim Runner -->
       <div class="card" style="margin-bottom:14px;">
         <div class="card-head">
           <h2>⚡ Auto-Sim Runner <span class="tag shadow">Offscreen MythicSim</span></h2>
@@ -1036,14 +1084,13 @@
           ${showOverrideBox ? `
             <div class="sh-override-box">
               <div style="font-size:11.3px;color:var(--muted);margin-bottom:4px;">Paste your exact in-game <code>/msim</code> JSON export for exact talents, buffs &amp; bag slots (saved per character; clear to auto-use synced Hub gear).</div>
-              <textarea id="simOverrideTextarea" rows="4" placeholder='{"apiVersion":1,...}' oninput="simSaveOverrideJson(this.value)">${esc(overrideVal)}</textarea>
+              <textarea id="simOverrideTextarea" rows="4" placeholder='{"name":"...","gear":{"items":[...]}}' oninput="simSaveOverrideJson(this.value)">${esc(overrideVal)}</textarea>
             </div>
           ` : ""}
           ${simStatusHtml}
         </div>
       </div>
 
-      <!-- 2. Local Instant Stat-Weight Scorer & Profile Manager -->
       <div class="card" style="margin-bottom:14px;">
         <div class="card-head">
           <h2>⚖️ Local Stat-Weight Scorer <span class="tag gold">${totalEp.toFixed(1)} Equipped EP</span></h2>
@@ -1058,7 +1105,6 @@
           ${editorHtml}
           ${trinketRefHtml}
 
-          <!-- Stat Rollup & Cap Meters -->
           <div class="sh-caps-row">
             <div class="sh-cap-card ${hitCapRating === 0 ? "na" : (hitAtCap ? "ok" : "warn")}">
               <div class="sh-cap-head">
@@ -1083,7 +1129,6 @@
 
           <div class="sh-stat-pills-row">${statPills || `<span style="color:var(--muted);font-size:11.8px;">No cached tooltip stats yet — click <strong>↻ Resolve Missing Cache</strong> below to populate.</span>`}</div>
 
-          <!-- Quick Item Tester -->
           <div class="sh-lookup-bar">
             <input type="text" id="simQuickItemInput" value="${esc(quickLookupQuery)}" placeholder="🔍 Score any Wowhead Forever item URL or ID (e.g. 272439 Serenity Field)..." onkeydown="if(event.key==='Enter') simLookupItemUI()" />
             <button type="button" class="mini-btn accent" onclick="simLookupItemUI()">Score vs Equipped</button>
@@ -1093,7 +1138,6 @@
         </div>
       </div>
 
-      <!-- 3. Instant Bag & Bank Upgrade Scanner -->
       <div class="card" style="margin-bottom:14px;">
         <div class="card-head">
           <h2>🎒 Bag &amp; Bank Upgrade Check <span class="tag ${upgradesCount > 0 ? "green" : "muted"}">${upgradesCount} Upgrade${upgradesCount === 1 ? "" : "s"} Found</span></h2>
@@ -1104,10 +1148,9 @@
             <thead><tr><th>Item (Bags &amp; Bank)</th><th style="width:95px;">Slot</th><th style="width:120px;text-align:right;">EP Delta</th></tr></thead>
             <tbody>${bagRowsHtml}</tbody>
           </table>
-        ` : `<div class="card-body" style="color:var(--muted);font-size:12px;">No non-equipped bag or bank gear items synced yet — open your bank once with <code>WoWForeverHubSync v2.5.0</code> and <code>/reload</code>!</div>`}
+        ` : `<div class="card-body" style="color:var(--muted);font-size:12px;">No non-equipped bag or bank gear items synced yet — open your bank once with <code>WoWForeverHubSync v2.5.1</code> and <code>/reload</code>!</div>`}
       </div>
 
-      <!-- 4. Recent Sim History -->
       <div class="card">
         <div class="card-head">
           <h2>🕒 Sim History</h2>
@@ -1122,9 +1165,6 @@
     } catch (_) {}
   };
 
-  // ---------------------------------------------------------------------------
-  // 8. UI Actions & Handlers
-  // ---------------------------------------------------------------------------
   window.simSelectProfileUI = id => {
     if (typeof state === "object" && state) {
       if (!state.activeWeightProfileByChar) state.activeWeightProfileByChar = {};
@@ -1230,7 +1270,6 @@
   };
 
   window.simImportPawnUI = () => {
-    // Simple inline modal — never uses native prompt()!
     let modal = document.getElementById("simPawnModal");
     if (!modal) {
       const wrap = document.createElement("div");
@@ -1263,7 +1302,7 @@
   window.simConfirmImportPawnUI = () => {
     const raw = (document.getElementById("simPawnInput")?.value || "").trim();
     const parsed = parsePawnString(raw);
-    if (!parsed) { notify("Could not parse Pawn string — expected ( Pawn: v1: \"Name\": Stat=Val, ... )."); return; }
+    if (!parsed) { notify('Could not parse Pawn string — expected ( Pawn: v1: "Name": Stat=Val, ... ).'); return; }
     const id = "custom_" + Date.now();
     saveProfileObj({
       id,
@@ -1460,7 +1499,6 @@
     window.renderSimHubPane();
   };
 
-  // Subscribe to real-time sim progress events
   function bootSimHub() {
     if (window.wowHub && typeof window.wowHub.onSimProgress === "function") {
       window.wowHub.onSimProgress(p => {
@@ -1478,6 +1516,9 @@
     });
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootSimHub);
-  else bootSimHub();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootSimHub);
+  } else {
+    bootSimHub();
+  }
 })();

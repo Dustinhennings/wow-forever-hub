@@ -1,9 +1,11 @@
 // ==============================================================================
-// Warcraft Logs Forever Analyzer (v1.12.0)
+// Warcraft Logs Forever Analyzer (v1.24.0)
 // Modular add-on panel for WoWForeverHub — Full Raid Night & Boss-by-Boss Audit
+// • v1.24.0: Deduplicated recent report chips, grouped Inner Focus pairings,
+//   scheduleSave() persistence, class-gated Priest diagnostics & HubRouter hook
 // ==============================================================================
 (function () {
-  const WCL_VERSION = "1.12.0";
+  const WCL_VERSION = "1.24.0";
   const ALL_BOSSES_VALUE = "ALL_BOSSES";
 
   const LITANY_HEAL_SPELLS = new Set([
@@ -53,7 +55,9 @@
 
   function persistWclConfig() {
     try {
-      if (typeof persistState === "function") {
+      if (typeof scheduleSave === "function") {
+        scheduleSave();
+      } else if (typeof persistState === "function") {
         persistState();
       } else if (typeof saveState === "function") {
         saveState();
@@ -89,6 +93,21 @@
     return `${m}:${r}`;
   }
 
+  function formatGroupedPairings(list) {
+    if (!Array.isArray(list) || !list.length) return "";
+    const counts = new Map();
+    list.forEach(sp => {
+      const clean = String(sp || "").trim();
+      if (!clean) return;
+      counts.set(clean, (counts.get(clean) || 0) + 1);
+    });
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 4)
+      .map(([sp, cnt]) => (cnt > 1 ? `${sp} ×${cnt}` : sp))
+      .join(", ");
+  }
+
   function setStatus(msg, kind = "") {
     const el = document.getElementById("wclStatusMsg");
     if (!el) return;
@@ -112,8 +131,16 @@
     }
   }
 
-  // Hook switchMode cleanly without modifying app.js
   function hookSwitchMode() {
+    if (window.HubRouter && typeof window.HubRouter.register === "function") {
+      window.HubRouter.register("logs", {
+        navId: "nav-logs",
+        panelId: "panel-logs",
+        onEnter: () => renderWclPanel()
+      });
+      return;
+    }
+
     const orig = window.switchMode;
     if (typeof orig !== "function" || orig._wclHooked) return;
     const wrapped = function (mode) {
@@ -181,9 +208,16 @@
     }
     mount.innerHTML = list.map(r => {
       const dt = r.startTime ? new Date(r.startTime).toLocaleDateString([], { month: "short", day: "numeric" }) : "";
-      return `<button type="button" class="wcl-recent-chip" onclick="wclLoadReportByCode('${escHtml(r.code)}')">
-        <strong style="color:var(--gold);">${escHtml(r.zoneName || "Raid")}</strong>
-        <span>${escHtml(r.title || r.code)}</span>
+      const zone = String(r.zoneName || "Raid").trim();
+      const title = String(r.title || r.code || "").trim();
+      const zoneLow = zone.toLowerCase();
+      const titleLow = title.toLowerCase();
+      const isDuplicateTitle = !title || titleLow === zoneLow || zoneLow.includes(titleLow) || titleLow.includes(zoneLow);
+      const primaryLabel = title.length >= zone.length && isDuplicateTitle ? title : zone;
+      const secondaryHtml = !isDuplicateTitle ? `<span>${escHtml(title)}</span>` : "";
+      return `<button type="button" class="wcl-recent-chip" onclick="wclLoadReportByCode('${escHtml(r.code)}')" title="${escHtml(title)} (${escHtml(r.code)})">
+        <strong style="color:var(--gold);">${escHtml(primaryLabel)}</strong>
+        ${secondaryHtml}
         <span style="color:var(--muted);">${escHtml(dt)}</span>
       </button>`;
     }).join("");
@@ -706,11 +740,27 @@
     };
   }
 
-  function renderDiagnosticCardsHtml(d) {
+  function isPriestPlayer(player) {
+    const cls = String((player && player.className) || "").trim();
+    return !cls || /priest/i.test(cls);
+  }
+
+  function renderDiagnosticCardsHtml(d, player) {
+    if (!isPriestPlayer(player)) {
+      const clsName = (player && player.className) || "Non-Priest";
+      return `
+        <div class="wcl-class-note">
+          <span>Inspecting <strong>${escHtml((player && player.name) || "Player")} (${escHtml(clsName)})</strong> — Holy Priest–specific diagnostics (PoM CPM, Litany of Light, Inner Focus) are hidden for non-Priest classes.</span>
+          <span class="tag muted">General Healing View</span>
+        </div>
+      `;
+    }
+
     const pomClass = d.pomCpm >= 4.2 ? "good" : (d.pomCpm >= 3.0 ? "warn" : "bad");
     const litClass = d.litanyPct >= 70 ? "good" : (d.litanyPct >= 50 ? "warn" : "bad");
     const trapClass = d.healTrapCasts === 0 ? "good" : (d.healTrapCasts <= 3 ? "warn" : "bad");
     const ifClass = d.innerFocusCasts >= d.innerFocusMax ? "good" : (d.innerFocusCasts > 0 ? "warn" : "bad");
+    const groupedIf = formatGroupedPairings(d.innerFocusPaired);
 
     return `
       <div class="wcl-diag-grid">
@@ -732,7 +782,7 @@
         <div class="wcl-diag-card ${ifClass}">
           <div class="wcl-diag-title"><span>Inner Focus Uptime</span><span>3 min CD</span></div>
           <div class="wcl-diag-val">${d.innerFocusCasts} / ${d.innerFocusMax}</div>
-          <div class="wcl-diag-sub">${d.innerFocusPaired.length ? "Paired with: " + escHtml(d.innerFocusPaired.slice(0, 4).join(", ")) : "Use on CD with Prayer of Healing or Greater Heal."}</div>
+          <div class="wcl-diag-sub">${groupedIf ? "Paired with: " + escHtml(groupedIf) : "Use on CD with Prayer of Healing or Greater Heal."}</div>
         </div>
       </div>
     `;
@@ -814,6 +864,7 @@
   function renderRaidNightResults(a) {
     const mount = document.getElementById("wclResultsMount");
     if (!mount) return;
+    const showPriestCols = isPriestPlayer(a.player);
 
     const pullRows = a.fightResults.map(fr => {
       const f = fr.fight;
@@ -834,9 +885,11 @@
           <td>${fmtDuration(fr.durationSec)}</td>
           <td style="color:var(--green);font-weight:700;">${fr.hps.toFixed(1)} <span style="color:var(--muted);font-weight:400;font-size:11px;">(#${fr.myRank}/${fr.healerCount})</span></td>
           <td style="color:${fr.overallOhPct > 40 ? "var(--fire)" : "var(--muted)"};">${fr.overallOhPct.toFixed(1)}%</td>
-          <td style="color:${pomColor};font-weight:700;">${d.pomCpm.toFixed(2)}</td>
-          <td style="color:${litColor};font-weight:700;">${d.litanyPct.toFixed(0)}%</td>
-          <td>${d.fhCasts} FH / <span style="color:${d.healTrapCasts > 0 ? "var(--danger)" : "var(--muted)"};">${d.healTrapCasts} H</span></td>
+          ${showPriestCols ? `
+            <td style="color:${pomColor};font-weight:700;">${d.pomCpm.toFixed(2)}</td>
+            <td style="color:${litColor};font-weight:700;">${d.litanyPct.toFixed(0)}%</td>
+            <td>${d.fhCasts} FH / <span style="color:${d.healTrapCasts > 0 ? "var(--danger)" : "var(--muted)"};">${d.healTrapCasts} H</span></td>
+          ` : ""}
           <td style="font-size:11.5px;color:var(--muted);">${escHtml(topTwo || "—")}</td>
           <td style="text-align:right;">
             <button type="button" class="mini-btn accent" onclick="wclInspectSingleFight(${f.id})">Inspect</button>
@@ -871,7 +924,7 @@
         </div>
       </div>
 
-      ${renderDiagnosticCardsHtml(a.diagnostics)}
+      ${renderDiagnosticCardsHtml(a.diagnostics, a.player)}
 
       <div class="card">
         <div class="card-head">
@@ -885,9 +938,7 @@
               <th>Dur</th>
               <th>HPS (Rank)</th>
               <th>OH%</th>
-              <th>PoM CPM</th>
-              <th>Litany</th>
-              <th>FH / Heal</th>
+              ${showPriestCols ? `<th>PoM CPM</th><th>Litany</th><th>FH / Heal</th>` : ""}
               <th>Top Spells</th>
               <th style="text-align:right;">View</th>
             </tr>
@@ -935,23 +986,27 @@
         </div>
       </div>
 
-      ${renderDiagnosticCardsHtml(a.diagnostics)}
+      ${renderDiagnosticCardsHtml(a.diagnostics, a.player)}
       ${renderSpellAndRaidTablesHtml(a.spells, a.raidHealers, a.player.id, `${a.report.zoneName} · ${a.fight.name}`)}
     `;
   }
 
   function buildAnalysisMarkdown(a) {
     const d = a.diagnostics;
+    const priestDiag = isPriestPlayer(a.player);
+    const groupedIf = formatGroupedPairings(d.innerFocusPaired);
+
     if (a.mode === "raid-night") {
       const lines = [
-        `WoW: Forever Holy Priest FULL RAID NIGHT Audit — ${a.player.name}`,
+        `WoW: Forever ${a.player.className || "Holy Priest"} FULL RAID NIGHT Audit — ${a.player.name}`,
         `Report Code: ${a.report.code} (already extracted via WCL API — analyze the stats below directly without browsing any URL)`,
         `Instance: ${a.report.zoneName} — ${a.report.title} (${a.killCount} Kills, ${a.wipeCount} Wipes, ${fmtDuration(a.durationSec)} total boss combat)`,
-        `Overall Summary: ${a.hps.toFixed(1)} HPS (${fmtNum(a.totalHealing)} effective, ${a.overallOhPct.toFixed(1)}% overheal) · Rank #${a.myRank}/${a.healerCount} healers`,
-        `Overall Diagnostics: PoM ${d.pomCpm.toFixed(2)} CPM (${d.pomCasts} casts, ${d.pomBounces.toFixed(1)} bounces/cast) | Litany Alternation ${d.litanyPct.toFixed(0)}% (${d.litanyTriggered}/${d.litanyEligible}${d.topRepeat ? `, top repeat: ${d.topRepeat[0]} ${d.topRepeat[1]}x` : ""}) | Flash Heal ${d.fhCasts} casts (+${fmtNum(d.hbHealing)} Holy Binding) | Penalized Heal casts: ${d.healTrapCasts} | Inner Focus: ${d.innerFocusCasts}/${d.innerFocusMax}`,
-        "",
-        "Overall Spell Breakdown (All Boss Pulls):"
+        `Overall Summary: ${a.hps.toFixed(1)} HPS (${fmtNum(a.totalHealing)} effective, ${a.overallOhPct.toFixed(1)}% overheal) · Rank #${a.myRank}/${a.healerCount} healers`
       ];
+      if (priestDiag) {
+        lines.push(`Overall Diagnostics: PoM ${d.pomCpm.toFixed(2)} CPM (${d.pomCasts} casts, ${d.pomBounces.toFixed(1)} bounces/cast) | Litany Alternation ${d.litanyPct.toFixed(0)}% (${d.litanyTriggered}/${d.litanyEligible}${d.topRepeat ? `, top repeat: ${d.topRepeat[0]} ${d.topRepeat[1]}x` : ""}) | Flash Heal ${d.fhCasts} casts (+${fmtNum(d.hbHealing)} Holy Binding) | Penalized Heal casts: ${d.healTrapCasts} | Inner Focus: ${d.innerFocusCasts}/${d.innerFocusMax}${groupedIf ? ` (${groupedIf})` : ""}`);
+      }
+      lines.push("", "Overall Spell Breakdown (All Boss Pulls):");
       a.spells.slice(0, 10).forEach(s => {
         lines.push(`- ${s.name}: ${s.sharePct.toFixed(1)}% (${s.hps.toFixed(1)} HPS, ${s.casts} casts, ${s.cpm.toFixed(2)} CPM, ${s.ohPct.toFixed(1)}% OH)`);
       });
@@ -968,26 +1023,30 @@
         const deathTxt = fr.playerDied
           ? ` | YOU DIED${fr.deathCause ? ` (${fr.deathCause})` : ""}`
           : (fr.raidDeaths > 0 ? ` | ${fr.raidDeaths} raid deaths` : "");
+        const diagSeg = priestDiag
+          ? ` | PoM ${fd.pomCpm.toFixed(2)} CPM, Litany ${fd.litanyPct.toFixed(0)}%, FH ${fd.fhCasts}, Heal ${fd.healTrapCasts}, IF ${fd.innerFocusCasts}/${fd.innerFocusMax}`
+          : "";
         lines.push(
-          `${idx + 1}. ${f.name} [${resTag}, ${fmtDuration(fr.durationSec)}]: ${fr.hps.toFixed(1)} HPS (#${fr.myRank}/${fr.healerCount}), ${fr.overallOhPct.toFixed(1)}% OH | PoM ${fd.pomCpm.toFixed(2)} CPM, Litany ${fd.litanyPct.toFixed(0)}%, FH ${fd.fhCasts}, Heal ${fd.healTrapCasts}, IF ${fd.innerFocusCasts}/${fd.innerFocusMax} | Top: ${topTwo}${deathTxt}`
+          `${idx + 1}. ${f.name} [${resTag}, ${fmtDuration(fr.durationSec)}]: ${fr.hps.toFixed(1)} HPS (#${fr.myRank}/${fr.healerCount}), ${fr.overallOhPct.toFixed(1)}% OH${diagSeg} | Top: ${topTwo}${deathTxt}`
         );
       });
       lines.push(
         "",
-        "Please give me: (1) broad raid-night feedback on my overall spell mix, PoM CPM, Litany of Light alternation, and Flash Heal/Holy Binding usage for WoW: Forever, and (2) specific boss-by-boss feedback—including what stood out on wipes—with actionable adjustments."
+        "Please give me: (1) broad raid-night feedback on my overall spell mix and uptime for WoW: Forever, and (2) specific boss-by-boss feedback—including what stood out on wipes—with actionable adjustments."
       );
       return lines.join("\n");
     }
 
     const lines = [
-      `WoW: Forever Holy Priest Log Audit — ${a.player.name}`,
+      `WoW: Forever ${a.player.className || "Holy Priest"} Log Audit — ${a.player.name}`,
       `Report Code: ${a.report.code} (already extracted via WCL API — analyze the stats below directly without browsing any URL)`,
       `Encounter: ${a.report.zoneName} — ${a.fight.name} (${a.fight.kill ? "Kill" : `Wipe ${Math.round((a.fight.bossPercentage || 0) / 100)}%`}, ${fmtDuration(a.durationSec)})`,
-      `Summary: ${a.hps.toFixed(1)} HPS (${fmtNum(a.totalHealing)} effective, ${a.overallOhPct.toFixed(1)}% overheal) · Rank #${a.myRank}/${a.healerCount} healers · ${a.raidDeaths} raid deaths${a.playerDied ? ` (You died${a.deathCause ? `: ${a.deathCause}` : ""})` : ""}`,
-      `Diagnostics: PoM ${d.pomCpm.toFixed(2)} CPM (${d.pomCasts} casts, ${d.pomBounces.toFixed(1)} bounces/cast) | Litany Alternation ${d.litanyPct.toFixed(0)}% (${d.litanyTriggered}/${d.litanyEligible}${d.topRepeat ? `, top repeat: ${d.topRepeat[0]} ${d.topRepeat[1]}x` : ""}) | Flash Heal ${d.fhCasts} casts (+${fmtNum(d.hbHealing)} Holy Binding) | Penalized Heal casts: ${d.healTrapCasts} | Inner Focus: ${d.innerFocusCasts}/${d.innerFocusMax}`,
-      "",
-      "Spell Breakdown:"
+      `Summary: ${a.hps.toFixed(1)} HPS (${fmtNum(a.totalHealing)} effective, ${a.overallOhPct.toFixed(1)}% overheal) · Rank #${a.myRank}/${a.healerCount} healers · ${a.raidDeaths} raid deaths${a.playerDied ? ` (You died${a.deathCause ? `: ${a.deathCause}` : ""})` : ""}`
     ];
+    if (priestDiag) {
+      lines.push(`Diagnostics: PoM ${d.pomCpm.toFixed(2)} CPM (${d.pomCasts} casts, ${d.pomBounces.toFixed(1)} bounces/cast) | Litany Alternation ${d.litanyPct.toFixed(0)}% (${d.litanyTriggered}/${d.litanyEligible}${d.topRepeat ? `, top repeat: ${d.topRepeat[0]} ${d.topRepeat[1]}x` : ""}) | Flash Heal ${d.fhCasts} casts (+${fmtNum(d.hbHealing)} Holy Binding) | Penalized Heal casts: ${d.healTrapCasts} | Inner Focus: ${d.innerFocusCasts}/${d.innerFocusMax}${groupedIf ? ` (${groupedIf})` : ""}`);
+    }
+    lines.push("", "Spell Breakdown:");
     a.spells.slice(0, 10).forEach(s => {
       lines.push(`- ${s.name}: ${s.sharePct.toFixed(1)}% (${s.hps.toFixed(1)} HPS, ${s.casts} casts, ${s.cpm.toFixed(2)} CPM, ${s.ohPct.toFixed(1)}% OH)`);
     });
@@ -995,7 +1054,7 @@
     a.raidHealers.slice(0, 6).forEach((h, i) => {
       lines.push(`${i + 1}. ${h.name} (${h.className}): ${h.hps.toFixed(1)} HPS (${h.sharePct.toFixed(1)}%, ${h.ohPct.toFixed(1)}% OH)`);
     });
-    lines.push("", "Please review my spell mix, PoM CPM, Litany of Light alternation, and Flash Heal usage for WoW: Forever and give 2-3 specific adjustments.");
+    lines.push("", "Please review my spell mix and cooldown usage for WoW: Forever and give 2-3 specific adjustments.");
     return lines.join("\n");
   }
 
@@ -1014,7 +1073,6 @@
     notify(wclState.lastAnalysis.mode === "raid-night" ? "Sent full raid night audit to Gemini AI drawer!" : "Sent boss log audit to Gemini AI drawer!");
   };
 
-  // Initialize cleanly after app.js
   window.addEventListener("DOMContentLoaded", () => {
     hookSwitchMode();
     setTimeout(() => {

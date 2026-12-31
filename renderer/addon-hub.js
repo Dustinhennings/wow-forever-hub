@@ -1,21 +1,35 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.23.2)
-// • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
-// • Dynamically loads modular route-hub, gear-lists & updates-hub CSS/JS
-// • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
-// • Ingests live profession skill ranks (kills stale "299 Alchemy") & banked gear
-// • Applies live in-game enchantName from WoWForeverHubSync & teaches item-cache.json
-// • Fixes stale legacy loadout reads in Current Equipped Enchants Audit & Gear Review prompts
-// • Removes AQ/non-P1 enchants from Gemini prompt anchor, auto-audit & saved routes
-// • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
+// Centralized WoW Sync, Addon Manager, HubRouter & Data Hygiene (v1.24.0)
+// • Single source of truth for #appVersionBadge (reads from main.js + module ver)
+// • Dynamically loads modular CSS/JS assets including pass1-fixes.css
+// • Centralized window.HubRouter eliminates 4-deep switchMode monkey-patching
+//   and permanently fixes the Bags & Bank viewport-split bug
+// • Zero-clone updateAccountCooldownChip() kills 30s JSON.parse/stringify churn
+// • Reconciles Roster & Alts gold/names with BagBrother + auto-collapses Lv 60
+//   Alt Leveling Prep Checklist
+// • Preserves all live profession skill-rank sync, bank gear snapshots, enchant
+//   learning, Phase 1 prompt anchors, and save.json hygiene migrations
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.23.2";
+  const HUB_MODULE_VERSION = "1.24.0";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
+  let rosterPrepForceOpenByChar = {};
+
+  const ROSTER_CLASS_COLORS = {
+    priest: "#f8fafc",
+    warrior: "#c79c6e",
+    rogue: "#fff569",
+    mage: "#69ccf0",
+    warlock: "#9482c9",
+    druid: "#ff7d0a",
+    paladin: "#f58cba",
+    hunter: "#abd473",
+    shaman: "#0070de"
+  };
 
   // ---------------------------------------------------------------------------
-  // 0. Dynamic Loader for Modular Assets (route-hub + gear-lists + updates-hub)
+  // 0. Dynamic Loader for Modular Assets (CSS + JS)
   // ---------------------------------------------------------------------------
   (function loadModularAssets() {
     try {
@@ -27,7 +41,8 @@
         { id: "gearPlannerStylesheet", href: "gear-planner.css" },
         { id: "simHubStylesheet", href: "sim-hub.css" },
         { id: "updatesHubStylesheet", href: "updates-hub.css" },
-        { id: "bagsHubStylesheet", href: "bags-hub.css" }
+        { id: "bagsHubStylesheet", href: "bags-hub.css" },
+        { id: "pass1FixesStylesheet", href: "pass1-fixes.css" }
       ];
       styles.forEach(s => {
         if (!document.getElementById(s.id)) {
@@ -56,6 +71,108 @@
         }
       });
     } catch (_) {}
+  })();
+
+  // ---------------------------------------------------------------------------
+  // 0B. Centralized HubRouter (Replaces 4-deep switchMode Monkey-Patching)
+  // ---------------------------------------------------------------------------
+  (function installCentralHubRouter() {
+    if (window.HubRouter && window.HubRouter._installed) return;
+    const baseSwitchMode = typeof window.switchMode === "function" ? window.switchMode : null;
+    const routes = new Map();
+    let pendingRouteMode = "";
+
+    function sweepAllPanelsAndNav() {
+      document.querySelectorAll(".local-panel.active").forEach(el => el.classList.remove("active"));
+      document.querySelectorAll(".side-item.active").forEach(el => el.classList.remove("active"));
+    }
+
+    function hideWebViews() {
+      const tabBar = document.getElementById("browserTabBar");
+      if (tabBar) tabBar.style.display = "none";
+      const webVp = document.getElementById("webViewport");
+      if (webVp) webVp.style.display = "none";
+      if (window.wowHub && typeof window.wowHub.setWebVisible === "function") {
+        window.wowHub.setWebVisible(false);
+      }
+    }
+
+    function dispatchSwitchMode(mode) {
+      const targetMode = String(mode || "web");
+      sweepAllPanelsAndNav();
+
+      const custom = routes.get(targetMode);
+      if (custom) {
+        pendingRouteMode = "";
+        hideWebViews();
+        if (custom.navId) {
+          const navEl = document.getElementById(custom.navId);
+          if (navEl) navEl.classList.add("active");
+        }
+        if (custom.panelId) {
+          const panelEl = document.getElementById(custom.panelId);
+          if (panelEl) panelEl.classList.add("active");
+        }
+        if (typeof state === "object" && state) {
+          state.activeMode = custom.persistMode || targetMode;
+        }
+        if (typeof custom.onEnter === "function") {
+          try { custom.onEnter(targetMode); } catch (_) {}
+        }
+        if (typeof renderPinnedSites === "function") {
+          try { renderPinnedSites(); } catch (_) {}
+        }
+        if (typeof pushLayoutBounds === "function") {
+          setTimeout(pushLayoutBounds, 20);
+        }
+        if (typeof scheduleSave === "function") {
+          scheduleSave();
+        }
+        return;
+      }
+
+      // If a modular route is requested before its script registers, remember it
+      if (["bags", "logs", "gearplanner", "gearlists", "leveling", "sim"].includes(targetMode)) {
+        pendingRouteMode = targetMode;
+        hideWebViews();
+        return;
+      }
+
+      pendingRouteMode = "";
+      if (typeof baseSwitchMode === "function") {
+        return baseSwitchMode.apply(this, arguments);
+      }
+    }
+    dispatchSwitchMode._hubRouter = true;
+
+    const router = {
+      _installed: true,
+      register(modeName, def) {
+        if (!modeName || !def) return;
+        routes.set(String(modeName), def);
+        // Re-assert HubRouter as the single top-level switchMode in case a legacy module wrapped it
+        if (window.switchMode !== dispatchSwitchMode) {
+          window.switchMode = dispatchSwitchMode;
+        }
+        if (pendingRouteMode && pendingRouteMode === String(modeName)) {
+          const toRun = pendingRouteMode;
+          pendingRouteMode = "";
+          dispatchSwitchMode(toRun);
+        }
+      },
+      ensurePrimary() {
+        if (window.switchMode !== dispatchSwitchMode) {
+          window.switchMode = dispatchSwitchMode;
+        }
+      },
+      switchMode: dispatchSwitchMode,
+      has(modeName) {
+        return routes.has(String(modeName));
+      }
+    };
+
+    window.HubRouter = router;
+    window.switchMode = dispatchSwitchMode;
   })();
 
   function pickHigherVer(a, b) {
@@ -127,6 +244,63 @@
   // ---------------------------------------------------------------------------
   // 2. Synchronous Overrides (run BEFORE app.js init() completes!)
   // ---------------------------------------------------------------------------
+  // Zero-clone Account Cooldown Chip (eliminates 30s JSON.parse/stringify churn!)
+  window.updateAccountCooldownChip = function () {
+    const chipBtn = document.getElementById("xmuteChipBtn");
+    const chipTxt = document.getElementById("xmuteChipText");
+    if (!chipBtn || !chipTxt || typeof state !== "object" || !state) return;
+    if (typeof getCharCooldownSummary !== "function") return;
+
+    let readyCount = 0;
+    let soonestMs = Infinity;
+    const readyLabels = [];
+    const activeKey = state.activeCharKey || "";
+    const chars = state.characters || {};
+    const seenKeys = new Set();
+
+    function scanRecord(key, rec) {
+      if (!rec) return;
+      const nm = (rec.character && rec.character.name) || key || "Character";
+      getCharCooldownSummary(rec).forEach(cd => {
+        if (cd.ready) {
+          readyCount++;
+          readyLabels.push(`${nm}: ${cd.label}`);
+        } else if (cd.remMs > 0 && cd.remMs < soonestMs) {
+          soonestMs = cd.remMs;
+        }
+      });
+    }
+
+    // Active character read directly from live state without deep-cloning
+    if (activeKey) seenKeys.add(activeKey);
+    scanRecord(activeKey || "Active", {
+      character: state.character,
+      transmutes: state.transmutes,
+      professions: state.professions,
+      altMeta: state.altMeta
+    });
+
+    Object.entries(chars).forEach(([k, rec]) => {
+      if (seenKeys.has(k)) return;
+      scanRecord(k, rec);
+    });
+
+    if (readyCount > 0) {
+      chipBtn.classList.add("live");
+      chipBtn.classList.remove("gold");
+      chipTxt.textContent = readyCount === 1 ? "Ready" : `${readyCount} Ready`;
+      chipBtn.title = `Ready Now: ${readyLabels.join(" · ")} (click to open)`;
+    } else if (soonestMs < Infinity && typeof formatDiff === "function") {
+      chipBtn.classList.remove("live");
+      chipBtn.classList.add("gold");
+      chipTxt.textContent = formatDiff(soonestMs);
+      chipBtn.title = "Next profession cooldown ready across your roster";
+    } else {
+      chipBtn.classList.remove("live", "gold");
+      chipTxt.textContent = "None";
+    }
+  };
+
   window.getAllLoadoutKeysForCharacter = function (c) {
     const ch = c || (typeof state === "object" && state && state.character) || {};
     const setMeta = ch.setMeta || {};
@@ -352,7 +526,6 @@
     return { ownedIds, ownedLowerNames, orderedNames };
   };
 
-  // Fixed: No hardcoded "299 Alchemy" fallback! Uses live synced professions
   window.submitGearReviewPrompt = async function () {
     if (typeof closeAllModals === "function") closeAllModals();
 
@@ -423,7 +596,6 @@
       const baseRes = origMerge.apply(this, arguments) || { recipeHits: 0, raidHits: 0 };
       if (!rec || !data) return baseRes;
 
-      // A. Apply live in-game enchantName from equipped, equipmentSets & bags + teach item-cache.json
       const learnedEnchants = {};
 
       function collectAndApplyEnchantNames(itemsArr, targetMap) {
@@ -465,7 +637,6 @@
         window.wowHub.learnEnchants(learnedEnchants).catch(() => {});
       }
 
-      // B. Ingest live Profession Skill Ranks from WoWForeverHubSync_Ext.lua (v2.5.0)!
       if (Array.isArray(data.professions) && data.professions.length > 0) {
         if (!rec.altMeta) rec.altMeta = {};
         rec.altMeta.professionRanks = data.professions;
@@ -479,7 +650,6 @@
         }
       }
 
-      // C. Ingest persistent Bank Equippable Gear Snapshot from WoWForeverHubSync_Ext.lua (v2.5.1)!
       if (Array.isArray(data.bankItems) && rec.character) {
         const prevById = new Map();
         (rec.character.bankItems || []).forEach(b => {
@@ -501,7 +671,6 @@
             };
           });
         rec.character.bankScannedAt = Number(data.bankScannedAt) || Date.now();
-        // Background-resolve missing names/ilvls AND patch BOTH rec.character & active state.character!
         const unresolvedBank = rec.character.bankItems.filter(b => !b.name || !b.ilvl);
         if (unresolvedBank.length > 0 && window.wowHub && typeof window.wowHub.resolveItems === "function") {
           const targetCharName = String(rec.character.name || "").toLowerCase();
@@ -530,7 +699,6 @@
         }
       }
 
-      // D. Preserve real non-Priest class spec labels
       const clsName = String(data.className || (rec.altMeta && rec.altMeta.className) || "").trim();
       if (clsName && clsName.toLowerCase() !== "priest" && Array.isArray(data.talentSpecs) && data.talentSpecs.length > 0) {
         rec.character.talentSpecs = data.talentSpecs
@@ -542,7 +710,6 @@
           }));
       }
 
-      // E. Clear leaked Alchemy recipes on non-Alchemist alts when addon sends empty knownRecipes
       if (Array.isArray(data.knownRecipes) && data.knownRecipes.length === 0) {
         const profsLow = String((rec.character && rec.character.profs) || "").toLowerCase();
         if (!profsLow.includes("alchem") && rec.professions && rec.professions.known) {
@@ -550,7 +717,6 @@
         }
       }
 
-      // F. Process live reputations, Brooch/Shards & Tuesday-reset-validated boss kills
       if (typeof window.raidHubProcessSyncData === "function") {
         const rh = window.raidHubProcessSyncData(rec, data);
         if (rh && rh.raidHits) baseRes.raidHits = (baseRes.raidHits || 0) + rh.raidHits;
@@ -561,6 +727,124 @@
     wrappedMerge._addonHubV114Wrapped = true;
     window.mergeSingleSyncCharIntoRecord = wrappedMerge;
   }
+
+  // ---------------------------------------------------------------------------
+  // 2B. Roster & Alts Polish (BagBrother Exact Gold + Full Names + Lv60 Collapse)
+  // ---------------------------------------------------------------------------
+  function formatCopperShort(copper) {
+    const tot = Math.max(0, Math.floor(Number(copper) || 0));
+    const g = Math.floor(tot / 10000);
+    const s = Math.floor((tot % 10000) / 100);
+    return `${g.toLocaleString()}g ${String(s).padStart(2, "0")}s`;
+  }
+
+  function formatCopperFull(copper) {
+    const tot = Math.max(0, Math.floor(Number(copper) || 0));
+    const g = Math.floor(tot / 10000);
+    const s = Math.floor((tot % 10000) / 100);
+    const c = tot % 100;
+    return `${g.toLocaleString()}g ${String(s).padStart(2, "0")}s ${String(c).padStart(2, "0")}c`;
+  }
+
+  function enhanceRosterDom() {
+    const bbInfo = (typeof window.bbGetAccountTotals === "function") ? window.bbGetAccountTotals() : null;
+
+    // 1. Reconcile Account Gold KPI & Per-Character Row Names/Gold/Class Colors
+    if (bbInfo && bbInfo.totalCopper > 0) {
+      const gEl = document.getElementById("rosterTotalGold");
+      if (gEl) {
+        const rosterWhole = parseInt(String(gEl.textContent || "").replace(/[^\d]/g, ""), 10) || 0;
+        const bbWhole = Math.floor(bbInfo.totalCopper / 10000);
+        if (bbWhole >= rosterWhole) {
+          gEl.textContent = formatCopperShort(bbInfo.totalCopper);
+          gEl.title = `Exact BagBrother total: ${formatCopperFull(bbInfo.totalCopper)} across ${bbInfo.charCount} character(s)`;
+        }
+      }
+
+      const tbody = document.getElementById("rosterTableBody");
+      if (tbody) {
+        tbody.querySelectorAll("tr").forEach(tr => {
+          const tds = tr.querySelectorAll("td");
+          if (tds.length < 4) return;
+          const nameStrong = tds[0].querySelector("strong");
+          if (!nameStrong) return;
+          const curNm = nameStrong.textContent.trim();
+          const low = curNm.toLowerCase();
+          const first = low.split(/\s+/)[0];
+          const bbChar = (bbInfo.byName && (bbInfo.byName[low] || bbInfo.byName[first])) || null;
+          if (bbChar) {
+            if (bbChar.name && bbChar.name.length > curNm.length) {
+              nameStrong.textContent = bbChar.name;
+            }
+            const cColor = ROSTER_CLASS_COLORS[String(bbChar.className || "").toLowerCase()];
+            if (cColor) nameStrong.style.color = cColor;
+            if (bbChar.money > 0) {
+              const goldStrong = tds[3].querySelector("strong");
+              if (goldStrong) {
+                goldStrong.textContent = formatCopperShort(bbChar.money);
+                goldStrong.title = formatCopperFull(bbChar.money);
+              }
+            }
+          } else {
+            // Still apply class color from row subtext if available
+            const subTxt = (tds[0].querySelector("div")?.textContent || "").toLowerCase();
+            for (const [cls, col] of Object.entries(ROSTER_CLASS_COLORS)) {
+              if (subTxt.includes(cls)) { nameStrong.style.color = col; break; }
+            }
+          }
+        });
+      }
+    }
+
+    // 2. Auto-collapse Alt Leveling Prep Checklist when viewing a Level 60 character
+    const prepMount = document.getElementById("altPrepChecklistMount");
+    const prepCard = prepMount ? prepMount.closest(".card") : null;
+    if (prepCard) {
+      const charKey = (typeof state === "object" && state && (state.activeCharKey || (state.character && state.character.name))) || "default";
+      const curLvl = Number((typeof state === "object" && state && state.altMeta && state.altMeta.level) || 60);
+      const isMax = curLvl >= 60;
+      const expanded = isMax ? !!rosterPrepForceOpenByChar[charKey] : (rosterPrepForceOpenByChar[charKey] !== false);
+      prepCard.classList.toggle("roster-prep-collapsed", !expanded);
+
+      const head = prepCard.querySelector(".card-head");
+      const ctrlWrap = head ? head.querySelector("div") : null;
+      if (ctrlWrap) {
+        let toggleBtn = document.getElementById("rosterPrepToggleBtn");
+        if (!toggleBtn) {
+          toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.id = "rosterPrepToggleBtn";
+          toggleBtn.className = "mini-btn roster-prep-toggle-btn";
+          toggleBtn.onclick = () => {
+            const k = (typeof state === "object" && state && (state.activeCharKey || (state.character && state.character.name))) || "default";
+            const lv = Number((typeof state === "object" && state && state.altMeta && state.altMeta.level) || 60);
+            const curOpen = lv >= 60 ? !!rosterPrepForceOpenByChar[k] : (rosterPrepForceOpenByChar[k] !== false);
+            rosterPrepForceOpenByChar[k] = !curOpen;
+            enhanceRosterDom();
+          };
+          ctrlWrap.appendChild(toggleBtn);
+        }
+        toggleBtn.textContent = expanded ? "▾ Hide" : (isMax ? "▸ Show (Max Lv 60)" : "▸ Show");
+      }
+    }
+  }
+
+  function installRosterHook() {
+    if (typeof window.renderRosterTab === "function" && !window.renderRosterTab._pass1Hooked) {
+      const origRoster = window.renderRosterTab;
+      const wrappedRoster = function () {
+        const out = origRoster.apply(this, arguments);
+        try { enhanceRosterDom(); } catch (_) {}
+        return out;
+      };
+      wrappedRoster._pass1Hooked = true;
+      window.renderRosterTab = wrappedRoster;
+    }
+  }
+
+  window.addEventListener("wowhub:bagbrother-updated", () => {
+    try { enhanceRosterDom(); } catch (_) {}
+  });
 
   // ---------------------------------------------------------------------------
   // 3. Version Badge (Highest of main.js app:info and HUB_MODULE_VERSION)
@@ -643,8 +927,8 @@
       installedEl.style.color = (st && st.status === "up-to-date")
         ? "var(--green)"
         : (st && st.status === "update-available")
-          ? "var(--gold)"
-          : "var(--muted)";
+        ? "var(--gold)"
+        : "var(--muted)";
     }
 
     if (folderEl) {
@@ -1090,9 +1374,14 @@
 
   window.addEventListener("DOMContentLoaded", () => {
     wrapGlobalSyncFunctions();
+    installRosterHook();
     setAppVersionBadge(HUB_MODULE_VERSION);
+    if (window.HubRouter) window.HubRouter.ensurePrimary();
+
     setTimeout(async () => {
       wrapGlobalSyncFunctions();
+      installRosterHook();
+      if (window.HubRouter) window.HubRouter.ensurePrimary();
       try {
         const info = await window.wowHub.getAppInfo();
         setAppVersionBadge(pickHigherVer(info && info.version, HUB_MODULE_VERSION));
@@ -1111,6 +1400,11 @@
       if (typeof state === "object" && state && state.wowForeverDir && window.wowHub && typeof window.wowHub.startWowWatcher === "function") {
         window.wowHub.startWowWatcher(state.wowForeverDir);
       }
-    }, 400);
+    }, 450);
+
+    // Re-assert HubRouter once dynamic scripts finish booting so no legacy wrapper hijacks switchMode
+    setTimeout(() => {
+      if (window.HubRouter) window.HubRouter.ensurePrimary();
+    }, 1100);
   });
 })();

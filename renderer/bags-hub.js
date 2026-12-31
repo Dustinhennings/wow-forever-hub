@@ -1,11 +1,13 @@
 // ==============================================================================
-// BagBrother Live Bags, Bank & Mail Viewer (v1.22.2)
+// BagBrother Live Bags, Bank & Mail Viewer (v1.24.0)
 // • Reads WTF\Account\<ACCOUNT>\SavedVariables\BagBrother.lua directly (4s watch)
 // • Renders exact in-game Bagnon slot order with Wowhead icons, quality borders,
 //   stack counts, enchant pip, BiS pip & native Wowhead Forever hover tooltips
 // • Cross-character universal search (Bags + Bank + Mail across every alt!)
 // • Visual filter dimming (All | Gear | BiS / Alts | Consumes & Mats | Keys)
 // • Combined Bagnon Grid OR Split-by-Bag layout + Empty-Slot toggle
+// • v1.24.0: Registers cleanly with HubRouter (permanently fixes frame-split bug),
+//   debounces search typing & shares exact copper totals with Roster & Alts
 // ==============================================================================
 (function () {
   let bbCharacters = [];
@@ -20,6 +22,8 @@
   let bbResolvingIcons = false;
   let bbResolvedProgress = "";
   let bbBootLoaded = false;
+  let bbSearchTimer = null;
+  let bbWowheadRefreshTimer = null;
 
   const CLASS_COLORS = {
     PRIEST: "#f8fafc",
@@ -72,6 +76,36 @@
 
   function normNm(s) {
     return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  }
+
+  // Expose live BagBrother account gold & character snapshot for Roster & Alts
+  window.bbGetAccountTotals = function () {
+    if (!bbCharacters.length) return null;
+    const totalCopper = bbCharacters.reduce((sum, c) => sum + (Number(c.money) || 0), 0);
+    const byName = {};
+    bbCharacters.forEach(c => {
+      if (c && c.name) {
+        const low = c.name.toLowerCase();
+        byName[low] = c;
+        const first = low.split(/\s+/)[0];
+        if (first && !byName[first]) byName[first] = c;
+      }
+    });
+    return {
+      totalCopper,
+      charCount: bbCharacters.length,
+      mtimeMs: bbMtimeMs,
+      characters: bbCharacters,
+      byName
+    };
+  };
+
+  function emitBagBrotherUpdated() {
+    try {
+      window.dispatchEvent(new CustomEvent("wowhub:bagbrother-updated", {
+        detail: { count: bbCharacters.length, mtimeMs: bbMtimeMs }
+      }));
+    } catch (_) {}
   }
 
   // Collect BiS + Alt item IDs & normalized names from saved gear lists (for 🏆 highlight only!)
@@ -188,7 +222,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Sidebar & Panel Mounting + switchMode('bags') Hook
+  // Sidebar & Panel Mounting + Unified Router Registration
   // ---------------------------------------------------------------------------
   function ensureBagsMounted() {
     const navChar = document.getElementById("nav-character");
@@ -217,19 +251,40 @@
     }
   }
 
+  function onEnterBagsPanel() {
+    ensureBagsMounted();
+    if (!bbCharacters.length && !bbLastError) {
+      syncBagBrotherUI(true);
+    } else {
+      renderBagsHub();
+      resolveMissingIconsForChar(getSelectedCharacter(), false);
+    }
+  }
+
   function installSwitchModeHook() {
+    ensureBagsMounted();
+    if (window.HubRouter && typeof window.HubRouter.register === "function") {
+      window.HubRouter.register("bags", {
+        navId: "nav-bags",
+        panelId: "panel-bags",
+        onEnter: onEnterBagsPanel
+      });
+      return;
+    }
+
+    // Defensive fallback if HubRouter isn't available yet
     if (typeof window.switchMode !== "function" || window.switchMode._bagsHubHooked) return;
     const origSwitch = window.switchMode;
     const wrapped = function (mode) {
       ensureBagsMounted();
+      const navEl = document.getElementById("nav-bags");
+      const panel = document.getElementById("panel-bags");
       if (mode === "bags") {
         try {
           if (typeof state === "object" && state) state.activeMode = "bags";
           document.querySelectorAll(".side-item").forEach(el => el.classList.remove("active"));
-          const navEl = document.getElementById("nav-bags");
           if (navEl) navEl.classList.add("active");
           document.querySelectorAll(".local-panel").forEach(el => el.classList.remove("active"));
-          const panel = document.getElementById("panel-bags");
           if (panel) panel.classList.add("active");
           const tabBar = document.getElementById("browserTabBar");
           if (tabBar) tabBar.style.display = "none";
@@ -238,15 +293,13 @@
           if (window.wowHub && typeof window.wowHub.setWebVisible === "function") {
             window.wowHub.setWebVisible(false);
           }
-          if (!bbCharacters.length && !bbLastError) {
-            syncBagBrotherUI(true);
-          } else {
-            renderBagsHub();
-            resolveMissingIconsForChar(getSelectedCharacter(), false);
-          }
+          onEnterBagsPanel();
           return;
         } catch (_) {}
       }
+      // Critical fix: ALWAYS deactivate Bags panel & nav item when leaving Bags!
+      if (navEl) navEl.classList.remove("active");
+      if (panel) panel.classList.remove("active");
       return origSwitch.apply(this, arguments);
     };
     wrapped._bagsHubHooked = true;
@@ -270,11 +323,11 @@
         bbMtimeMs = Number(res.mtimeMs) || Date.now();
         bbLastError = "";
         updateSidebarBadge();
+        emitBagBrotherUpdated();
         renderBagsHub();
         if (!silent && typeof showToast === "function") {
           showToast(`🎒 Synced BagBrother: ${bbCharacters.length} character(s) loaded!`);
         }
-        // Background-resolve icons for the selected character smoothly
         resolveMissingIconsForChar(getSelectedCharacter(), false);
       } else {
         bbLastError = (res && res.error) || "Could not read BagBrother.lua.";
@@ -579,11 +632,26 @@
     `;
   }
 
-  function renderBagsHub() {
+  function scheduleWowheadRefresh() {
+    clearTimeout(bbWowheadRefreshTimer);
+    bbWowheadRefreshTimer = setTimeout(() => {
+      try {
+        if (window.$WowheadPower && typeof window.$WowheadPower.refreshLinks === "function") {
+          window.$WowheadPower.refreshLinks();
+        }
+      } catch (_) {}
+    }, 180);
+  }
+
+  function renderBagsHub(opts = {}) {
     ensureBagsMounted();
     updateSidebarBadge();
     const mount = document.getElementById("bagsHubMount");
     if (!mount) return;
+
+    const wasFocused = document.activeElement && document.activeElement.id === "bbSearchInput";
+    const selStart = wasFocused ? document.activeElement.selectionStart : null;
+    const selEnd = wasFocused ? document.activeElement.selectionEnd : null;
 
     if (!bbCharacters.length) {
       mount.innerHTML = `
@@ -646,7 +714,7 @@
           <h2>🎒 Live Bags &amp; Bank <span class="tag accent">BagBrother Auto-Sync${syncedStr ? " · " + esc(syncedStr) : ""}</span></h2>
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
             <span class="bb-acct-gold" title="Combined gold across all BagBrother characters">Account Gold: ${formatGoldCopper(totalAccountCopper)}</span>
-            <button type="button" class="bar-btn" onclick="bbLoadAllIcons()" ${bbResolvingIcons ? "disabled" : ""} title="Fetch missing Wowhead Forever icons &amp; names across all characters">${bbResolvingIcons ? `⏳ Icons ${esc(bbResolvedProgress)}` : "🎨 Load All Icons"}</button>
+            <button type="button" class="bar-btn" onclick="bbLoadAllIcons()" ${bbResolvingIcons ? "disabled" : ""} title="Fetch missing Wowhead Forever icons & names across all characters">${bbResolvingIcons ? `⏳ Icons ${esc(bbResolvedProgress)}` : "🎨 Load All Icons"}</button>
             <button type="button" class="bar-btn green" onclick="bbSyncNow()">↻ Sync Now</button>
           </div>
         </div>
@@ -654,7 +722,7 @@
           <div class="bb-char-row">${charPillsHtml}</div>
 
           <div class="bb-controls-row">
-            <input type="text" id="bbSearchInput" class="bb-search-input" value="${esc(bbSearchText)}" placeholder="🔍 Search Bags, Bank &amp; Mail across ALL characters (item name, slot, or ID)..." oninput="bbSetSearch(this.value)" />
+            <input type="text" id="bbSearchInput" class="bb-search-input" value="${esc(bbSearchText)}" placeholder="🔍 Search Bags, Bank & Mail across ALL characters (item name, slot, or ID)..." oninput="bbSetSearch(this.value)" />
             <div class="pill-tabs compact">
               <button type="button" class="pill-tab ${bbFilterMode === "all" ? "active" : ""}" onclick="bbSetFilter('all')">All</button>
               <button type="button" class="pill-tab ${bbFilterMode === "gear" ? "active accent" : ""}" onclick="bbSetFilter('gear')">🛡️ Gear</button>
@@ -664,7 +732,7 @@
             </div>
             <div class="bb-layout-toggles">
               <button type="button" class="mini-btn ${bbBagLayout === "combined" ? "accent" : ""}" onclick="bbSetLayout('combined')" title="Single unified grid like Bagnon">Combined</button>
-              <button type="button" class="mini-btn ${bbBagLayout === "split" ? "accent" : ""}" onclick="bbSetLayout('split')" title="Separate grid per bag &amp; bank tab">Split Bags</button>
+              <button type="button" class="mini-btn ${bbBagLayout === "split" ? "accent" : ""}" onclick="bbSetLayout('split')" title="Separate grid per bag & bank tab">Split Bags</button>
               <button type="button" class="mini-btn ${bbShowEmpty ? "gold" : ""}" onclick="bbToggleEmpty()" title="Show or hide empty bag/bank slots">${bbShowEmpty ? "Empty: ON" : "Empty: OFF"}</button>
             </div>
           </div>
@@ -679,17 +747,19 @@
       </div>
     `;
 
-    // Restore focus to search input if user is typing
-    if (document.activeElement && document.activeElement.id === "bbSearchInput") {
+    if (wasFocused || opts.restoreSearchFocus) {
       const el = document.getElementById("bbSearchInput");
-      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      if (el) {
+        el.focus();
+        const s = selStart !== null ? selStart : el.value.length;
+        const e = selEnd !== null ? selEnd : el.value.length;
+        el.setSelectionRange(s, e);
+      }
     }
 
-    try {
-      if (window.$WowheadPower && typeof window.$WowheadPower.refreshLinks === "function") {
-        window.$WowheadPower.refreshLinks();
-      }
-    } catch (_) {}
+    if (!opts.skipWowhead) {
+      scheduleWowheadRefresh();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -709,10 +779,10 @@
   window.bbSetFilter = (f) => { bbFilterMode = f || "all"; renderBagsHub(); };
   window.bbSetSearch = (val) => {
     bbSearchText = val || "";
-    const curPos = document.activeElement && document.activeElement.id === "bbSearchInput" ? document.activeElement.selectionStart : null;
-    renderBagsHub();
-    const inp = document.getElementById("bbSearchInput");
-    if (inp && curPos !== null) { inp.focus(); inp.setSelectionRange(curPos, curPos); }
+    clearTimeout(bbSearchTimer);
+    bbSearchTimer = setTimeout(() => {
+      renderBagsHub({ restoreSearchFocus: true });
+    }, 110);
   };
 
   function boot() {
@@ -726,6 +796,7 @@
           bbMtimeMs = Number(payload.mtimeMs) || Date.now();
           bbLastError = "";
           updateSidebarBadge();
+          emitBagBrotherUpdated();
           const panel = document.getElementById("panel-bags");
           if (panel && panel.classList.contains("active")) {
             renderBagsHub();
@@ -735,7 +806,7 @@
       });
     }
 
-    // Silent initial read once app state loads so the sidebar badge populates
+    // Silent initial read once app state loads so sidebar badge & Roster gold populate
     setTimeout(() => {
       ensureBagsMounted();
       installSwitchModeHook();
@@ -743,9 +814,12 @@
         bbBootLoaded = true;
         syncBagBrotherUI(true);
       }
-    }, 900);
+    }, 850);
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
-  else boot();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
 })();

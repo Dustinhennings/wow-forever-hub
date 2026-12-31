@@ -1,10 +1,9 @@
 // ==============================================================================
-// Unified Gear Planner Shell (v1.19.0)
+// Unified Gear Planner Shell (v1.24.0)
 // • Merges Upgrade Route + Gear Lists into 1 sidebar tab: 🎯 Gear Planner
 // • 4 Sub-Tabs: Endgame BiS | Pre-BiS & Route | Leveling | Auto-Sim
 // • Smart Auto-Landing: Lv < 55 opens Leveling; Lv 55+ opens last sub-tab / BiS
-// • Intercepts switchMode('route' | 'gearlists' | 'leveling' | 'sim' | 'gearplanner')
-//   so every legacy button across the app routes seamlessly without editing app.js!
+// • v1.24.0: Registers cleanly with HubRouter (zero switchMode wrapper stacking)
 // ==============================================================================
 (function () {
   const SUBTABS = ["bis", "route", "leveling", "sim"];
@@ -91,7 +90,7 @@
       }
     }
 
-    // 3. Move #gearListsPanelMount cleanly into #gp-pane-bis (removing duplicate if standalone booted first)
+    // 3. Move #gearListsPanelMount cleanly into #gp-pane-bis
     const paneBis = document.getElementById("gp-pane-bis");
     const legacyGlPanel = document.getElementById("panel-gearlists");
     if (legacyGlPanel && paneBis) {
@@ -103,7 +102,7 @@
       legacyGlPanel.classList.add("gp-hidden-legacy");
     }
 
-    // 4. Host live #panel-route directly inside #gp-pane-route so ALL route-hub/app.js IDs keep working!
+    // 4. Host live #panel-route directly inside #gp-pane-route so ALL route-hub/app.js IDs keep working
     const paneRoute = document.getElementById("gp-pane-route");
     const panelRoute = document.getElementById("panel-route");
     if (paneRoute && panelRoute && panelRoute.parentNode !== paneRoute) {
@@ -128,7 +127,7 @@
     mount.innerHTML = `
       <div class="card">
         <div class="card-head">
-          <h2>⚡ Auto-Sim Launchpad <span class="tag shadow">Phase 3 Full Runner Coming Next</span></h2>
+          <h2>⚡ Auto-Sim Launchpad <span class="tag shadow">MythicSim</span></h2>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="bar-btn gold" onclick="if(typeof launchMythicSimWithCopy==='function') launchMythicSimWithCopy()">📊 Launch MythicSim (Auto-Copy)</button>
             <button type="button" class="bar-btn green" onclick="if(typeof pullRouteFromMythicSimTab==='function') { gpSelectSubTab('route'); pullRouteFromMythicSimTab(); }">⚡ Pull Open MythicSim Tab</button>
@@ -143,17 +142,14 @@
             </div>
             <div class="gp-sim-card">
               <h3>Best Gear (Bag / Bank Check)</h3>
-              <p>Use MythicSim's <strong>Best Gear</strong> to test bag/bank drops against your active set with full 10,000-iteration Rust math — Phase 3 automates this silently inside this panel.</p>
+              <p>Test bag and bank drops against your active loadout using MythicSim's live WoW: Forever engine.</p>
               <button type="button" class="mini-btn gold" onclick="openSite('https://mythicsim.com/wow-forever/sim')">Open MythicSim ↗</button>
             </div>
             <div class="gp-sim-card">
               <h3>Droptimizer &amp; Local Stat Check</h3>
-              <p>Run Droptimizer for Pre-BiS &amp; Tier 1 upgrades, then pull results directly into <strong>Pre-BiS &amp; Route</strong>. Phase 3 adds automated background Droptimizer + instant local stat-weight deltas.</p>
+              <p>Pull ranked Droptimizer upgrades straight into <strong>Pre-BiS &amp; Route</strong>.</p>
               <button type="button" class="mini-btn purple" onclick="openSite('https://mythicsim.com/wow-forever/bis')">Browse MythicSim BiS ↗</button>
             </div>
-          </div>
-          <div style="font-size:12px;color:var(--muted);line-height:1.5;">
-            Right now you can already skip Gemini when pulling results: click <strong>Launch MythicSim (Auto-Copy)</strong> → run Droptimizer → click <strong>⚡ Pull Open MythicSim Tab</strong> to drop ranked upgrades straight into <strong>Pre-BiS &amp; Route</strong>.
           </div>
         </div>
       </div>
@@ -219,11 +215,37 @@
     return getActiveCharLevelSafe() < 55 ? "leveling" : "bis";
   }
 
+  function handleEnterGearPlannerMode(mode) {
+    ensureGearPlannerMounted();
+    let targetSub = activeSubTab;
+    if (mode === "gearlists") targetSub = "bis";
+    else if (mode === "route") {
+      targetSub = getActiveCharLevelSafe() < 55 && activeSubTab === "leveling" ? "leveling" : "route";
+    } else if (mode === "leveling") targetSub = "leveling";
+    else if (mode === "sim") targetSub = "sim";
+    else targetSub = resolveInitialSubTabForActiveChar();
+
+    if (typeof state === "object" && state) {
+      state.activeMode = "gearplanner";
+    }
+    saveSubTabForChar(targetSub);
+    applySubTabVisuals(targetSub);
+  }
+
   function installUnifiedNavigation() {
     ensureGearPlannerMounted();
 
-    // Hook switchMode cleanly so "route", "gearlists", "leveling", "sim", and "gearplanner" ALL land inside Gear Planner!
-    if (typeof window.switchMode === "function" && !window.switchMode._gpUnified) {
+    // Register all Gear Planner routes cleanly with HubRouter
+    if (window.HubRouter && typeof window.HubRouter.register === "function") {
+      ["gearplanner", "gearlists", "route", "leveling", "sim"].forEach(routeName => {
+        window.HubRouter.register(routeName, {
+          navId: "nav-gearplanner",
+          panelId: "panel-gearplanner",
+          persistMode: "gearplanner",
+          onEnter: () => handleEnterGearPlannerMode(routeName)
+        });
+      });
+    } else if (typeof window.switchMode === "function" && !window.switchMode._gpUnified) {
       const origSwitchMode = window.switchMode;
       const wrapped = function (mode) {
         ensureGearPlannerMounted();
@@ -243,19 +265,7 @@
           if (tb) tb.style.display = "none";
           if (window.wowHub && window.wowHub.setWebVisible) window.wowHub.setWebVisible(false);
 
-          let targetSub = activeSubTab;
-          if (mode === "gearlists") targetSub = "bis";
-          else if (mode === "route") {
-            targetSub = getActiveCharLevelSafe() < 55 && activeSubTab === "leveling" ? "leveling" : "route";
-          } else if (mode === "leveling") targetSub = "leveling";
-          else if (mode === "sim") targetSub = "sim";
-          else targetSub = resolveInitialSubTabForActiveChar();
-
-          if (typeof state === "object" && state) {
-            state.activeMode = "gearplanner";
-          }
-          saveSubTabForChar(targetSub);
-          applySubTabVisuals(targetSub);
+          handleEnterGearPlannerMode(mode);
           return;
         }
 
@@ -267,7 +277,7 @@
       window.switchMode = wrapped;
     }
 
-    // Hook switchCharacter so Lv < 55 alts auto-land on Leveling and Lv 60s land on Endgame BiS / saved tab!
+    // Hook switchCharacter so Lv < 55 alts auto-land on Leveling and Lv 60s land on Endgame BiS / saved tab
     if (typeof window.switchCharacter === "function" && !window.switchCharacter._gpUnified) {
       const origSwitchChar = window.switchCharacter;
       const wrappedChar = function () {
