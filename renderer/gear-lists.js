@@ -1,5 +1,5 @@
 // ==============================================================================
-// Gear Lists & Multi-Source BiS Engine (v1.18.2)
+// Gear Lists & Multi-Source BiS Engine (v1.21.0)
 // • Heavy-hitter live sources: Wowhead, Icy Veins, wowtbc.gg, MythicSim, Zockify, Mobalytics
 // • Scraps stale pre-v1.18.1 hardcoded starter BiS presets (keeps user-made sets!)
 // • Pre-Raid Anti-Downgrade check: detects owned Raid BiS items, 2H OH coverage & higher iLvl
@@ -9,7 +9,7 @@
 // • Strictly uses HTML modals + setViewsSuspended(true/false) — zero native dialogs
 // ==============================================================================
 (function () {
-  const SOURCES_SCHEMA_VERSION = 3;
+  const SOURCES_SCHEMA_VERSION = 5;
 
   const SLOTS = [
     { id: "head", label: "Head", enchantable: true },
@@ -47,6 +47,77 @@
   let glIsPullingAll = false;
   let glExpandAllAlts = false;
   const glExpandedSlots = new Set();
+  const glCollapsedSlots = new Set();
+
+  function isSlotAltsExpanded(setId, slotId) {
+    const key = `${setId || ""}:${slotId}`;
+    return glExpandAllAlts ? !glCollapsedSlots.has(key) : glExpandedSlots.has(key);
+  }
+
+  // Holistic WoW: Forever Phase 1 Default Enchant Recommendations (covers Neck & all enchantable slots for every class!)
+  function getDefaultP1Enchant(slotId, specRole) {
+    const cls = getActiveClassName().toLowerCase();
+    const role = String(specRole || "holy").toLowerCase();
+    const isTank = role === "utility" && (cls.includes("warrior") || cls.includes("paladin") || cls.includes("druid"));
+    const isHealer = role === "holy" && (cls.includes("priest") || cls.includes("paladin") || cls.includes("druid") || cls.includes("shaman"));
+    const isCasterDps = role === "shadow" || cls.includes("mage") || cls.includes("warlock");
+
+    if (isHealer) {
+      return ({
+        head: "Arcanum of Focus (+8 Heal/SP) / Voracity",
+        neck: "Enchant Necklace - Healing Power (+11 Heal / +4 SP)",
+        back: "Enchant Cloak - Greater Resistance (+5 All)",
+        chest: "Enchant Chest - Greater Stats (+4 All Stats)",
+        wrist: "Enchant Bracer - Healing Power (+24 Heal)",
+        hands: "Enchant Gloves - Minor Haste (+1% Haste)",
+        legs: "Arcanum of Focus / Rumination (+150 Mana)",
+        feet: "Enchant Boots - Speed (+8% Move Speed)",
+        mainhand: "Enchant Weapon - Insight / +55 Healing",
+        offhand: "Enchant Off-Hand - Wisdom"
+      })[slotId] || "";
+    }
+    if (isCasterDps) {
+      return ({
+        head: "Arcanum of Focus (+8 Spell Power)",
+        neck: "Enchant Necklace - Spell Power (+6 SP)",
+        back: "Enchant Cloak - Greater Resistance (+5 All)",
+        chest: "Enchant Chest - Greater Stats (+4 All Stats)",
+        wrist: "Enchant Bracer - Mana Regen (+4 MP5)",
+        hands: "Enchant Gloves - Minor Haste (+1% Haste)",
+        legs: "Arcanum of Focus (+8 Spell Power)",
+        feet: "Enchant Boots - Speed (+8% Move Speed)",
+        mainhand: "Enchant Weapon - Spell Power (+30 SP)",
+        offhand: "Enchant Off-Hand - Wisdom"
+      })[slotId] || "";
+    }
+    if (isTank) {
+      return ({
+        head: "Lesser Arcanum of Constitution (+100 HP)",
+        neck: "Enchant Necklace - Deflection (+5 Defense)",
+        back: "Enchant Cloak - Superior Defense (+70 Armor)",
+        chest: "Enchant Chest - Major Health (+100 HP)",
+        wrist: "Enchant Bracer - Superior Stamina (+9 Sta)",
+        hands: "Enchant Gloves - Threat / Superior Agility",
+        legs: "Lesser Arcanum of Constitution (+100 HP)",
+        feet: "Enchant Boots - Speed (+8% Move Speed)",
+        mainhand: "Enchant Weapon - Crusader",
+        offhand: "Enchant Shield - Greater Stamina (+7 Sta)"
+      })[slotId] || "";
+    }
+    // Melee / Physical DPS (Warrior Arms/Fury, Rogue, Hunter)
+    return ({
+      head: "Lesser Arcanum of Rapidity (+1% Haste) / Voracity",
+      neck: cls.includes("rogue") || cls.includes("hunter") ? "Enchant Necklace - Agility (Forever)" : "Enchant Necklace - Strength (Forever)",
+      back: "Enchant Cloak - Lesser Agility (+3 Agi)",
+      chest: "Enchant Chest - Greater Stats (+4 All Stats)",
+      wrist: cls.includes("rogue") || cls.includes("hunter") ? "Enchant Bracer - Superior Agility / +9 Str" : "Enchant Bracer - Superior Strength (+9 Str)",
+      hands: "Enchant Gloves - Minor Haste (+1% Haste)",
+      legs: "Lesser Arcanum of Rapidity / Voracity",
+      feet: "Enchant Boots - Speed (+8% Move Speed)",
+      mainhand: "Enchant Weapon - Crusader",
+      offhand: "Enchant Weapon - Crusader / +15 Agility"
+    })[slotId] || "";
+  }
 
   // Verified live WoW: Forever heavy-hitter BiS source templates (Dec 2026)
   function getDefaultSourcesForClass(classNameRaw) {
@@ -348,8 +419,8 @@
 
       const merged = freshDefaults.map(def => {
         const old = existingById.get(def.id) || existingByUrlPhase.get(`${def.url.toLowerCase()}|${def.phase || "raid"}`);
-        const resetProviders = new Set(["icyveins", "wowtbc", "zockify", "wowhead", "mythicsim"]);
-        const keepOldSnap = old && old.snapshot && !((Number(bucket.sourcesVersion) || 0) < 3 && resetProviders.has(def.provider));
+        const resetProviders = new Set(["icyveins", "wowtbc", "zockify", "wowhead", "mythicsim", "mobalytics", "classicwowforever", "gsheet"]);
+        const keepOldSnap = old && old.snapshot && !((Number(bucket.sourcesVersion) || 0) < 5 && resetProviders.has(def.provider));
         if (keepOldSnap) {
           return { ...def, snapshot: old.snapshot, lastFetchedAt: old.lastFetchedAt || 0, remoteCheckStamp: old.remoteCheckStamp || "", hasUpstreamUpdate: !!old.hasUpstreamUpdate };
         }
@@ -376,7 +447,7 @@
     // Ensure activeSetId points somewhere valid
     const allIds = new Set([
       ...bucket.sets.map(s => s.id),
-      ...bucket.sources.filter(src => src.snapshot && src.snapshot.slots).map(src => `srcview:${src.id}`)
+      ...bucket.sources.filter(src => (src.snapshot && src.snapshot.slots) || src.lastError).map(src => `srcview:${src.id}`)
     ]);
     if (bucket.activeSetId && !allIds.has(bucket.activeSetId)) {
       const firstLoaded = bucket.sources.find(src => src.snapshot && src.snapshot.slots);
@@ -447,6 +518,9 @@
         slots: src.snapshot.slots
       };
       return { isUpstream: true, sourceObj: src, setObj: obj, isPreRaid: isViewPreRaid(obj, src) };
+    }
+    if (src && src.lastError) {
+      return { isUpstream: true, sourceObj: src, setObj: null, isPreRaid: src.phase === "preraid", failedSource: src };
     }
     const bucket = getCharBucket();
     if (bucket.sets[0]) return { isUpstream: false, setObj: bucket.sets[0], sourceObj: null, isPreRaid: isViewPreRaid(bucket.sets[0], null) };
@@ -1106,10 +1180,11 @@
             </div>`
           : "";
         const altList = entry.candidates.slice(1, 6);
-        const isExpanded = glExpandAllAlts || glExpandedSlots.has(slot.id);
+        const setKey = activeSet && activeSet.id ? activeSet.id : "";
+        const isExpanded = isSlotAltsExpanded(setKey, slot.id);
         const primaryHtml = renderCandidatePillHtml(entry.candidates[0], 0, owned, slot.id, isUpstream, entry.candidates.length > 1);
         const altsToggle = altList.length > 0
-          ? `<button type="button" class="gl-alts-toggle" onclick="event.stopPropagation(); glToggleSlotAlts('${slot.id}')">${isExpanded ? "▾ Hide" : "▸ Show"} ${altList.length} alt${altList.length === 1 ? "" : "s"}</button>`
+          ? `<button type="button" class="gl-alts-toggle" onclick="event.stopPropagation(); glToggleSlotAlts('${escHtml(setKey)}', '${slot.id}')">${isExpanded ? "▾ Hide" : "▸ Show"} ${altList.length} alt${altList.length === 1 ? "" : "s"}</button>`
           : "";
         const altsHtml = (altList.length > 0 && isExpanded)
           ? altList.map((c, i) => renderCandidatePillHtml(c, i + 1, owned, slot.id, isUpstream, true)).join("")
@@ -1120,7 +1195,12 @@
 
       let enchantCellHtml = `<span style="color:var(--muted);font-size:11px;">—</span>`;
       if (slot.enchantable) {
-        const tgtEnch = entry.enchant ? `<div class="gl-enchant-target">${escHtml(entry.enchant)}</div>` : `<div style="color:var(--muted);font-size:11px;">No target enchant</div>`;
+        const recEnch = !entry.enchant ? getDefaultP1Enchant(slot.id, activeSet && activeSet.specRole) : "";
+        const tgtEnch = entry.enchant
+          ? `<div class="gl-enchant-target">${escHtml(entry.enchant)}</div>`
+          : (recEnch
+              ? `<div class="gl-enchant-rec" title="Guide did not specify an enchant — showing WoW: Forever Phase 1 default"><span class="gl-rec-tag">P1 rec</span> ${escHtml(recEnch)}</div>`
+              : `<div style="color:var(--muted);font-size:11px;">No target enchant</div>`);
         let curEnchHtml = "";
         if ((st.state === "equipped" || st.betterOwned) && eqCur) {
           curEnchHtml = eqCur.enchant ? `<div class="gl-enchant-cur">Now: ${escHtml(eqCur.enchant)}</div>` : `<div class="gl-enchant-missing">⚠ Equipped unenchanted</div>`;
@@ -1300,7 +1380,7 @@
   function renderGearListsTab() {
     ensureDomMounted();
     const bucket = getCharBucket();
-    const { isUpstream, setObj: activeSet, sourceObj, isPreRaid } = getActiveViewSet();
+    const { isUpstream, setObj: activeSet, sourceObj, isPreRaid, failedSource } = getActiveViewSet();
     const owned = buildOwnedIndex();
 
     const prog = activeSet ? computeSetProgress(activeSet, owned, isPreRaid) : { obtained: 0, total: 0, betterCount: 0, missingByCat: {} };
@@ -1330,12 +1410,12 @@
       const staleDot = src.hasUpstreamUpdate ? `<span class="gl-upd-dot" title="Upstream update detected!">●</span>` : "";
       const phaseTag = src.phase === "preraid" ? "PRE" : "T1";
       return `
-        <div class="gl-source-chip-wrap ${isAct ? "active" : ""} ${src.hasUpstreamUpdate ? "has-update" : ""}">
-          <button type="button" class="gl-src-main-btn" onclick="${hasSnap ? `glSelectSet('srcview:${escHtml(src.id)}')` : `glFetchSource('${escHtml(src.id)}')`}" title="${escHtml(src.url)}">
+        <div class="gl-source-chip-wrap ${isAct ? "active" : ""} ${src.hasUpstreamUpdate ? "has-update" : ""} ${(!hasSnap && src.lastError) ? "has-err" : ""}">
+          <button type="button" class="gl-src-main-btn" onclick="${(hasSnap || src.lastError) ? `glSelectSet('srcview:${escHtml(src.id)}')` : `glFetchSource('${escHtml(src.id)}')`}" title="${escHtml(src.lastError || src.url)}">
             ${staleDot}
             <span>${escHtml(src.shortName || src.name)}</span>
             <span class="gl-phase-mini ${src.phase === "preraid" ? "pre" : "t1"}">${phaseTag}</span>
-            ${hasSnap ? `<span class="gl-src-cnt">${Object.keys(src.snapshot.slots).length}</span>` : `<span class="gl-src-cnt fetch">Pull</span>`}
+            ${hasSnap ? `<span class="gl-src-cnt">${Object.keys(src.snapshot.slots).length}</span>` : (src.lastError ? `<span class="gl-src-cnt err" title="${escHtml(src.lastError)}">⚠</span>` : `<span class="gl-src-cnt fetch">Pull</span>`)}
           </button>
           <button type="button" class="gl-src-fetch-btn" onclick="glFetchSource('${escHtml(src.id)}')" ${fetching || glIsPullingAll ? "disabled" : ""} title="Fetch live snapshot from ${escHtml(src.name)}">${fetching ? "⏳" : "↻"}</button>
           <button type="button" class="gl-src-fetch-btn" onclick="openSite('${escHtml(src.url)}')" title="Open ${escHtml(src.name)} in browser">↗</button>
@@ -1361,11 +1441,24 @@
       .join("");
 
     let contentHtml = "";
-    if (!activeSet) {
+    if (failedSource && !activeSet) {
+      contentHtml = `
+        <div class="gl-recovery-card">
+          <div class="gl-rec-title">⚠ Could not auto-parse <strong>${escHtml(failedSource.name)}</strong></div>
+          <div class="gl-rec-msg">${escHtml(failedSource.lastError)}</div>
+          <div class="gl-rec-hint">Some sites &amp; custom Google Sheets render dynamically or use non-standard layouts. Open the page directly in a Hub tab and copy/paste its rows into <strong>Import Sheet / JSON</strong> — it takes 5 seconds and saves cleanly to your custom sets!</div>
+          <div class="gl-rec-actions">
+            <button type="button" class="bar-btn gold" onclick="openSite('${escHtml(failedSource.url)}')">↗ Open ${escHtml(failedSource.shortName || failedSource.name)}</button>
+            <button type="button" class="bar-btn accent" onclick="glOpenImportModal('${escHtml(failedSource.name)}')">📥 Paste Rows / Import</button>
+            <button type="button" class="bar-btn green" onclick="glFetchSource('${escHtml(failedSource.id)}')">↻ Retry Pull</button>
+          </div>
+        </div>
+      `;
+    } else if (!activeSet) {
       contentHtml = `
         <div class="gl-empty-state">
-          <div style="font-size:14px;color:#fff;font-weight:800;margin-bottom:6px;">Clean slate — old placeholder BiS lists cleared!</div>
-          <div style="color:var(--muted);max-width:540px;margin:0 auto 12px;line-height:1.5;">Click <strong>↻ Pull All</strong> (or any source chip like <strong>Wowhead T1</strong>, <strong>Icy Veins T1</strong>, <strong>wowtbc.gg</strong>, <strong>Zockify</strong>, or <strong>Mobalytics</strong>) to load fresh live WoW: Forever lists — then click <strong>Consensus Diff</strong> to compare or <strong>Clone to My Plan</strong> to customize.</div>
+          <div style="font-size:14px;color:#fff;font-weight:800;margin-bottom:6px;">Ready to pull fresh live BiS lists!</div>
+          <div style="color:var(--muted);max-width:540px;margin:0 auto 12px;line-height:1.5;">Click <strong>↻ Pull All</strong> (or any source chip like <strong>Wowhead T1</strong>, <strong>Icy Veins T1</strong>, <strong>wowtbc.gg</strong>, <strong>WFBiS T1</strong>, or <strong>Zockify</strong>) — then use <strong>Consensus Diff</strong> to compare or <strong>Clone to My Plan</strong> to customize.</div>
           <button type="button" class="bar-btn green" onclick="glPullAllVisibleSources()">↻ Pull All ${escHtml(glSourceRoleFilter === "shadow" ? secLbl : primaryLbl)} Sources</button>
         </div>
       `;
@@ -1495,8 +1588,23 @@
   window.glSetStatusFilter = f => { glStatusFilter = f || "all"; renderGearListsTab(); };
   window.glSetCategoryFilter = c => { glCategoryFilter = c || "all"; renderGearListsTab(); };
   window.glSetSearch = val => { glSearchText = val || ""; renderGearListsTab(); };
-  window.glToggleSlotAlts = slotId => { if (glExpandedSlots.has(slotId)) glExpandedSlots.delete(slotId); else glExpandedSlots.add(slotId); renderGearListsTab(); };
-  window.glToggleAllAlts = () => { glExpandAllAlts = !glExpandAllAlts; if (!glExpandAllAlts) glExpandedSlots.clear(); renderGearListsTab(); };
+  window.glToggleSlotAlts = (setId, slotId) => {
+    const k = `${setId || ""}:${slotId}`;
+    if (glExpandAllAlts) {
+      if (glCollapsedSlots.has(k)) glCollapsedSlots.delete(k);
+      else glCollapsedSlots.add(k);
+    } else {
+      if (glExpandedSlots.has(k)) glExpandedSlots.delete(k);
+      else glExpandedSlots.add(k);
+    }
+    renderGearListsTab();
+  };
+  window.glToggleAllAlts = () => {
+    glExpandAllAlts = !glExpandAllAlts;
+    glExpandedSlots.clear();
+    glCollapsedSlots.clear();
+    renderGearListsTab();
+  };
 
   window.glToggleManualObtained = (slotId, checked) => {
     const activeSet = getActiveCustomSet();
@@ -1609,8 +1717,13 @@
       });
 
       if (!res || !res.ok) {
-        if (!opts.silent) notify(`Could not fetch ${src.name}: ${(res && res.error) || "Unknown error"}`);
-        return { ok: false, error: res && res.error };
+        src.lastError = (res && res.error) || "Unknown parse error";
+        if (!opts.keepActive && !(src.snapshot && src.snapshot.slots)) {
+          bucket.activeSetId = `srcview:${src.id}`;
+        }
+        persist();
+        if (!opts.silent) notify(`Could not fetch ${src.name} — click Open / Paste Rows in the panel.`);
+        return { ok: false, error: src.lastError };
       }
 
       const prevSnap = src.snapshot;
@@ -1634,6 +1747,7 @@
       src.snapshot = res;
       src.lastFetchedAt = Date.now();
       src.hasUpstreamUpdate = false;
+      src.lastError = "";
       if (!opts.keepActive) bucket.activeSetId = `srcview:${src.id}`;
       persist();
       renderGearListsTab();
@@ -1914,11 +2028,11 @@
   };
 
   // --- Import Modal ---
-  window.glOpenImportModal = () => {
+  window.glOpenImportModal = (prefillName = "") => {
     ensureDomMounted(); glLastParsedImport = null;
     document.getElementById("glImportModeSelect").value = "new";
     document.getElementById("glImportNewNameWrap").style.display = "block";
-    document.getElementById("glImportNewNameInput").value = "";
+    document.getElementById("glImportNewNameInput").value = typeof prefillName === "string" ? prefillName : "";
     document.getElementById("glImportRawInput").value = "";
     const box = document.getElementById("glImportPreviewBox");
     box.className = "gl-import-preview"; box.textContent = "Paste spreadsheet rows (Slot, Item, Source, Enchant) or a wowhub-gearlist JSON block below...";
