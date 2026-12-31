@@ -1,5 +1,5 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager, HubRouter & Data Hygiene (v1.24.0)
+// Centralized WoW Sync, Addon Manager, HubRouter & Data Hygiene (v1.25.0)
 // • Single source of truth for #appVersionBadge (reads from main.js + module ver)
 // • Dynamically loads modular CSS/JS assets including pass1-fixes.css
 // • Centralized window.HubRouter eliminates 4-deep switchMode monkey-patching
@@ -11,7 +11,7 @@
 //   learning, Phase 1 prompt anchors, and save.json hygiene migrations
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.24.0";
+  const HUB_MODULE_VERSION = "1.25.0";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
   let rosterPrepForceOpenByChar = {};
@@ -42,7 +42,8 @@
         { id: "simHubStylesheet", href: "sim-hub.css" },
         { id: "updatesHubStylesheet", href: "updates-hub.css" },
         { id: "bagsHubStylesheet", href: "bags-hub.css" },
-        { id: "pass1FixesStylesheet", href: "pass1-fixes.css" }
+        { id: "pass1FixesStylesheet", href: "pass1-fixes.css" },
+        { id: "themeV2Stylesheet", href: "theme-v2.css" }
       ];
       styles.forEach(s => {
         if (!document.getElementById(s.id)) {
@@ -59,7 +60,8 @@
         { id: "gearPlannerScript", src: "gear-planner.js" },
         { id: "simHubScript", src: "sim-hub.js" },
         { id: "updatesHubScript", src: "updates-hub.js" },
-        { id: "bagsHubScript", src: "bags-hub.js" }
+        { id: "bagsHubScript", src: "bags-hub.js" },
+        { id: "uiPolishScript", src: "ui-polish.js" }
       ];
       scripts.forEach(s => {
         if (!document.getElementById(s.id)) {
@@ -97,6 +99,12 @@
       }
     }
 
+    function emitModeChanged(modeName) {
+      try {
+        window.dispatchEvent(new CustomEvent("wowhub:mode-changed", { detail: { mode: modeName } }));
+      } catch (_) {}
+    }
+
     function dispatchSwitchMode(mode) {
       const targetMode = String(mode || "web");
       sweepAllPanelsAndNav();
@@ -125,6 +133,7 @@
         if (typeof pushLayoutBounds === "function") {
           setTimeout(pushLayoutBounds, 20);
         }
+        emitModeChanged(custom.persistMode || targetMode);
         if (typeof scheduleSave === "function") {
           scheduleSave();
         }
@@ -140,7 +149,9 @@
 
       pendingRouteMode = "";
       if (typeof baseSwitchMode === "function") {
-        return baseSwitchMode.apply(this, arguments);
+        const res = baseSwitchMode.apply(this, arguments);
+        emitModeChanged(targetMode);
+        return res;
       }
     }
     dispatchSwitchMode._hubRouter = true;

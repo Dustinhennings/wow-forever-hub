@@ -1,0 +1,900 @@
+/* ==============================================================================
+   WoW: Forever Companion Hub — Obsidian Visual System & Layout Overhaul (v1.25.0)
+   • 3-tier obsidian surface hierarchy (#080a0f -> #111520 -> #171d2c)
+   • Hairline glass dividers + subtle top-edge highlights (kills box-in-box navy)
+   • Uniform 15px inline SVG icon styling + restrained semantic accent tokens
+   • Tabular numerals across timers, currencies, KPIs, EP pills & data tables
+   • Context-aware Omnibar (local mode vs web browser mode — zero vertical jump)
+   • Paperdoll 34x34 WoW item icons + Avg iLvl / Enchant summary header
+   • 2-tier compressed Gear Planner header (~200px vertical space recovered)
+   • Collapsible WCL API Settings + 1-line Watchlist quick-add bar
+   • Compact/Full Raid Prep Hub boss card mode
+   ============================================================================== */
+
+:root {
+  --bg: #080a0f;
+  --bg-2: #0d1018;
+  --surface: #111520;
+  --surface-2: #171d2c;
+  --surface-hover: #1f273b;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --text: #e8edf6;
+  --muted: #8b98b2;
+  --gold: #f5c451;
+  --gold-bg: rgba(245, 196, 81, 0.13);
+  --holy: #fcd34d;
+  --holy-bg: rgba(252, 211, 77, 0.11);
+  --shadow: #c084fc;
+  --shadow-bg: rgba(192, 132, 252, 0.13);
+  --accent: #38bdf8;
+  --accent-bg: rgba(56, 189, 248, 0.13);
+  --green: #34d399;
+  --green-bg: rgba(52, 211, 153, 0.13);
+  --fire: #fb923c;
+  --fire-bg: rgba(251, 146, 60, 0.13);
+  --danger: #f87171;
+  --danger-bg: rgba(248, 113, 113, 0.13);
+  --radius: 10px;
+  --elev-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --card-shadow: 0 4px 20px rgba(0, 0, 0, 0.28);
+}
+
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Inline SVG Icon Alignment */
+.hub-svg-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: color 0.14s ease;
+}
+.hub-svg-ico svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.hub-svg-ico.sm,
+.hub-svg-ico.sm svg {
+  width: 13px;
+  height: 13px;
+}
+.side-item:hover .hub-svg-ico,
+.side-item.active .hub-svg-ico {
+  color: var(--accent);
+}
+.status-chip-btn .hub-svg-ico { color: var(--muted); }
+.status-chip-btn.live .hub-svg-ico { color: var(--green); }
+.status-chip-btn.gold .hub-svg-ico { color: var(--gold); }
+.bar-btn.gold .hub-svg-ico { color: var(--gold); }
+.bar-btn.green .hub-svg-ico { color: var(--green); }
+.bar-btn.purple .hub-svg-ico { color: var(--shadow); }
+.bar-btn.accent .hub-svg-ico { color: var(--accent); }
+.status-link.patch-btn .hub-svg-ico { color: var(--green); }
+.status-link.addon-btn.up-to-date .hub-svg-ico { color: var(--green); }
+.status-link.addon-btn.needs-update .hub-svg-ico { color: var(--gold); }
+
+/* Tabular Numerals Everywhere */
+.status-strip,
+.kpi-val,
+.xmute-timer,
+.wcl-diag-val,
+.bb-money-pill,
+.bb-acct-gold,
+.side-badge,
+.gl-ep-pill,
+.pd-ilvl,
+.pd-summary-pill,
+table td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------------------
+   1. Top Status Strip — Clean Obsidian Chrome
+   --------------------------------------------------------------------------- */
+.status-strip {
+  height: 30px;
+  background: #06080d;
+  border-bottom: 1px solid var(--border);
+  padding: 0 12px;
+}
+.status-left, .status-right {
+  gap: 8px;
+}
+.ver-pill {
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  padding: 1px 7px;
+  background: rgba(245, 196, 81, 0.1);
+  border-color: rgba(245, 196, 81, 0.28);
+}
+.status-chip-btn {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  gap: 5px;
+}
+.status-chip-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+.status-link.patch-btn,
+.status-link.addon-btn,
+.status-link.updates-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+   2. Context-Aware Omnibar (Consistent 42px Height — Zero Layout Jump)
+   --------------------------------------------------------------------------- */
+.omnibar {
+  height: 42px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border);
+  padding: 0 10px;
+  gap: 7px;
+}
+.search-wrap {
+  height: 30px;
+  background: #07090e;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.search-wrap:focus-within {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.12);
+}
+.search-engine {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  color: var(--gold);
+  font-size: 11.5px;
+}
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.bar-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11.8px;
+  font-weight: 600;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.bar-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: #fff;
+}
+.bar-btn.accent { background: var(--accent-bg); border-color: rgba(56, 189, 248, 0.36); color: #bae6fd; }
+.bar-btn.gold { background: var(--gold-bg); border-color: rgba(245, 196, 81, 0.36); color: var(--gold); }
+.bar-btn.green { background: var(--green-bg); border-color: rgba(52, 211, 153, 0.36); color: #a7f3d0; }
+.bar-btn.purple { background: rgba(192, 132, 252, 0.15); border-color: rgba(192, 132, 252, 0.38); color: #e9d5ff; }
+
+.mini-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: #d8e1f0;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.mini-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: #fff;
+}
+.mini-btn.accent { background: var(--accent-bg); border-color: rgba(56, 189, 248, 0.34); color: #bae6fd; }
+.mini-btn.gold { background: var(--gold-bg); border-color: rgba(245, 196, 81, 0.34); color: var(--gold); }
+.mini-btn.green { background: var(--green-bg); border-color: rgba(52, 211, 153, 0.34); color: #a7f3d0; }
+.mini-btn.purple { background: var(--shadow-bg); border-color: rgba(192, 132, 252, 0.34); color: #e9d5ff; }
+.mini-btn.danger { background: var(--danger-bg); border-color: rgba(248, 113, 113, 0.34); color: #fecaca; }
+
+/* Context-Aware Local Mode: hide browser-only controls so local panels feel native */
+body.hub-local-mode .omnibar .nav-btns,
+body.hub-local-mode .omnibar .omni-web-only {
+  display: none !important;
+}
+.omni-context-pill {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+body.hub-local-mode .omni-context-pill {
+  display: inline-flex;
+}
+.omni-context-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+
+/* ---------------------------------------------------------------------------
+   3. Left Sidebar — Refined Density & Crisp Active Indicator
+   --------------------------------------------------------------------------- */
+.sidebar {
+  width: 224px;
+  background: var(--bg-2);
+  border-right: 1px solid var(--border);
+  padding: 8px 7px;
+  gap: 11px;
+}
+.char-switcher-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-highlight);
+  border-radius: 9px;
+  padding: 7px 8px;
+}
+.char-select {
+  background: #080a0f;
+  border: 1px solid var(--border);
+  font-size: 11.8px;
+}
+.side-group-title {
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  color: #6b7894;
+  padding: 0 8px 4px;
+}
+.side-list { gap: 2px; }
+.side-item {
+  position: relative;
+  padding: 5.5px 9px;
+  border-radius: 7px;
+  font-size: 12.2px;
+  font-weight: 600;
+  color: #b4c0d6;
+  border: 1px solid transparent;
+}
+.side-item:hover {
+  background: rgba(255, 255, 255, 0.045);
+  color: #fff;
+}
+.side-item.active {
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.14), rgba(56, 189, 248, 0.03));
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #fff;
+}
+.side-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.side-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  color: var(--muted);
+}
+.side-item.active .side-badge {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #bae6fd;
+}
+
+/* ---------------------------------------------------------------------------
+   4. Local Panel Canvas, Cards, Pills & Tables (Obsidian Elevation)
+   --------------------------------------------------------------------------- */
+.local-panel {
+  padding: 14px 18px 40px;
+  background: radial-gradient(ellipse at top right, rgba(30, 42, 74, 0.26) 0%, var(--bg) 52%);
+}
+.local-panel::-webkit-scrollbar { width: 7px; }
+.local-panel::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 4px; }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--elev-highlight), var(--card-shadow);
+  margin-bottom: 13px;
+}
+.card-head {
+  padding: 10px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.005));
+  border-bottom: 1px solid var(--border);
+}
+.card-head h2 {
+  font-size: 13.8px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  gap: 7px;
+}
+.card-body { padding: 12px 14px; }
+
+.kpi-row { gap: 10px; margin-bottom: 13px; }
+.kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-highlight);
+  padding: 11px 14px;
+}
+.kpi-label { font-size: 10.2px; letter-spacing: 0.07em; }
+.kpi-val { font-size: 19px; letter-spacing: -0.01em; }
+
+.pill-tabs {
+  background: #080a0f;
+  border: 1px solid var(--border);
+  padding: 2.5px;
+  border-radius: 8px;
+  gap: 3px;
+}
+.pill-tab {
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+.pill-tab.active {
+  background: var(--surface-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.tag {
+  font-size: 10.2px;
+  padding: 1.5px 7px;
+  border-radius: 5px;
+}
+.tag.muted {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--border);
+}
+
+thead th {
+  background: rgba(8, 10, 15, 0.72);
+  border-bottom: 1px solid var(--border);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  padding: 7px 10px;
+}
+tbody td, tfoot td {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 7px 10px;
+}
+tbody tr:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.field input, .field select, .field textarea {
+  background: #080a0f;
+  border: 1px solid var(--border);
+  padding: 6px 9px;
+}
+.field input:focus, .field select:focus, .field textarea:focus {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.12);
+}
+
+.modal {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.75);
+}
+.modal-head {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+/* ---------------------------------------------------------------------------
+   5. My Character — Compact Workflow + Paperdoll Icons & Summary Bar
+   --------------------------------------------------------------------------- */
+.sim-workflow {
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.sim-step {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-highlight);
+  padding: 10px 12px;
+  gap: 6px;
+}
+.sim-step p {
+  font-size: 11.2px;
+  line-height: 1.38;
+}
+.sim-step-num {
+  font-size: 9.5px;
+  padding: 1px 6px;
+}
+
+.pd-summary-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pd-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  color: #cbd5e1;
+}
+.pd-summary-pill strong { color: #fff; }
+.pd-summary-pill.gold strong { color: var(--gold); }
+.pd-summary-pill.ok { border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.08); }
+.pd-summary-pill.ok strong { color: var(--green); }
+.pd-summary-pill.warn { border-color: rgba(251, 191, 36, 0.38); background: rgba(251, 191, 36, 0.08); }
+.pd-summary-pill.warn strong { color: #fbbf24; }
+
+.paperdoll-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+  gap: 7px 14px;
+}
+.pd-col { gap: 6px; min-width: 0; }
+.pd-slot {
+  padding: 7px 10px;
+  gap: 9px;
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+.pd-slot:hover {
+  background: var(--surface-2);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+.pd-slot.filled {
+  border-color: rgba(255, 255, 255, 0.09);
+}
+.pd-slot.filled.pd-q4 { border-left: 2.5px solid #a855f7; }
+.pd-slot.filled.pd-q3 { border-left: 2.5px solid #3b82f6; }
+.pd-slot.filled.pd-q2 { border-left: 2.5px solid #22c55e; }
+.pd-slot.filled.pd-q5 { border-left: 2.5px solid #f97316; }
+
+.pd-slot-name {
+  min-width: 64px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #7784a0;
+}
+.pd-ico-box {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  background: #07090f;
+  border: 1.5px solid #2b3348;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.65);
+}
+.pd-ico-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.pd-ico-box.empty {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #4b5773;
+  font-size: 11px;
+  font-weight: 700;
+}
+.pd-ico-box.q0 { border-color: #6b7280; }
+.pd-ico-box.q1 { border-color: #cbd5e1; }
+.pd-ico-box.q2 { border-color: #22c55e; }
+.pd-ico-box.q3 { border-color: #3b82f6; }
+.pd-ico-box.q4 { border-color: #a855f7; }
+.pd-ico-box.q5 { border-color: #f97316; }
+
+/* Suppress duplicate tiny Wowhead link icons inside Paperdoll since we render 34px icons */
+.pd-slot ins,
+.pd-slot .icontiny,
+.pd-slot .icontinyl,
+.pd-slot .icontinyr {
+  display: none !important;
+}
+.pd-slot-main { min-width: 0; overflow: hidden; }
+.pd-slot-main a.wow-link { font-size: 12.6px; }
+.pd-slot-main a.wow-link.q4 { color: #c084fc !important; }
+.pd-slot-main a.wow-link.q3 { color: #60a5fa !important; }
+.pd-slot-main a.wow-link.q2 { color: #4ade80 !important; }
+.pd-slot-main a.wow-link.q5 { color: #fb923c !important; }
+.pd-stats { font-size: 10.8px; color: #8c9bb8; }
+.pd-enchant { font-size: 10.8px; color: var(--green); }
+.pd-missing-ench { font-size: 10.5px; color: #fbbf24; }
+.pd-weapons {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+/* ---------------------------------------------------------------------------
+   6. Gear Planner — 2-Tier Compressed Header (~200px Vertical Space Saved)
+   --------------------------------------------------------------------------- */
+.gp-header-strip {
+  padding: 7px 12px;
+  margin-bottom: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-highlight);
+}
+.gp-title { font-size: 14px; }
+.gp-subtabs {
+  background: #080a0f;
+  border: 1px solid var(--border);
+  padding: 2.5px;
+}
+.gp-subtab {
+  padding: 5px 11px;
+  font-size: 11.8px;
+}
+
+.gl-compact-tier1 {
+  padding: 9px 13px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0.005));
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gl-tier1-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 240px;
+}
+.gl-tier1-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.gl-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.gl-more-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  min-width: 205px;
+  background: #141926;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+  padding: 5px;
+  z-index: 450;
+  flex-direction: column;
+  gap: 2px;
+}
+.gl-more-menu.open { display: flex; }
+.gl-more-item {
+  width: 100%;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.8px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.gl-more-item:hover { background: var(--surface-hover); color: #fff; }
+.gl-more-item.danger { color: #fca5a5; }
+.gl-more-item.danger:hover { background: var(--danger-bg); }
+.gl-more-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 3px 4px;
+}
+
+.gl-compact-tier2 {
+  padding: 8px 13px;
+  background: #0b0e16;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.gl-summary-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.gl-summary-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.gl-summary-title {
+  font-size: 13.2px;
+  font-weight: 800;
+  color: #fff;
+}
+.gl-summary-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gl-inline-prog {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.gl-inline-prog .gl-prog-track {
+  width: 115px;
+  height: 6px;
+}
+.gl-inline-prog-val {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--green);
+  white-space: nowrap;
+}
+.gl-src-chip {
+  font-size: 10.5px;
+  padding: 1.5px 7px;
+  background: rgba(255, 255, 255, 0.035);
+  border-color: var(--border);
+}
+.gl-set-tab {
+  padding: 3.5px 9px;
+  font-size: 11.4px;
+  border-radius: 7px;
+  background: #0a0d15;
+  border-color: var(--border);
+}
+.gl-source-chip-wrap {
+  background: #0c101a;
+  border-color: var(--border);
+}
+.gl-cand-row {
+  background: #0b0e16;
+  border-color: var(--border);
+}
+.gl-table th {
+  background: rgba(8, 10, 15, 0.85);
+}
+.gl-table td {
+  padding: 7px 10px;
+  border-bottom-color: var(--border-subtle);
+}
+.gl-slot-cur {
+  margin-top: 3px;
+}
+.gl-slot-cur-link {
+  margin-left: 3px;
+}
+
+/* ---------------------------------------------------------------------------
+   7. Log Analyzer — Collapsible WCL API Settings (Full-Width Workspace)
+   --------------------------------------------------------------------------- */
+.wcl-top-grid.wcl-creds-collapsed {
+  grid-template-columns: 1fr !important;
+}
+.wcl-top-grid.wcl-creds-collapsed > .card:nth-child(2) {
+  display: none !important;
+}
+.wcl-diag-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-highlight);
+}
+.wcl-recent-chip {
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+/* ---------------------------------------------------------------------------
+   8. Watchlist & To-Do — 1-Line Quick-Add Bar + Expandable Details
+   --------------------------------------------------------------------------- */
+.wl-quick-card .card-head {
+  padding: 8px 14px;
+}
+.wl-quick-card .card-body {
+  padding: 10px 14px;
+}
+.wl-quick-form {
+  display: flex !important;
+  flex-direction: column;
+  gap: 8px;
+}
+.wl-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.wl-quick-row .wl-q-title {
+  flex: 1;
+  min-width: 240px;
+}
+.wl-quick-row .wl-q-cat {
+  width: 155px;
+}
+.wl-quick-row .wl-q-prio {
+  width: 105px;
+}
+.wl-quick-row input,
+.wl-quick-row select {
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #080a0f;
+  color: var(--text);
+  font-size: 12.2px;
+  font-family: inherit;
+}
+.wl-quick-row input:focus,
+.wl-quick-row select:focus {
+  outline: none;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+.wl-details-drawer {
+  display: none;
+  grid-template-columns: 1.5fr 1fr 1fr;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+.wl-details-drawer.open {
+  display: grid;
+}
+@media (max-width: 960px) {
+  .wl-details-drawer.open { grid-template-columns: 1fr; }
+}
+
+/* ---------------------------------------------------------------------------
+   9. Raid Prep Hub — Compact / Full Boss Cards & Clean Elevation
+   --------------------------------------------------------------------------- */
+.raid-banner {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-highlight);
+  padding: 11px 14px;
+}
+.boss-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-highlight);
+  transition: border-color 0.14s ease;
+}
+.boss-card:hover {
+  border-color: var(--border-strong);
+}
+.boss-head {
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid var(--border);
+}
+.boss-foot {
+  background: rgba(8, 10, 15, 0.55);
+  border-top: 1px solid var(--border-subtle);
+}
+#bossGrid.boss-compact-mode {
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+}
+#bossGrid.boss-compact-mode .boss-tips-list,
+#bossGrid.boss-compact-mode .boss-trash-line {
+  display: none;
+}
+#bossGrid.boss-compact-mode .boss-body {
+  padding: 8px 12px;
+  gap: 5px;
+}
+
+/* ---------------------------------------------------------------------------
+   10. Professions & Bags Polish
+   --------------------------------------------------------------------------- */
+.herb-calc-row,
+.herb-totals-box,
+.xmute-box,
+.macro-box,
+.prep-item {
+  background: #0b0e16;
+  border: 1px solid var(--border);
+}
+.bb-pane-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+/* Relocated Gear Planner secondary buttons inside More dropdown */
+.gl-more-menu button {
+  width: 100% !important;
+  justify-content: flex-start !important;
+  text-align: left !important;
+  height: 28px !important;
+  padding: 0 9px !important;
+  border: none !important;
+  background: transparent !important;
+  color: var(--text) !important;
+  border-radius: 6px !important;
+  font-size: 11.6px !important;
+  font-weight: 600 !important;
+  margin: 0 !important;
+}
+.gl-more-menu button:hover:not(:disabled) {
+  background: var(--surface-hover) !important;
+  color: #fff !important;
+}
+.gl-more-menu button.danger {
+  color: #fca5a5 !important;
+}
+.gl-more-menu button.danger:hover:not(:disabled) {
+  background: var(--danger-bg) !important;
+}
+.gl-tier1-left .gl-sources-row {
+  flex: 0 1 auto;
+}
+.gl-tier1-left .gl-set-tabs {
+  gap: 5px;
+}
+.gl-summary-left .gl-source-chips {
+  margin-top: 0;
+  gap: 4px;
+}
