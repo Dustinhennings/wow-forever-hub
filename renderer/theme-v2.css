@@ -1,5 +1,5 @@
 /* ==============================================================================
-   WoW: Forever Companion Hub — Obsidian Visual System & Layout Overhaul (v1.25.0)
+   WoW: Forever Companion Hub — Obsidian Visual System & Layout Overhaul (v1.26.1)
    • 3-tier obsidian surface hierarchy (#080a0f -> #111520 -> #171d2c)
    • Hairline glass dividers + subtle top-edge highlights (kills box-in-box navy)
    • Uniform 15px inline SVG icon styling + restrained semantic accent tokens
@@ -533,12 +533,36 @@ tbody tr:hover {
 .pd-ico-box.q4 { border-color: #a855f7; }
 .pd-ico-box.q5 { border-color: #f97316; }
 
-/* Suppress duplicate tiny Wowhead link icons inside Paperdoll since we render 34px icons */
-.pd-slot ins,
-.pd-slot .icontiny,
-.pd-slot .icontinyl,
-.pd-slot .icontinyr {
+/* Keep Paperdoll item names & 34px icon links visible/hoverable; strip ONLY Wowhead's duplicate tiny icon */
+.pd-slot a.wow-link,
+.pd-slot a.wow-link.icontiny,
+.pd-slot a.wow-link.icontinyl,
+.pd-slot a.wow-link.icontinyr {
+  display: inline !important;
+  background-image: none !important;
+  padding-left: 0 !important;
+  margin-left: 0 !important;
+}
+.pd-slot a.wow-link ins,
+.pd-slot a.wow-link .icontiny,
+.pd-slot a.wow-link .icontinyl,
+.pd-slot a.wow-link .icontinyr,
+a.pd-ico-box ins,
+a.pd-ico-box .icontiny,
+a.pd-ico-box .icontinyl,
+a.pd-ico-box .icontinyr {
   display: none !important;
+}
+a.pd-ico-box {
+  display: inline-flex !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background-image: none !important;
+  text-decoration: none !important;
+  cursor: pointer;
+}
+a.pd-ico-box:hover {
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.55);
 }
 .pd-slot-main { min-width: 0; overflow: hidden; }
 .pd-slot-main a.wow-link { font-size: 12.6px; }

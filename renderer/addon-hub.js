@@ -1,5 +1,5 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager, HubRouter & Data Hygiene (v1.26.0)
+// Centralized WoW Sync, Addon Manager, HubRouter & Data Hygiene (v1.26.1)
 // • Single source of truth for #appVersionBadge (reads from main.js + module ver)
 // • Dynamically loads modular CSS/JS assets including pass1-fixes.css
 // • Centralized window.HubRouter eliminates 4-deep switchMode monkey-patching
@@ -11,7 +11,7 @@
 //   learning, Phase 1 prompt anchors, and save.json hygiene migrations
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.26.0";
+  const HUB_MODULE_VERSION = "1.26.1";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
   let rosterPrepForceOpenByChar = {};

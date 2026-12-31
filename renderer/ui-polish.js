@@ -1,5 +1,5 @@
 // ==============================================================================
-// WoW: Forever Companion Hub — Visual & UX Polish Engine (v1.25.0)
+// WoW: Forever Companion Hub — Visual & UX Polish Engine (v1.26.1)
 // • Crisp 15px Lucide-style inline SVG icon set across sidebar, top bar & omnibar
 // • Context-aware Omnibar (hides browser-only controls on local panels)
 // • My Character Paperdoll: 34x34 WoW item icons, quality borders & Avg iLvl /
@@ -296,20 +296,50 @@
       slotEl.classList.remove("pd-q0", "pd-q1", "pd-q2", "pd-q3", "pd-q4", "pd-q5");
       if (hasItem && quality != null) slotEl.classList.add(`pd-q${quality}`);
 
-      // Suppress Wowhead tiny link icon + color item link by quality
+      const itemUrl = (hasItem && entry.id) ? `https://www.wowhead.com/forever/item=${entry.id}` : "";
+      const enchParam = (hasItem && entry.enchantId) ? `&ench=${encodeURIComponent(entry.enchantId)}` : "";
+      const whAttr = (hasItem && entry.id) ? `item=${entry.id}&domain=forever${enchParam}` : "";
+
+      // Keep item link visible/hoverable while stripping Wowhead's duplicate tiny inline icon
       const link = slotEl.querySelector("a.wow-link");
       if (link) {
         link.setAttribute("data-wh-icon-size", "0");
+        link.setAttribute("data-wh-rename-link", "false");
+        if (whAttr) link.setAttribute("data-wowhead", whAttr);
+        link.style.backgroundImage = "none";
+        link.style.paddingLeft = "0";
         link.classList.remove("q0", "q1", "q2", "q3", "q4", "q5");
         if (quality != null) link.classList.add(`q${quality}`);
       }
 
-      let icoBox = slotEl.querySelector(".pd-ico-box");
-      if (!icoBox) {
-        icoBox = document.createElement("span");
-        icoBox.className = "pd-ico-box";
+      // Render 34x34 icon as a hoverable Wowhead anchor when an item ID exists
+      const oldIco = slotEl.querySelector(".pd-ico-box");
+      const wantTag = (hasItem && entry.id) ? "A" : "SPAN";
+      let icoBox = oldIco;
+      if (!icoBox || icoBox.tagName !== wantTag) {
+        const fresh = document.createElement(wantTag.toLowerCase());
+        fresh.className = "pd-ico-box";
         const mainDiv = slotEl.querySelector(".pd-slot-main");
-        if (mainDiv) slotEl.insertBefore(icoBox, mainDiv);
+        if (oldIco) {
+          oldIco.replaceWith(fresh);
+        } else if (mainDiv) {
+          slotEl.insertBefore(fresh, mainDiv);
+        } else {
+          slotEl.appendChild(fresh);
+        }
+        icoBox = fresh;
+      }
+
+      if (wantTag === "A") {
+        icoBox.href = itemUrl;
+        icoBox.setAttribute("data-wowhead", whAttr);
+        icoBox.setAttribute("data-wh-icon-size", "0");
+        icoBox.setAttribute("data-wh-rename-link", "false");
+        icoBox.onclick = ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (typeof openSite === "function") openSite(itemUrl);
+        };
       }
 
       if (!hasItem) {
@@ -324,6 +354,12 @@
         icoBox.textContent = initials;
       }
     });
+
+    try {
+      if (window.$WowheadPower && typeof window.$WowheadPower.refreshLinks === "function") {
+        window.$WowheadPower.refreshLinks();
+      }
+    } catch (_) {}
 
     // Silently hydrate missing icons once in background
     if (missingIconIds.length > 0 && !iconFetchInFlight && window.wowHub && typeof window.wowHub.resolveItems === "function") {
