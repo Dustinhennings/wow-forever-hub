@@ -1,13 +1,13 @@
 // ==============================================================================
-// BagBrother Live Bags, Bank & Mail Viewer (v1.24.0)
+// BagBrother Live Bags, Bank & Mail Viewer (v1.26.0)
 // • Reads WTF\Account\<ACCOUNT>\SavedVariables\BagBrother.lua directly (4s watch)
 // • Renders exact in-game Bagnon slot order with Wowhead icons, quality borders,
 //   stack counts, enchant pip, BiS pip & native Wowhead Forever hover tooltips
 // • Cross-character universal search (Bags + Bank + Mail across every alt!)
 // • Visual filter dimming (All | Gear | BiS / Alts | Consumes & Mats | Keys)
 // • Combined Bagnon Grid OR Split-by-Bag layout + Empty-Slot toggle
-// • v1.24.0: Registers cleanly with HubRouter (permanently fixes frame-split bug),
-//   debounces search typing & shares exact copper totals with Roster & Alts
+// • v1.26.0: Instant in-place DOM search/filter toggling (zero DOM teardown on
+//   typing!) + persisted "Link Char" active-character auto-follow toggle
 // ==============================================================================
 (function () {
   let bbCharacters = [];
@@ -22,8 +22,13 @@
   let bbResolvingIcons = false;
   let bbResolvedProgress = "";
   let bbBootLoaded = false;
-  let bbSearchTimer = null;
   let bbWowheadRefreshTimer = null;
+  let bbLinkActiveChar = true;
+
+  try {
+    const savedLink = localStorage.getItem("wowhub_bb_link_char");
+    if (savedLink === "0") bbLinkActiveChar = false;
+  } catch (_) {}
 
   const CLASS_COLORS = {
     PRIEST: "#f8fafc",
@@ -78,7 +83,6 @@
     return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   }
 
-  // Expose live BagBrother account gold & character snapshot for Roster & Alts
   window.bbGetAccountTotals = function () {
     if (!bbCharacters.length) return null;
     const totalCopper = bbCharacters.reduce((sum, c) => sum + (Number(c.money) || 0), 0);
@@ -108,7 +112,6 @@
     } catch (_) {}
   }
 
-  // Collect BiS + Alt item IDs & normalized names from saved gear lists (for 🏆 highlight only!)
   function collectTrackedBisIndex() {
     const ids = new Set();
     const names = new Set();
@@ -179,20 +182,28 @@
     return true;
   }
 
+  function findBagCharForName(activeNmRaw) {
+    if (!bbCharacters.length) return null;
+    const activeNm = String(activeNmRaw || "").toLowerCase().trim();
+    if (!activeNm) return null;
+    const exact = bbCharacters.find(c => c.name.toLowerCase() === activeNm);
+    if (exact) return exact;
+    const firstTok = activeNm.split(/\s+/)[0];
+    return bbCharacters.find(c => {
+      const cn = c.name.toLowerCase();
+      return cn === firstTok || cn.startsWith(firstTok + " ") || cn.includes(activeNm) || activeNm.includes(cn);
+    }) || null;
+  }
+
   function getSelectedCharacter() {
     if (!bbCharacters.length) return null;
     if (bbSelectedCharKey) {
       const found = bbCharacters.find(c => c.key === bbSelectedCharKey);
       if (found) return found;
     }
-    // Auto-match Hub's active character name if available
-    const activeNm = String((typeof state === "object" && state && state.character && state.character.name) || "").toLowerCase().trim();
-    if (activeNm) {
-      const exact = bbCharacters.find(c => c.name.toLowerCase() === activeNm);
-      if (exact) { bbSelectedCharKey = exact.key; return exact; }
-      const partial = bbCharacters.find(c => c.name.toLowerCase().includes(activeNm) || activeNm.includes(c.name.toLowerCase()));
-      if (partial) { bbSelectedCharKey = partial.key; return partial; }
-    }
+    const activeNm = (typeof state === "object" && state && state.character && state.character.name) || "";
+    const matched = findBagCharForName(activeNm);
+    if (matched) { bbSelectedCharKey = matched.key; return matched; }
     bbSelectedCharKey = bbCharacters[0].key;
     return bbCharacters[0];
   }
@@ -271,8 +282,6 @@
       });
       return;
     }
-
-    // Defensive fallback if HubRouter isn't available yet
     if (typeof window.switchMode !== "function" || window.switchMode._bagsHubHooked) return;
     const origSwitch = window.switchMode;
     const wrapped = function (mode) {
@@ -297,7 +306,6 @@
           return;
         } catch (_) {}
       }
-      // Critical fix: ALWAYS deactivate Bags panel & nav item when leaving Bags!
       if (navEl) navEl.classList.remove("active");
       if (panel) panel.classList.remove("active");
       return origSwitch.apply(this, arguments);
@@ -421,7 +429,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Cross-Character Search Summary
+  // Cross-Character Search Summary + In-Place DOM Filter Engine (0ms!)
   // ---------------------------------------------------------------------------
   function computeCrossCharSearchMatches(bisIdx) {
     const q = bbSearchText.trim().toLowerCase();
@@ -453,6 +461,67 @@
     return out;
   }
 
+  function buildCrossBarInnerHtml(ch, bisIdx) {
+    const hasActiveFilter = !!(bbSearchText.trim() || bbFilterMode !== "all");
+    if (!hasActiveFilter) return "";
+    const crossMatches = computeCrossCharSearchMatches(bisIdx);
+    return `
+      <div class="bb-cross-bar">
+        <span style="font-size:11.5px;color:var(--muted);font-weight:700;">Account Matches:</span>
+        ${crossMatches.length
+          ? crossMatches.map(m => {
+              const parts = [];
+              if (m.bagQty) parts.push(`Bags: ${m.bagQty}`);
+              if (m.bankQty) parts.push(`Bank: ${m.bankQty}`);
+              if (m.mailQty) parts.push(`Mail: ${m.mailQty}`);
+              if (m.keyQty) parts.push(`Keys: ${m.keyQty}`);
+              const clsColor = CLASS_COLORS[String(m.ch.className || "").toUpperCase()] || "#fff";
+              return `<button type="button" class="bb-match-chip ${ch && m.ch.key === ch.key ? "active" : ""}" onclick="bbSelectChar('${esc(m.ch.key)}')"><strong style="color:${clsColor};">${esc(m.ch.name)}</strong>: <span style="color:var(--gold);font-weight:800;">${m.total}</span> <span style="color:var(--muted);">(${parts.join(", ")})</span></button>`;
+            }).join("")
+          : `<span style="font-size:11.8px;color:#fca5a5;">No matching items found across any character.</span>`}
+      </div>
+    `;
+  }
+
+  function applyInPlaceFilterAndSearch() {
+    const mount = document.getElementById("bagsHubMount");
+    if (!mount) return;
+    const q = bbSearchText.trim().toLowerCase();
+    const hasActiveFilter = !!(q || bbFilterMode !== "all");
+
+    // 1. Toggle .match / .dimmed on existing slot DOM elements in O(n) with zero reflow rebuild
+    mount.querySelectorAll(".bb-slot.filled").forEach(el => {
+      if (!hasActiveFilter) {
+        el.classList.remove("match", "dimmed");
+        return;
+      }
+      let ok = true;
+      if (q) {
+        const hay = el.getAttribute("data-bb-hay") || "";
+        if (!hay.includes(q)) ok = false;
+      }
+      if (ok && bbFilterMode === "gear") ok = el.getAttribute("data-bb-gear") === "1";
+      else if (ok && bbFilterMode === "bis") ok = el.getAttribute("data-bb-bis") === "1";
+      else if (ok && bbFilterMode === "consumes") ok = el.getAttribute("data-bb-cons") === "1";
+      else if (ok && bbFilterMode === "keys") ok = el.getAttribute("data-bb-keyitem") === "1";
+
+      el.classList.toggle("match", ok);
+      el.classList.toggle("dimmed", !ok);
+    });
+
+    // 2. Sync active filter pill state in place
+    mount.querySelectorAll("#bbFilterTabs .pill-tab").forEach(btn => {
+      const f = btn.getAttribute("data-bb-filter") || "all";
+      btn.classList.toggle("active", f === bbFilterMode);
+    });
+
+    // 3. Update ONLY the cross-character match summary strip
+    const crossMount = document.getElementById("bbCrossBarMount");
+    if (crossMount) {
+      crossMount.innerHTML = buildCrossBarInnerHtml(getSelectedCharacter(), collectTrackedBisIndex());
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Slot Cell & Grid Renderers
   // ---------------------------------------------------------------------------
@@ -466,10 +535,14 @@
     const url = `https://www.wowhead.com/forever/item=${item.id}`;
     const imgSrc = iconUrl(item.icon);
     const isBis = isItemOnBis(item, bisIdx);
+    const isGear = isEquippableMeta(item);
+    const isCons = isConsumeOrMat(item);
+    const isKey = isKeyItem(item, containerKind);
+    const hay = `${item.name || ""} ${item.id || ""} ${item.equipSlot || ""} ${item.enchantText || ""}`.toLowerCase();
     const whAttr = `item=${item.id}&domain=forever${item.enchantId ? "&ench=" + encodeURIComponent(item.enchantId) : ""}`;
 
     return `
-      <a class="bb-slot filled ${qCls} ${dimCls}" href="${esc(url)}" data-wowhead="${esc(whAttr)}" data-wh-icon-size="0" data-wh-rename-link="false" onclick="event.preventDefault(); openSite('${esc(url)}')">
+      <a class="bb-slot filled ${qCls} ${dimCls}" href="${esc(url)}" data-wowhead="${esc(whAttr)}" data-wh-icon-size="0" data-wh-rename-link="false" data-bb-hay="${esc(hay)}" data-bb-gear="${isGear ? "1" : "0"}" data-bb-bis="${isBis ? "1" : "0"}" data-bb-cons="${isCons ? "1" : "0"}" data-bb-keyitem="${isKey ? "1" : "0"}" onclick="event.preventDefault(); openSite('${esc(url)}')">
         ${imgSrc
           ? `<img class="bb-icon-img" src="${esc(imgSrc)}" alt="" loading="lazy" />`
           : `<span class="bb-icon-fallback">${esc((item.name || "#" + item.id).slice(0, 3))}</span>`}
@@ -643,15 +716,11 @@
     }, 180);
   }
 
-  function renderBagsHub(opts = {}) {
+  function renderBagsHub() {
     ensureBagsMounted();
     updateSidebarBadge();
     const mount = document.getElementById("bagsHubMount");
     if (!mount) return;
-
-    const wasFocused = document.activeElement && document.activeElement.id === "bbSearchInput";
-    const selStart = wasFocused ? document.activeElement.selectionStart : null;
-    const selEnd = wasFocused ? document.activeElement.selectionEnd : null;
 
     if (!bbCharacters.length) {
       mount.innerHTML = `
@@ -676,7 +745,6 @@
     const ch = getSelectedCharacter();
     const bisIdx = collectTrackedBisIndex();
     const hasActiveFilter = !!(bbSearchText.trim() || bbFilterMode !== "all");
-    const crossMatches = computeCrossCharSearchMatches(bisIdx);
     const totalAccountCopper = bbCharacters.reduce((sum, c) => sum + (Number(c.money) || 0), 0);
     const syncedStr = bbMtimeMs ? new Date(bbMtimeMs).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
 
@@ -691,29 +759,13 @@
       `;
     }).join("");
 
-    const crossBarHtml = hasActiveFilter ? `
-      <div class="bb-cross-bar">
-        <span style="font-size:11.5px;color:var(--muted);font-weight:700;">Account Matches:</span>
-        ${crossMatches.length
-          ? crossMatches.map(m => {
-              const parts = [];
-              if (m.bagQty) parts.push(`Bags: ${m.bagQty}`);
-              if (m.bankQty) parts.push(`Bank: ${m.bankQty}`);
-              if (m.mailQty) parts.push(`Mail: ${m.mailQty}`);
-              if (m.keyQty) parts.push(`Keys: ${m.keyQty}`);
-              const clsColor = CLASS_COLORS[String(m.ch.className || "").toUpperCase()] || "#fff";
-              return `<button type="button" class="bb-match-chip ${ch && m.ch.key === ch.key ? "active" : ""}" onclick="bbSelectChar('${esc(m.ch.key)}')"><strong style="color:${clsColor};">${esc(m.ch.name)}</strong>: <span style="color:var(--gold);font-weight:800;">${m.total}</span> <span style="color:var(--muted);">(${parts.join(", ")})</span></button>`;
-            }).join("")
-          : `<span style="font-size:11.8px;color:#fca5a5;">No matching items found across any character.</span>`}
-      </div>
-    ` : "";
-
     mount.innerHTML = `
       <div class="card">
         <div class="card-head bb-top-head">
           <h2>🎒 Live Bags &amp; Bank <span class="tag accent">BagBrother Auto-Sync${syncedStr ? " · " + esc(syncedStr) : ""}</span></h2>
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
             <span class="bb-acct-gold" title="Combined gold across all BagBrother characters">Account Gold: ${formatGoldCopper(totalAccountCopper)}</span>
+            <button type="button" class="mini-btn ${bbLinkActiveChar ? "accent" : ""}" onclick="bbToggleLinkActiveChar()" title="Auto-follow the sidebar Active Character when switching alts">${bbLinkActiveChar ? "🔗 Link Char: ON" : "Link Char: OFF"}</button>
             <button type="button" class="bar-btn" onclick="bbLoadAllIcons()" ${bbResolvingIcons ? "disabled" : ""} title="Fetch missing Wowhead Forever icons & names across all characters">${bbResolvingIcons ? `⏳ Icons ${esc(bbResolvedProgress)}` : "🎨 Load All Icons"}</button>
             <button type="button" class="bar-btn green" onclick="bbSyncNow()">↻ Sync Now</button>
           </div>
@@ -723,12 +775,12 @@
 
           <div class="bb-controls-row">
             <input type="text" id="bbSearchInput" class="bb-search-input" value="${esc(bbSearchText)}" placeholder="🔍 Search Bags, Bank & Mail across ALL characters (item name, slot, or ID)..." oninput="bbSetSearch(this.value)" />
-            <div class="pill-tabs compact">
-              <button type="button" class="pill-tab ${bbFilterMode === "all" ? "active" : ""}" onclick="bbSetFilter('all')">All</button>
-              <button type="button" class="pill-tab ${bbFilterMode === "gear" ? "active accent" : ""}" onclick="bbSetFilter('gear')">🛡️ Gear</button>
-              <button type="button" class="pill-tab ${bbFilterMode === "bis" ? "active gold" : ""}" onclick="bbSetFilter('bis')">🏆 BiS / Alts</button>
-              <button type="button" class="pill-tab ${bbFilterMode === "consumes" ? "active green" : ""}" onclick="bbSetFilter('consumes')">🧪 Consumes &amp; Mats</button>
-              <button type="button" class="pill-tab ${bbFilterMode === "keys" ? "active shadow" : ""}" onclick="bbSetFilter('keys')">🗝️ Keys</button>
+            <div class="pill-tabs compact" id="bbFilterTabs">
+              <button type="button" data-bb-filter="all" class="pill-tab ${bbFilterMode === "all" ? "active" : ""}" onclick="bbSetFilter('all')">All</button>
+              <button type="button" data-bb-filter="gear" class="pill-tab ${bbFilterMode === "gear" ? "active accent" : ""}" onclick="bbSetFilter('gear')">🛡️ Gear</button>
+              <button type="button" data-bb-filter="bis" class="pill-tab ${bbFilterMode === "bis" ? "active gold" : ""}" onclick="bbSetFilter('bis')">🏆 BiS / Alts</button>
+              <button type="button" data-bb-filter="consumes" class="pill-tab ${bbFilterMode === "consumes" ? "active green" : ""}" onclick="bbSetFilter('consumes')">🧪 Consumes &amp; Mats</button>
+              <button type="button" data-bb-filter="keys" class="pill-tab ${bbFilterMode === "keys" ? "active shadow" : ""}" onclick="bbSetFilter('keys')">🗝️ Keys</button>
             </div>
             <div class="bb-layout-toggles">
               <button type="button" class="mini-btn ${bbBagLayout === "combined" ? "accent" : ""}" onclick="bbSetLayout('combined')" title="Single unified grid like Bagnon">Combined</button>
@@ -737,7 +789,7 @@
             </div>
           </div>
 
-          ${crossBarHtml}
+          <div id="bbCrossBarMount">${buildCrossBarInnerHtml(ch, bisIdx)}</div>
         </div>
       </div>
 
@@ -747,19 +799,7 @@
       </div>
     `;
 
-    if (wasFocused || opts.restoreSearchFocus) {
-      const el = document.getElementById("bbSearchInput");
-      if (el) {
-        el.focus();
-        const s = selStart !== null ? selStart : el.value.length;
-        const e = selEnd !== null ? selEnd : el.value.length;
-        el.setSelectionRange(s, e);
-      }
-    }
-
-    if (!opts.skipWowhead) {
-      scheduleWowheadRefresh();
-    }
+    scheduleWowheadRefresh();
   }
 
   // ---------------------------------------------------------------------------
@@ -767,6 +807,16 @@
   // ---------------------------------------------------------------------------
   window.bbSyncNow = () => syncBagBrotherUI(false);
   window.bbLoadAllIcons = () => resolveMissingIconsForChar(null, true);
+  window.bbToggleLinkActiveChar = () => {
+    bbLinkActiveChar = !bbLinkActiveChar;
+    try { localStorage.setItem("wowhub_bb_link_char", bbLinkActiveChar ? "1" : "0"); } catch (_) {}
+    if (bbLinkActiveChar) {
+      const activeNm = (typeof state === "object" && state && state.character && state.character.name) || "";
+      const matched = findBagCharForName(activeNm);
+      if (matched) { bbSelectedCharKey = matched.key; bbActiveBankTab = "all"; }
+    }
+    renderBagsHub();
+  };
   window.bbSelectChar = (key) => {
     bbSelectedCharKey = key;
     bbActiveBankTab = "all";
@@ -776,14 +826,38 @@
   window.bbSelectBankTab = (tab) => { bbActiveBankTab = String(tab || "all"); renderBagsHub(); };
   window.bbSetLayout = (l) => { bbBagLayout = l === "split" ? "split" : "combined"; renderBagsHub(); };
   window.bbToggleEmpty = () => { bbShowEmpty = !bbShowEmpty; renderBagsHub(); };
-  window.bbSetFilter = (f) => { bbFilterMode = f || "all"; renderBagsHub(); };
+  window.bbSetFilter = (f) => {
+    bbFilterMode = f || "all";
+    if (document.querySelector("#bagsHubMount .bb-slot.filled")) {
+      applyInPlaceFilterAndSearch();
+    } else {
+      renderBagsHub();
+    }
+  };
   window.bbSetSearch = (val) => {
     bbSearchText = val || "";
-    clearTimeout(bbSearchTimer);
-    bbSearchTimer = setTimeout(() => {
-      renderBagsHub({ restoreSearchFocus: true });
-    }, 110);
+    if (document.querySelector("#bagsHubMount .bb-slot.filled")) {
+      applyInPlaceFilterAndSearch();
+    } else {
+      renderBagsHub();
+    }
   };
+
+  window.addEventListener("wowhub:character-changed", ev => {
+    if (!bbLinkActiveChar || !bbCharacters.length) return;
+    const nm = (ev && ev.detail && ev.detail.name) || (typeof state === "object" && state && state.character && state.character.name) || "";
+    const matched = findBagCharForName(nm);
+    if (matched && matched.key !== bbSelectedCharKey) {
+      bbSelectedCharKey = matched.key;
+      bbActiveBankTab = "all";
+      updateSidebarBadge();
+      const panel = document.getElementById("panel-bags");
+      if (panel && panel.classList.contains("active")) {
+        renderBagsHub();
+        resolveMissingIconsForChar(matched, false);
+      }
+    }
+  });
 
   function boot() {
     ensureBagsMounted();
@@ -806,7 +880,6 @@
       });
     }
 
-    // Silent initial read once app state loads so sidebar badge & Roster gold populate
     setTimeout(() => {
       ensureBagsMounted();
       installSwitchModeHook();

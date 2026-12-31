@@ -1,5 +1,5 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager, HubRouter & Data Hygiene (v1.25.0)
+// Centralized WoW Sync, Addon Manager, HubRouter & Data Hygiene (v1.26.0)
 // • Single source of truth for #appVersionBadge (reads from main.js + module ver)
 // • Dynamically loads modular CSS/JS assets including pass1-fixes.css
 // • Centralized window.HubRouter eliminates 4-deep switchMode monkey-patching
@@ -11,7 +11,7 @@
 //   learning, Phase 1 prompt anchors, and save.json hygiene migrations
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.25.0";
+  const HUB_MODULE_VERSION = "1.26.0";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
   let rosterPrepForceOpenByChar = {};
@@ -43,7 +43,8 @@
         { id: "updatesHubStylesheet", href: "updates-hub.css" },
         { id: "bagsHubStylesheet", href: "bags-hub.css" },
         { id: "pass1FixesStylesheet", href: "pass1-fixes.css" },
-        { id: "themeV2Stylesheet", href: "theme-v2.css" }
+        { id: "themeV2Stylesheet", href: "theme-v2.css" },
+        { id: "pass3HygieneStylesheet", href: "pass3-hygiene.css" }
       ];
       styles.forEach(s => {
         if (!document.getElementById(s.id)) {
@@ -61,7 +62,8 @@
         { id: "simHubScript", src: "sim-hub.js" },
         { id: "updatesHubScript", src: "updates-hub.js" },
         { id: "bagsHubScript", src: "bags-hub.js" },
-        { id: "uiPolishScript", src: "ui-polish.js" }
+        { id: "uiPolishScript", src: "ui-polish.js" },
+        { id: "pass3HygieneScript", src: "pass3-hygiene.js" }
       ];
       scripts.forEach(s => {
         if (!document.getElementById(s.id)) {
@@ -1383,7 +1385,27 @@
     }
   }
 
+
+  function installCharChangeEmitter() {
+    if (typeof window.switchCharacter === "function" && !window.switchCharacter._p3Emitter) {
+      const origSwitchChar = window.switchCharacter;
+      const wrapped = function (charKey) {
+        const out = origSwitchChar.apply(this, arguments);
+        try {
+          const nm = (typeof state === "object" && state && state.character && state.character.name) || "";
+          window.dispatchEvent(new CustomEvent("wowhub:character-changed", {
+            detail: { charKey: charKey || (state && state.activeCharKey) || "", name: nm }
+          }));
+        } catch (_) {}
+        return out;
+      };
+      wrapped._p3Emitter = true;
+      window.switchCharacter = wrapped;
+    }
+  }
+
   window.addEventListener("DOMContentLoaded", () => {
+    installCharChangeEmitter();
     wrapGlobalSyncFunctions();
     installRosterHook();
     setAppVersionBadge(HUB_MODULE_VERSION);
@@ -1392,6 +1414,7 @@
     setTimeout(async () => {
       wrapGlobalSyncFunctions();
       installRosterHook();
+      installCharChangeEmitter();
       if (window.HubRouter) window.HubRouter.ensurePrimary();
       try {
         const info = await window.wowHub.getAppInfo();

@@ -1,0 +1,169 @@
+/* ==============================================================================
+   WoW: Forever Companion Hub — Pass 3 Alt Hygiene, Macro Editor & Themes (v1.26.0)
+   ============================================================================== */
+
+/* 1. Macro Library: Spec Filter Bar, Edit Action & Live 255-Char Counter */
+.p3-macro-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.p3-macro-char-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.p3-macro-char-pill.ok {
+  color: var(--green);
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.09);
+}
+.p3-macro-char-pill.near {
+  color: var(--gold);
+  border-color: rgba(245, 196, 81, 0.45);
+  background: rgba(245, 196, 81, 0.12);
+}
+.p3-macro-char-pill.over {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(248, 113, 113, 0.22);
+}
+.p3-modal-counter-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 2. Class-Aware Professions Summary Card (Non-Alchemist Alts) */
+.p3-alt-prof-card {
+  border-color: rgba(56, 189, 248, 0.28) !important;
+}
+.p3-prof-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.p3-prof-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: #0b0e16;
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.p3-prof-pill strong { color: #fff; }
+.p3-prof-pill .p3-rank {
+  font-weight: 800;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.p3-alchemy-collapsed {
+  display: none !important;
+}
+
+/* 3. Raid Prep Hub: Muted Healer Note on Non-Priest Alts */
+.boss-line.p3-healer-muted {
+  color: var(--muted);
+  font-size: 11.4px;
+  opacity: 0.84;
+}
+.boss-line.p3-healer-muted strong {
+  color: #94a3b8;
+}
+
+/* 4. Theme Preset Selector (Top Status Strip) */
+.p3-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 10.8px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.p3-theme-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: #fff;
+}
+.p3-theme-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: inline-block;
+}
+
+/* Theme Preset B: Carbon High-Contrast (Ultra-crisp dark graphite + bright ice accents) */
+body.theme-carbon {
+  --bg: #050608;
+  --bg-2: #0a0c10;
+  --surface: #111319;
+  --surface-2: #191d26;
+  --surface-hover: #232936;
+  --border: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --text: #f3f6fc;
+  --muted: #9aa7bf;
+  --accent: #60a5fa;
+  --gold: #fbbf24;
+}
+body.theme-carbon .local-panel {
+  background: #050608 !important;
+}
+body.theme-carbon .p3-theme-dot {
+  background: #f8fafc;
+}
+
+/* Theme Preset C: Azeroth Gold (Rich warm charcoal + Warcraft antique gold accents) */
+body.theme-azeroth {
+  --bg: #0b0a09;
+  --bg-2: #12100e;
+  --surface: #181512;
+  --surface-2: #221d18;
+  --surface-hover: #2d261f;
+  --border: rgba(245, 196, 81, 0.16);
+  --border-strong: rgba(245, 196, 81, 0.34);
+  --border-subtle: rgba(245, 196, 81, 0.08);
+  --text: #f2ece1;
+  --muted: #a99d8b;
+  --accent: #f5c451;
+  --accent-bg: rgba(245, 196, 81, 0.15);
+  --gold: #ffd166;
+}
+body.theme-azeroth .local-panel {
+  background: radial-gradient(ellipse at top right, rgba(245, 196, 81, 0.09) 0%, #0b0a09 55%) !important;
+}
+body.theme-azeroth .status-strip {
+  background: #080706;
+}
+body.theme-azeroth .card-head {
+  background: linear-gradient(90deg, rgba(245, 196, 81, 0.08), rgba(24, 21, 18, 0.92));
+}
+body.theme-azeroth .side-item.active {
+  background: linear-gradient(90deg, rgba(245, 196, 81, 0.16), rgba(245, 196, 81, 0.03));
+  border-color: rgba(245, 196, 81, 0.36);
+}
+body.theme-azeroth .p3-theme-dot {
+  background: #f5c451;
+}
