@@ -1,5 +1,5 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.21.2)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.22.0)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
 // • Dynamically loads modular route-hub, gear-lists & updates-hub CSS/JS
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
@@ -10,7 +10,7 @@
 // • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.21.2";
+  const HUB_MODULE_VERSION = "1.22.0";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
@@ -26,7 +26,8 @@
         { id: "gearListsStylesheet", href: "gear-lists.css" },
         { id: "gearPlannerStylesheet", href: "gear-planner.css" },
         { id: "simHubStylesheet", href: "sim-hub.css" },
-        { id: "updatesHubStylesheet", href: "updates-hub.css" }
+        { id: "updatesHubStylesheet", href: "updates-hub.css" },
+        { id: "bagsHubStylesheet", href: "bags-hub.css" }
       ];
       styles.forEach(s => {
         if (!document.getElementById(s.id)) {
@@ -42,7 +43,8 @@
         { id: "gearListsScript", src: "gear-lists.js" },
         { id: "gearPlannerScript", src: "gear-planner.js" },
         { id: "simHubScript", src: "sim-hub.js" },
-        { id: "updatesHubScript", src: "updates-hub.js" }
+        { id: "updatesHubScript", src: "updates-hub.js" },
+        { id: "bagsHubScript", src: "bags-hub.js" }
       ];
       scripts.forEach(s => {
         if (!document.getElementById(s.id)) {

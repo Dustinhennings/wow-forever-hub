@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld("wowHub", {
   syncFromWow: (wowDir) => ipcRenderer.invoke("wow:sync-now", wowDir),
   startWowWatcher: (wowDir) => ipcRenderer.invoke("wow:watch-start", wowDir),
   onWowSyncData: (cb) => ipcRenderer.on("wow:sync-data", (_e, payload) => cb(payload)),
+  readBagBrother: (wowDir) => ipcRenderer.invoke("wow:bagbrother-read", wowDir),
+  onBagBrotherData: (cb) => ipcRenderer.on("wow:bagbrother-data", (_e, payload) => cb(payload)),
 
   // Warcraft Logs Forever v2 API
   wclTestAuth: (creds) => ipcRenderer.invoke("wcl:test-auth", creds),

@@ -1,5 +1,5 @@
 // ==============================================================================
-// Gear Lists & Multi-Source BiS Engine (v1.21.2)
+// Gear Lists & Multi-Source BiS Engine (v1.22.0)
 // • Heavy-hitter live sources: Wowhead, Icy Veins, wowtbc.gg, MythicSim, Zockify, Mobalytics
 // • Scraps stale pre-v1.18.1 hardcoded starter BiS presets (keeps user-made sets!)
 // • Pre-Raid Anti-Downgrade check: detects owned Raid BiS items, 2H OH coverage & higher iLvl
@@ -9,7 +9,7 @@
 // • Strictly uses HTML modals + setViewsSuspended(true/false) — zero native dialogs
 // ==============================================================================
 (function () {
-  const SOURCES_SCHEMA_VERSION = 6;
+  const SOURCES_SCHEMA_VERSION = 7;
 
   const SLOTS = [
     { id: "head", label: "Head", enchantable: true },
@@ -133,6 +133,7 @@
         { id: "src_ms_holy_pre", name: "MythicSim (Holy Pre-Raid)", shortName: "MythicSim Pre", provider: "mythicsim", specRole: "holy", phase: "preraid", url: "https://mythicsim.com/wow-forever/bis/holy-priest", specLabel: "Holy", notes: "Simmed pre-raid HPS baseline" },
         { id: "src_zk_holy", name: "Zockify (Holy BiS)", shortName: "Zockify T1", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/priest/holy/", specLabel: "Holy", notes: "Curated Raid & Pre-Raid Holy list w/ enchants" },
         { id: "src_mb_holy", name: "Mobalytics (Holy Pre-Raid)", shortName: "Mobalytics Pre", provider: "mobalytics", specRole: "holy", phase: "preraid", url: "https://mobalytics.gg/wow-forever/bis-lists/holy-priest", specLabel: "Holy", notes: "Creator Pre-Raid Holy Priest paperdoll" },
+        { id: "src_ss_holy", name: "SixtySim (Holy T1 + Alts)", shortName: "SixtySim T1", provider: "sixtysim", specRole: "holy", phase: "raid", url: "https://sixtysim.com/guides/priest/holy/gear/", specLabel: "Holy", notes: "Simmed Phase 1 BiS + 6–9 ranked alts per slot with exact HPS deltas" },
         { id: "src_wf_holy", name: "wowforeverbislist (Holy T1)", shortName: "WFBiS T1", provider: "wowforeverbislist", specRole: "holy", phase: "raid", url: "https://wowforeverbislist.com/raidp1/priest/holy/", specLabel: "Holy", notes: "EP-scored Phase 1 Holy list w/ set bonus math (Dec 26)" },
         { id: "src_cf_holy", name: "classicwowforever (Wowhead Alt Mirror)", shortName: "Wowhead Alts", provider: "classicwowforever", specRole: "holy", phase: "raid", url: "https://classicwowforever.com/bis-list/holy-priest/p1/", specLabel: "Holy", notes: "17 slots + 118 ranked #2–#6 alternatives mirroring Wowhead (Dec 23)" },
         { id: "src_gs_bisstuff", name: "BIS Stuff (Google Sheet)", shortName: "BIS Stuff Sheet", provider: "gsheet", specRole: "holy", phase: "raid", url: "https://docs.google.com/spreadsheets/u/0/d/e/2PACX-1vQGmWHjGG-_jiP5A2N8IlPNx62m1PFtec8soOpLjfWQYSCkB1QwdYqXtD5AHsq0nWCrO5gZhbk0vPjq/pubhtml?pli=1#gid=1992366760", specLabel: "Holy", notes: "Community published Google Sheet (live CSV/HTML pull)" },
@@ -141,6 +142,7 @@
         { id: "src_iv_shadow_raid", name: "Icy Veins (Shadow T1)", shortName: "Icy Veins T1", provider: "icyveins", specRole: "shadow", phase: "raid", url: "https://www.icy-veins.com/wow-forever/shadow-priest-ranged-dps-pve-gear-best-in-slot", specLabel: "Shadow", notes: "Full Raid Shadow BiS + alts & enchants" },
         { id: "src_iv_shadow_pre", name: "Icy Veins (Shadow Pre-Raid)", shortName: "Icy Veins Pre", provider: "icyveins", specRole: "shadow", phase: "preraid", url: "https://www.icy-veins.com/wow-forever/shadow-priest-ranged-dps-pve-gear-best-in-slot", specLabel: "Shadow", notes: "Complete & Affordable Shadow Pre-Raid" },
         { id: "src_wt_shadow", name: "wowtbc.gg (Shadow T1)", shortName: "wowtbc.gg T1", provider: "wowtbc", specRole: "shadow", phase: "raid", url: "https://wowtbc.gg/warcraftforever/bis-list/shadow-priest/", specLabel: "Shadow", notes: "Updated with Barrow Deeps & latest buffs" },
+        { id: "src_ss_shadow", name: "SixtySim (Shadow T1 + Alts)", shortName: "SixtySim T1", provider: "sixtysim", specRole: "shadow", phase: "raid", url: "https://sixtysim.com/guides/priest/shadow/gear/", specLabel: "Shadow", notes: "Simmed Phase 1 Shadow BiS + 6–9 ranked alts with DPS deltas" },
         { id: "src_ms_shadow", name: "MythicSim (Shadow T1)", shortName: "MythicSim T1", provider: "mythicsim", specRole: "shadow", phase: "raid", url: "https://mythicsim.com/wow-forever/bis/shadow-priest", specLabel: "Shadow", notes: "10,000-iteration Rust sim (Tier 1 & Pre-Raid)" },
         { id: "src_mb_shadow", name: "Mobalytics (Shadow Pre-Raid)", shortName: "Mobalytics Pre", provider: "mobalytics", specRole: "shadow", phase: "preraid", url: "https://mobalytics.gg/wow-forever/bis-lists/shadow-priest", specLabel: "Shadow", notes: "Creator Pre-Raid Shadow Priest paperdoll" }
       ];
@@ -150,6 +152,7 @@
         { id: "src_wh_arms", name: "Wowhead (Arms T1)", shortName: "Wowhead Arms", provider: "wowhead", specRole: "holy", phase: "raid", url: "https://www.wowhead.com/forever/guide/classes/warrior/arms/bis-gear", specLabel: "Arms", notes: "Wowhead Forever Arms Warrior BiS" },
         { id: "src_iv_arms", name: "Icy Veins (Arms T1)", shortName: "Icy Veins Arms", provider: "icyveins", specRole: "holy", phase: "raid", url: "https://www.icy-veins.com/wow-forever/arms-warrior-melee-dps-pve-gear-best-in-slot", specLabel: "Arms", notes: "Full Raid Arms BiS + Pre-Raid alts" },
         { id: "src_iv_arms_pre", name: "Icy Veins (Arms Pre-Raid)", shortName: "IV Arms Pre", provider: "icyveins", specRole: "holy", phase: "preraid", url: "https://www.icy-veins.com/wow-forever/arms-warrior-melee-dps-pve-gear-best-in-slot", specLabel: "Arms", notes: "Complete & Affordable Arms Pre-Raid" },
+        { id: "src_ss_arms", name: "SixtySim (Arms T1 + Alts)", shortName: "SixtySim Arms", provider: "sixtysim", specRole: "holy", phase: "raid", url: "https://sixtysim.com/guides/warrior/arms/gear/", specLabel: "Arms", notes: "Simmed Phase 1 Arms BiS + ranked alts with DPS deltas" },
         { id: "src_ms_arms", name: "MythicSim (Arms T1)", shortName: "MythicSim Arms", provider: "mythicsim", specRole: "holy", phase: "raid", url: "https://mythicsim.com/wow-forever/bis/arms-warrior", specLabel: "Arms", notes: "10,000-iteration Rust sim" },
         { id: "src_zk_warr", name: "Zockify (Warrior BiS)", shortName: "Zockify", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/warrior/bis/", specLabel: "Arms", notes: "Arms, Fury & Protection Raid/Pre-Raid" },
         { id: "src_wh_fury", name: "Wowhead (Fury T1)", shortName: "Wowhead Fury", provider: "wowhead", specRole: "shadow", phase: "raid", url: "https://www.wowhead.com/forever/guide/classes/warrior/fury/bis-gear", specLabel: "Fury", notes: "Wowhead Forever Fury Warrior BiS" },
@@ -162,6 +165,7 @@
       return [
         { id: "src_iv_combat", name: "Icy Veins (Combat T1)", shortName: "Icy Veins Combat", provider: "icyveins", specRole: "holy", phase: "raid", url: "https://www.icy-veins.com/wow-forever/combat-rogue-melee-dps-pve-gear-best-in-slot", specLabel: "Combat", notes: "Full Raid Combat Rogue BiS" },
         { id: "src_iv_combat_pre", name: "Icy Veins (Combat Pre-Raid)", shortName: "IV Combat Pre", provider: "icyveins", specRole: "holy", phase: "preraid", url: "https://www.icy-veins.com/wow-forever/combat-rogue-melee-dps-pve-gear-best-in-slot", specLabel: "Combat", notes: "Complete & Affordable Combat Pre-Raid" },
+        { id: "src_ss_combat", name: "SixtySim (Combat T1 + Alts)", shortName: "SixtySim", provider: "sixtysim", specRole: "holy", phase: "raid", url: "https://sixtysim.com/guides/rogue/combat/gear/", specLabel: "Combat", notes: "Simmed Phase 1 Combat Rogue BiS + ranked alts" },
         { id: "src_wt_combat", name: "wowtbc.gg (Combat T1)", shortName: "wowtbc.gg", provider: "wowtbc", specRole: "holy", phase: "raid", url: "https://wowtbc.gg/warcraftforever/bis-list/combat-rogue/", specLabel: "Combat", notes: "Updated with Barrow Deeps & latest buffs" },
         { id: "src_zk_rogue", name: "Zockify (Rogue BiS)", shortName: "Zockify", provider: "zockify", specRole: "holy", phase: "raid", url: "https://www.zockify.com/forever/rogue/bis/", specLabel: "Combat", notes: "Assassination, Combat & Subtlety" },
         { id: "src_iv_assn", name: "Icy Veins (Assassination T1)", shortName: "Icy Veins Assn", provider: "icyveins", specRole: "shadow", phase: "raid", url: "https://www.icy-veins.com/wow-forever/assassination-rogue-melee-dps-pve-gear-best-in-slot", specLabel: "Assassination", notes: "Full Raid Assassination BiS" },
@@ -421,7 +425,7 @@
         const old = existingById.get(def.id) || existingByUrlPhase.get(`${def.url.toLowerCase()}|${def.phase || "raid"}`);
         const prevVer = Number(bucket.sourcesVersion) || 0;
         const resetProvidersV5 = new Set(["icyveins", "wowtbc", "zockify", "wowhead", "mythicsim", "mobalytics", "classicwowforever", "gsheet"]);
-        const shouldReset = (prevVer < 5 && resetProvidersV5.has(def.provider)) || (prevVer < 6 && def.provider === "wowhead");
+        const shouldReset = (prevVer < 5 && resetProvidersV5.has(def.provider)) || (prevVer < 7 && def.provider === "wowhead");
         const keepOldSnap = old && old.snapshot && !shouldReset;
         if (keepOldSnap) {
           return { ...def, snapshot: old.snapshot, lastFetchedAt: old.lastFetchedAt || 0, remoteCheckStamp: old.remoteCheckStamp || "", hasUpstreamUpdate: !!old.hasUpstreamUpdate };
@@ -515,7 +519,7 @@
         id: `srcview:${src.id}`,
         name: src.name,
         specRole: src.specRole || "holy",
-        description: `${src.notes || ""}${src.snapshot.preRaidOnly ? " · Note: Upstream lists Pre-Raid only for this spec." : ""}`,
+        description: `${src.notes || ""}${src.snapshot.preRaidOnly ? " · Note: Upstream lists Pre-Raid only for this spec." : ""}${src.snapshot.diagNote ? " · [" + src.snapshot.diagNote + "]" : ""}`,
         updatedAt: src.lastFetchedAt || 0,
         slots: src.snapshot.slots
       };
@@ -1851,7 +1855,7 @@
     const specRole = document.getElementById("glSrcRoleInput").value || "holy";
     const phase = document.getElementById("glSrcPhaseInput").value || "raid";
     if (!name || !url) return;
-    const provider = url.includes("docs.google.com/spreadsheets") ? "gsheet" : url.includes("wowforeverbislist.com") ? "wowforeverbislist" : url.includes("classicwowforever.com") ? "classicwowforever" : url.includes("wowhead.com") ? "wowhead" : url.includes("icy-veins.com") ? "icyveins" : url.includes("wowtbc.gg") ? "wowtbc" : url.includes("mythicsim.com") ? "mythicsim" : url.includes("zockify.com") ? "zockify" : url.includes("mobalytics.gg") ? "mobalytics" : "generic";
+    const provider = url.includes("docs.google.com/spreadsheets") ? "gsheet" : url.includes("wowforeverbislist.com") ? "wowforeverbislist" : url.includes("classicwowforever.com") ? "classicwowforever" : url.includes("wowhead.com") ? "wowhead" : url.includes("icy-veins.com") ? "icyveins" : url.includes("wowtbc.gg") ? "wowtbc" : url.includes("mythicsim.com") ? "mythicsim" : url.includes("zockify.com") ? "zockify" : url.includes("sixtysim.com") ? "sixtysim" : url.includes("mobalytics.gg") ? "mobalytics" : "generic";
     getCharBucket().sources.push({ id: "src_cust_" + Date.now(), name, shortName: name.slice(0, 18), provider, specRole, phase, url, specLabel: "", notes: "Custom BiS source" });
     document.getElementById("glSrcNameInput").value = "";
     document.getElementById("glSrcUrlInput").value = "";

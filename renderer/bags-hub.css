@@ -1,0 +1,194 @@
+/* ==============================================================================
+   BagBrother Live Bags, Bank & Mail Viewer (v1.22.0)
+   ============================================================================== */
+
+.bb-top-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.bb-acct-gold {
+  font-size: 11.8px; font-weight: 700; color: var(--muted);
+  padding: 4px 9px; border-radius: 7px;
+  background: #0a0d15; border: 1px solid var(--border);
+}
+.bb-money-pill {
+  font-size: 11.5px; font-weight: 700;
+  padding: 2px 8px; border-radius: 999px;
+  background: #0a0d15; border: 1px solid var(--border);
+}
+.bb-g { color: #f5c451; }
+.bb-s { color: #cbd5e1; }
+.bb-c { color: #d97757; }
+
+.bb-char-row {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;
+}
+.bb-char-pill {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 11px; border-radius: 8px;
+  border: 1px solid var(--border); background: #0c101a;
+  cursor: pointer; transition: border-color 0.12s, background 0.12s;
+}
+.bb-char-pill:hover { border-color: #4b5d88; background: var(--surface-hover); }
+.bb-char-pill.active {
+  border-color: var(--gold); background: rgba(245, 196, 81, 0.12);
+}
+.bb-char-name { font-size: 12.2px; font-weight: 800; }
+.bb-char-meta { font-size: 10.8px; color: var(--muted); }
+
+.bb-controls-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.bb-search-input {
+  flex: 1; min-width: 240px;
+  padding: 6px 10px; border-radius: 7px;
+  border: 1px solid var(--border); background: #0a0d15; color: var(--text);
+  font-size: 12.2px; outline: none;
+}
+.bb-search-input:focus { border-color: var(--accent); }
+.bb-layout-toggles { display: flex; gap: 4px; align-items: center; margin-left: auto; }
+
+.bb-cross-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-top: 9px; padding: 7px 10px; border-radius: 8px;
+  background: rgba(56, 189, 248, 0.06); border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.bb-match-chip {
+  font-size: 11.4px; padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: #0b0f19; color: var(--text);
+  cursor: pointer;
+}
+.bb-match-chip:hover, .bb-match-chip.active {
+  border-color: var(--gold); background: rgba(245, 196, 81, 0.14);
+}
+
+/* Side-by-side Inventory & Bank Panes */
+.bb-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.bb-pane-card { margin-bottom: 0; }
+
+.bb-bag-strip {
+  display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px;
+}
+.bb-bag-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 7px; border-radius: 6px;
+  background: #0a0d15; border: 1px solid var(--border);
+  font-size: 11px; color: var(--muted);
+}
+.bb-bag-pill img { width: 16px; height: 16px; border-radius: 3px; }
+.bb-bag-pill strong { color: var(--text); }
+
+.bb-sub-block { margin-bottom: 10px; }
+.bb-sub-block:last-child { margin-bottom: 0; }
+.bb-sub-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 11.4px; font-weight: 700; color: #cbd5e1;
+  margin-bottom: 5px; padding-bottom: 3px;
+  border-bottom: 1px solid rgba(42, 51, 77, 0.55);
+}
+.bb-sub-cnt { font-size: 10.8px; color: var(--muted); font-weight: 600; }
+
+/* Authentic Bagnon 10-Column WoW Slot Grid */
+.bb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 42px));
+  gap: 4px;
+}
+
+.bb-slot {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 6px;
+  background: #090c14;
+  border: 2px solid #232b42;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-decoration: none;
+  transition: transform 0.1s ease, opacity 0.12s ease, box-shadow 0.12s ease;
+}
+.bb-slot.empty {
+  background: rgba(10, 13, 22, 0.55);
+  border-color: rgba(42, 51, 77, 0.45);
+}
+.bb-slot.filled:hover {
+  transform: scale(1.08);
+  z-index: 4;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.55);
+}
+
+/* WoW Item Quality Borders */
+.bb-slot.q0 { border-color: #6b7280; }
+.bb-slot.q1 { border-color: #cbd5e1; }
+.bb-slot.q2 { border-color: #22c55e; }
+.bb-slot.q3 { border-color: #3b82f6; }
+.bb-slot.q4 { border-color: #a855f7; }
+.bb-slot.q5 { border-color: #f97316; }
+.bb-slot.q-unknown { border-color: #475569; }
+
+.bb-slot.dimmed { opacity: 0.18; filter: grayscale(0.8); }
+.bb-slot.match {
+  box-shadow: 0 0 0 2px rgba(245, 196, 81, 0.9), 0 0 10px rgba(245, 196, 81, 0.55);
+  z-index: 2;
+}
+
+.bb-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.bb-icon-fallback {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.bb-stack {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 11px;
+  font-weight: 900;
+  color: #fff;
+  text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.bb-ench-pip {
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  font-size: 9px;
+  font-weight: 900;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(16, 185, 129, 0.9);
+  color: #04130d;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.bb-bis-pip {
+  position: absolute;
+  right: 1px;
+  top: 0;
+  font-size: 10px;
+  color: #f5c451;
+  text-shadow: 0 0 3px #000, 0 0 4px #000;
+  line-height: 1.1;
+  pointer-events: none;
+}
+
+.bb-empty-mini {
+  padding: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}

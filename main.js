@@ -17,7 +17,7 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.21.2";
+const APP_VERSION = "1.22.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -140,6 +140,7 @@ const ALLOW_HOST_SUBSTRINGS = [
   "mythicsim.com",
   "foreverchanges.pro",
   "sixtyupgrades.com",
+  "sixtysim.com",
   "foreverarmoury.com",
   "foreverstatus.com",
   "blizzard.com",
@@ -1698,8 +1699,9 @@ function detectBisProvider(urlStr, explicitProvider) {
   if (u.includes("wowtbc.gg")) return "wowtbc";
   if (u.includes("mythicsim.com")) return "mythicsim";
   if (u.includes("zockify.com")) return "zockify";
+  if (u.includes("sixtysim.com")) return "sixtysim";
   if (u.includes("mobalytics.gg")) return "mobalytics";
-  if (explicitProvider && ["gsheet", "wowforeverbislist", "classicwowforever", "wowhead", "icyveins", "wowtbc", "mythicsim", "zockify", "mobalytics", "generic"].includes(explicitProvider)) {
+  if (explicitProvider && ["gsheet", "wowforeverbislist", "classicwowforever", "wowhead", "icyveins", "wowtbc", "mythicsim", "zockify", "mobalytics", "sixtysim", "generic"].includes(explicitProvider)) {
     return explicitProvider;
   }
   return "generic";
@@ -2025,6 +2027,7 @@ async function fetchGoogleSheetBis(url, phase, opts = {}) {
       contentHash,
       remoteStamp: `${new Date().toISOString().slice(0, 10)}|${contentHash}`,
       fetchedAt: Date.now(),
+      diagNote: (extracted && extracted.diagNote) || "",
       slots
     };
   } catch (_) {
@@ -2144,6 +2147,19 @@ async function fetchBisSourceData(opts = {}) {
             const rr = clickMatching(/^(raid(\\s+bis)?|tier\\s*1(\\s+bis)?|phase\\s*1(\\s+bis)?|endgame(\\s+bis)?|t1|overall\\s+bis)$/i);
             if (rr) clicked.push(rr);
           }
+        }
+        // Expand any collapsed Wowhead [toggler] / accordion sections so lazy alt tables hydrate!
+        if (prefs.provider === 'wowhead') {
+          const togglers = [...document.querySelectorAll('.toggler, a[data-toggle], .guide-toggler, details:not([open]) > summary, [data-markup-toggler]')];
+          let expanded = 0;
+          for (const tg of togglers) {
+            if (expanded >= 35) break;
+            if (tg.offsetParent === null) continue;
+            const cls = String(tg.className || '');
+            if (/\bopen\b|\bactive\b/i.test(cls)) continue;
+            try { tg.click(); expanded++; } catch (_) {}
+          }
+          if (expanded > 0) clicked.push('togglers:' + expanded);
         }
         return clicked;
       })()`);
@@ -2525,14 +2541,86 @@ async function fetchBisSourceData(opts = {}) {
       }
 
       // -----------------------------------------------------------------------
-      // PARSER 2: Wowhead (Strict Pre-Raid vs Raid phase isolation + full #2-#8 alts!)
+      // PARSER 2: Wowhead (textContent-safe across hidden tabs & togglers + WH.Gatherer!)
       // -----------------------------------------------------------------------
       if (rawSlots.length < 5 && prefs.provider === 'wowhead') {
         const sMap = new Map();
         const sOrder = [];
         const targetIsPre = prefs.phase === 'preraid';
 
-        const headings = [...root.querySelectorAll('h2, h3, h4')];
+        // textContent works even inside display:none tabs & collapsed [toggler] accordions!
+        function whTxt(el) {
+          if (!el) return '';
+          return String(el.textContent || el.innerText || '').replace(/\\s+/g, ' ').trim();
+        }
+
+        // Pull Wowhead's hydrated item name dictionary (WH.Gatherer / g_items) for unhydrated links
+        function whItemNameFromGlobal(id) {
+          if (!id) return '';
+          try {
+            const g1 = window.WH && window.WH.Gatherer && window.WH.Gatherer.data && window.WH.Gatherer.data[3] && window.WH.Gatherer.data[3][id];
+            if (g1 && (g1.name_enus || g1.name)) return String(g1.name_enus || g1.name).replace(/^\\d/, '').trim();
+            const g2 = window.g_items && window.g_items[id];
+            if (g2 && (g2.name_enus || g2.name)) return String(g2.name_enus || g2.name).replace(/^\\d/, '').trim();
+          } catch (_) {}
+          return '';
+        }
+
+        function whAnchorName(a) {
+          if (!a) return '';
+          const t = cleanItemName(whTxt(a));
+          if (t && !isBadCandidateName(t)) return t;
+          const id = parseItemId(a);
+          const g = id ? cleanItemName(whItemNameFromGlobal(id)) : '';
+          if (g && !isBadCandidateName(g)) return g;
+          // Fallback: derive readable name from slug /forever/item=280918/halo-of-conviction
+          const href = a.getAttribute('href') || '';
+          const sm = href.match(/item=\\d+\\/([a-z0-9-]{3,65})/i);
+          if (sm) {
+            return sm[1].split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join(' ');
+          }
+          return '';
+        }
+
+        function whIsMatOrToken(a) {
+          if (!a) return false;
+          const nm = whAnchorName(a);
+          if (!nm || MAT_OR_TOKEN_RE.test(nm)) return true;
+          const nextTxt = (a.nextSibling && a.nextSibling.nodeType === 3) ? String(a.nextSibling.textContent || '') : '';
+          const prevTxt = (a.previousSibling && a.previousSibling.nodeType === 3) ? String(a.previousSibling.textContent || '') : '';
+          if (/^\\s*(?:x\\s*\\d+|\\(\\s*\\d+\\s*\\))/i.test(nextTxt)) return true;
+          if (/(?:\\d+\\s*x)\\s*$/i.test(prevTxt)) return true;
+          return false;
+        }
+
+        function whDetectItemCol(tbl, defaultIdx = 1) {
+          const hdr = tbl && tbl.querySelector('thead tr, tr');
+          if (!hdr) return defaultIdx;
+          const cells = [...hdr.querySelectorAll('th, td')].map(c => whTxt(c).toLowerCase());
+          const idx = cells.findIndex(t => /^(item|gear|best|bis|name|upgrade|alternative|option|piece|helm|neck|shoulder|cloak|chest|wrist|glove|belt|leg|boot|ring|trinket|weapon|wand)s?$/.test(t) || /\\bitem\\b/.test(t));
+          return idx >= 0 ? idx : defaultIdx;
+        }
+
+        function whCellItemAnchors(cell) {
+          if (!cell) return [];
+          return [...cell.querySelectorAll('a')].filter(a => isItemLink(a) && !whIsMatOrToken(a));
+        }
+
+        function whIsEnchantTbl(tbl) {
+          const firstRow = tbl.querySelector('thead tr, tr');
+          const hTxt = firstRow ? whTxt(firstRow).toLowerCase() : '';
+          if (/\\benchant(ment)?\\b/.test(hTxt) && !/\\bitem\\b|\\bgear\\b|\\bbis\\b/.test(hTxt)) return true;
+          const dataRows = [...tbl.querySelectorAll('tbody tr, tr')].slice(1, 10);
+          if (dataRows.length >= 3) {
+            let enchHits = 0;
+            for (const tr of dataRows) {
+              const tds = [...tr.querySelectorAll('td')];
+              if (tds.length >= 2 && ENCHANT_TXT_RE.test(whTxt(tds[1]))) enchHits++;
+            }
+            if (enchHits >= Math.ceil(dataRows.length * 0.55)) return true;
+          }
+          return false;
+        }
 
         function headingPhaseOf(txt) {
           const low = String(txt || '').toLowerCase();
@@ -2543,16 +2631,16 @@ async function fetchBisSourceData(opts = {}) {
 
         function extractWowheadSlotFromLabel(rawTxt) {
           const full = String(rawTxt || '').replace(/\\s+/g, ' ').trim();
-          if (!full || full.length > 90) return '';
+          if (!full || full.length > 95) return '';
           if (/enchant|consumable|gem|profession|talent|stat\\s+priority|set\\s+bonus|tier\\s+set|overview|introduction|changelog|faq/i.test(full)) return '';
           const direct = full.split(/\\(|\\n/)[0].trim();
           if (SLOT_HDR_RE.test(direct)) return direct;
 
           let s = full
             .replace(/\\([^)]*\\)/g, ' ')
-            .replace(/\\b(?:for|in|from|on)\\s+.*$/i, '')
+            .replace(/\\b(?:for|in|from|on|alternatives?|options?)\\b.*$/i, '')
             .split(/\\s+[—–\\-:|]\\s+|\\//)[0]
-            .replace(/^(?:best|top|recommended|bis|phase\\s*\\d+|tier\\s*\\d+|t\\d+|pre[-\\s]?raid|pre[-\\s]?bis|wow:?\\s*forever|holy|shadow|discipline|disc|arms|fury|protection|prot|combat|assassination|subtlety|frost|fire|arcane|restoration|resto|balance|feral|elemental|enhancement|retribution|affliction|demonology|destruction|marksmanship|beast\\s+mastery|survival|priest|warrior|rogue|mage|warlock|hunter|paladin|shaman|druid|healer|tank|dps|caster|melee)\\s+/ig, '')
+            .replace(/^(?:show|view|see|click\\s+to\\s+expand|best|top|recommended|bis|phase\\s*\\d+|tier\\s*\\d+|t\\d+|pre[-\\s]?raid|pre[-\\s]?bis|wow:?\\s*forever|holy|shadow|discipline|disc|arms|fury|protection|prot|combat|assassination|subtlety|frost|fire|arcane|restoration|resto|balance|feral|elemental|enhancement|retribution|affliction|demonology|destruction|marksmanship|beast\\s+mastery|survival|priest|warrior|rogue|mage|warlock|hunter|paladin|shaman|druid|healer|tank|dps|caster|melee)\\s+/ig, '')
             .replace(/^(?:best|top|recommended|bis|phase\\s*\\d+|tier\\s*\\d+|t\\d+|pre[-\\s]?raid|pre[-\\s]?bis|holy|shadow|discipline|disc|arms|fury|protection|prot|combat|assassination|subtlety|frost|fire|arcane|restoration|resto|balance|feral|elemental|enhancement|retribution|priest|warrior|rogue|mage|warlock|hunter|paladin|shaman|druid)\\s+/ig, '')
             .replace(/\\s+(?:slot|gear|bis|options?|alternatives?|items?|upgrades?|list|guide|drops?|pieces?)$/ig, '')
             .replace(/\\s+/g, ' ')
@@ -2582,59 +2670,84 @@ async function fetchBisSourceData(opts = {}) {
         }
 
         function extractPerSlotTableRows(tbl, slotLabel) {
-          if (!tbl || isEnchantTable(tbl)) return;
+          if (!tbl || whIsEnchantTbl(tbl)) return;
           const rows = [...tbl.querySelectorAll('tbody tr, tr')];
           if (!rows.length) return;
-          const detectedCol = detectTableItemColIdx(tbl, -1);
+          const detectedCol = whDetectItemCol(tbl, -1);
           for (const tr of rows) {
             const cells = [...tr.querySelectorAll('th, td')];
-            if (cells.length < 1) continue;
-            // Skip pure header rows (all TH and no item links)
+            if (!cells.length) continue;
             if (cells.every(c => c.tagName === 'TH') && !tr.querySelector('a[href*="item="], a[data-wowhead*="item="]')) continue;
-            // Pick best column: explicit Item header col, else first cell that actually holds a non-mat item link!
             let itemCol = detectedCol;
-            if (itemCol < 0 || itemCol >= cells.length || !getRowItemAnchors(tr, cells, itemCol).length) {
-              itemCol = cells.findIndex(c => [...c.querySelectorAll('a')].some(a => isItemLink(a) && !isMatOrTokenAnchor(a)));
+            if (itemCol < 0 || itemCol >= cells.length || !whCellItemAnchors(cells[itemCol]).length) {
+              itemCol = cells.findIndex(c => whCellItemAnchors(c).length > 0);
             }
             if (itemCol < 0) continue;
-            const rowAnchors = [...cells[itemCol].querySelectorAll('a')].filter(a => isItemLink(a) && !isMatOrTokenAnchor(a));
-            if (!rowAnchors.length) continue;
-            // Source cell: first non-rank cell after itemCol (or right-most cell that isn't itemCol)
+            const rowAnchors = whCellItemAnchors(cells[itemCol]);
             let src = '';
             for (let ci = itemCol + 1; ci < cells.length; ci++) {
-              const t = (cells[ci].innerText || '').replace(/\\s+/g, ' ').trim();
-              if (t && t.length >= 2 && !/^\\d+$/.test(t)) { src = t; break; }
+              const t = whTxt(cells[ci]);
+              if (t && t.length >= 2 && !/^\\d+$/.test(t) && !/^(bis|alt|option|tier|rank)\\s*\\d*$/i.test(t)) { src = t; break; }
             }
             for (const a of rowAnchors.slice(0, 2)) {
-              const nm = cleanItemName(a.innerText || '');
-              addSlotCandidate(sMap, sOrder, slotLabel, { name: nm, id: parseItemId(a), source: src.toLowerCase() === nm.toLowerCase() ? '' : src });
+              const nm = whAnchorName(a);
+              if (nm) addSlotCandidate(sMap, sOrder, slotLabel, { name: nm, id: parseItemId(a), source: src.toLowerCase() === nm.toLowerCase() ? '' : src });
             }
           }
         }
 
-        // 2A. Collect summary overview table strictly matching requested phase
+        function extractPerSlotContainer(containerEl, slotLabel) {
+          if (!containerEl) return;
+          const tbls = containerEl.tagName === 'TABLE' ? [containerEl] : [...containerEl.querySelectorAll('table')];
+          if (tbls.length > 0) {
+            tbls.forEach(tbl => extractPerSlotTableRows(tbl, slotLabel));
+          } else {
+            const lis = [...(containerEl.matches && containerEl.matches('li') ? [containerEl] : []), ...containerEl.querySelectorAll('li')];
+            if (lis.length > 0) {
+              for (const li of lis) {
+                const a = [...li.querySelectorAll('a')].find(x => isItemLink(x) && !whIsMatOrToken(x));
+                if (!a) continue;
+                const nm = whAnchorName(a);
+                const src = whTxt(li).replace(nm, '').replace(/^[\\s\\-—·|:]+/, '').trim();
+                if (nm) addSlotCandidate(sMap, sOrder, slotLabel, { name: nm, id: parseItemId(a), source: src.toLowerCase() === nm.toLowerCase() ? '' : src });
+              }
+            } else {
+              // Paragraph / inline card list inside a collapsed toggler
+              const links = [...containerEl.querySelectorAll('a')].filter(x => isItemLink(x) && !whIsMatOrToken(x));
+              for (const a of links.slice(0, 8)) {
+                const nm = whAnchorName(a);
+                if (nm) addSlotCandidate(sMap, sOrder, slotLabel, { name: nm, id: parseItemId(a), source: '' });
+              }
+            }
+          }
+        }
+
+        const headings = [...root.querySelectorAll('h2, h3, h4')];
+
+        // 2A. Summary overview table matching requested phase (using textContent!)
         for (const h of headings) {
-          const hPhase = headingPhaseOf(h.innerText || '');
+          const hPhase = headingPhaseOf(whTxt(h));
           if (!hPhase || (targetIsPre && hPhase !== 'preraid') || (!targetIsPre && hPhase !== 'raid')) continue;
           let cur = h.nextElementSibling || (h.parentElement && h.parentElement.nextElementSibling);
           for (let step = 0; step < 14 && cur; step++) {
             if (/^H2$/i.test(cur.tagName)) break;
             const tbls = cur.tagName === 'TABLE' ? [cur] : [...cur.querySelectorAll('table')];
             for (const tbl of tbls) {
-              if (isEnchantTable(tbl)) continue;
-              const itemCol = detectTableItemColIdx(tbl, 1);
+              if (whIsEnchantTbl(tbl)) continue;
+              const itemCol = whDetectItemCol(tbl, 1);
               for (const tr of tbl.querySelectorAll('tr')) {
                 const cells = [...tr.querySelectorAll('th, td')];
                 if (cells.length < 2) continue;
-                const c0 = (cells[0].innerText || '').replace(/\\s+/g, ' ').trim();
+                const c0 = whTxt(cells[0]);
                 const c0Head = c0.split(/\\(|\\n/)[0].trim();
                 if (!SLOT_HDR_RE.test(c0Head)) continue;
                 const enchM = c0.match(/\\(([^)]{2,45})\\)/);
                 const ench = enchM ? enchM[1].trim() : '';
-                const anchors = getRowItemAnchors(tr, cells, itemCol);
-                const src = cells.length >= 3 ? (cells[2].innerText || '').replace(/\\s+/g, ' ').trim() : '';
+                const anchors = whCellItemAnchors(cells[itemCol] || cells[1]);
+                const src = cells.length >= 3 ? whTxt(cells[2]) : '';
                 for (const a of anchors) {
-                  addSlotCandidate(sMap, sOrder, c0Head, { name: a.innerText || '', id: parseItemId(a), source: src }, ench);
+                  const nm = whAnchorName(a);
+                  if (nm) addSlotCandidate(sMap, sOrder, c0Head, { name: nm, id: parseItemId(a), source: src }, ench);
                 }
               }
             }
@@ -2642,12 +2755,8 @@ async function fetchBisSourceData(opts = {}) {
           }
         }
 
-        // 2B-tabs. Scan Wowhead [tabs] widgets where tab labels are per-slot breakdowns (even hidden tabs!)
-        for (const tabList of root.querySelectorAll('ul.tabs, [role="tablist"], .markup-tabs-header')) {
-          const prevH = getPrecedingHeadingText(tabList);
-          const hp = headingPhaseOf(prevH);
-          if (targetIsPre && hp === 'raid') continue;
-          if (!targetIsPre && hp === 'preraid') continue;
+        // 2B-tabs. Scan Wowhead [tabs] widgets (even hidden display:none panels via textContent!)
+        for (const tabList of root.querySelectorAll('ul.tabs, [role="tablist"], .markup-tabs-header, .tabs')) {
           const tabBtns = [...tabList.querySelectorAll('li, a, button, [role="tab"]')].filter(el => el.tagName !== 'LI' || !el.querySelector('a, button'));
           const tabItems = tabBtns.length ? tabBtns : [...tabList.children];
           const container = tabList.parentElement;
@@ -2657,37 +2766,34 @@ async function fetchBisSourceData(opts = {}) {
           if (!panelsWrap) continue;
           const panels = panelsWrap.matches('[role="tabpanel"]') ? [...container.querySelectorAll('[role="tabpanel"]')] : [...panelsWrap.children];
           tabItems.forEach((btn, idx) => {
-            const slotLbl = extractWowheadSlotFromLabel(btn.innerText || btn.textContent || '');
+            const slotLbl = extractWowheadSlotFromLabel(whTxt(btn));
             if (!slotLbl) return;
             const panel = panels[idx];
-            if (!panel) return;
-            const tbls = [...panel.querySelectorAll('table')];
-            if (tbls.length > 0) {
-              tbls.forEach(tbl => extractPerSlotTableRows(tbl, slotLbl));
-            } else {
-              for (const li of panel.querySelectorAll('li')) {
-                const a = [...li.querySelectorAll('a')].find(x => isItemLink(x) && !isMatOrTokenAnchor(x));
-                if (!a) continue;
-                const nm = cleanItemName(a.innerText || '');
-                const src = (li.innerText || '').replace(/\\s+/g, ' ').replace(nm, '').replace(/^[\\s\\-—·|:]+/, '').trim();
-                addSlotCandidate(sMap, sOrder, slotLbl, { name: nm, id: parseItemId(a), source: src.toLowerCase() === nm.toLowerCase() ? '' : src });
-              }
-            }
+            if (panel) extractPerSlotContainer(panel, slotLbl);
           });
         }
 
-        // 2B. Merge per-slot headings & alternative tables/lists (strictly skipping opposite phase!)
-        let inOtherPhase = false;
+        // 2B-togglers. Scan Wowhead [toggler] accordions (<a class="toggler">Head...</a> -> target div!)
+        const togglerTriggers = [...root.querySelectorAll('a.toggler, .guide-toggler, [data-toggle], [data-markup-toggler], details > summary')];
+        for (const tg of togglerTriggers) {
+          const slotLbl = extractWowheadSlotFromLabel(whTxt(tg));
+          if (!slotLbl) continue;
+          const targetId = tg.getAttribute('data-toggle') || tg.getAttribute('data-markup-toggler') || '';
+          let panel = targetId ? document.getElementById(targetId) : null;
+          if (!panel) panel = tg.nextElementSibling;
+          if (!panel && tg.parentElement) panel = tg.parentElement.nextElementSibling;
+          if (panel) extractPerSlotContainer(panel, slotLbl);
+        }
+
+        // 2B-headings. Scan ALL per-slot headings (h2/h3/h4) without letting an earlier Pre-Raid H2 silence H3 slot ladders!
+        let inNonGearSection = false;
         for (const h of headings) {
-          const htRaw = (h.innerText || '').replace(/\\s+/g, ' ').trim();
+          const htRaw = whTxt(h);
           const htLow = htRaw.toLowerCase();
           if (/^H2$/i.test(h.tagName)) {
-            const hp = headingPhaseOf(htRaw);
-            if (/enchant|consumable|gem|profession|talent/.test(htLow)) inOtherPhase = true;
-            else if (hp && ((targetIsPre && hp === 'raid') || (!targetIsPre && hp === 'preraid'))) inOtherPhase = true;
-            else inOtherPhase = false;
+            inNonGearSection = /enchant|consumable|gem|profession|talent|stat\\s+priority|set\\s+bonus|macro|addon/.test(htLow);
           }
-          if (inOtherPhase) continue;
+          if (inNonGearSection) continue;
 
           const slotMatch = extractWowheadSlotFromLabel(htRaw);
           if (!slotMatch) continue;
@@ -2696,50 +2802,45 @@ async function fetchBisSourceData(opts = {}) {
           if (!cur && h.parentElement && h.parentElement !== root && /^DIV|HEADER|SECTION$/i.test(h.parentElement.tagName)) {
             cur = h.parentElement.nextElementSibling;
           }
-          for (let k = 0; k < 14 && cur; k++) {
-            if (/^H[1-3]$/.test(cur.tagName)) break;
+          for (let k = 0; k < 16 && cur; k++) {
+            if (/^H[1-4]$/.test(cur.tagName)) break;
             if (cur.querySelector && cur.querySelector('h2, h3') && k > 0) break;
-            const tbls = cur.tagName === 'TABLE' ? [cur] : [...cur.querySelectorAll('table')];
-            if (tbls.length > 0) {
-              for (const tbl of tbls) extractPerSlotTableRows(tbl, slotMatch);
-            } else {
-              const lis = [...(cur.matches && cur.matches('li') ? [cur] : []), ...cur.querySelectorAll('li')];
-              for (const li of lis) {
-                const a = [...li.querySelectorAll('a')].find(x => isItemLink(x) && !isMatOrTokenAnchor(x));
-                if (!a) continue;
-                const nm = cleanItemName(a.innerText || '');
-                const src = (li.innerText || '').replace(/\\s+/g, ' ').replace(nm, '').replace(/^[\\s\\-—·|:]+/, '').trim();
-                addSlotCandidate(sMap, sOrder, slotMatch, { name: nm, id: parseItemId(a), source: src.toLowerCase() === nm.toLowerCase() ? '' : src });
-              }
-            }
+            extractPerSlotContainer(cur, slotMatch);
             cur = cur.nextElementSibling;
           }
         }
 
-        // 2C. Phase-aware table sweep (ONLY scans visible tables whose preceding heading matches phase or is neutral!)
+        // 2C. Phase-aware overview table sweep (catches multi-phase summary tables!)
         for (const tbl of root.querySelectorAll('table')) {
-          if (isEnchantTable(tbl) || tbl.offsetParent === null) continue;
+          if (whIsEnchantTbl(tbl)) continue;
           const prevH = getPrecedingHeadingText(tbl);
           const hp = headingPhaseOf(prevH);
           if (targetIsPre && hp === 'raid') continue;
-          if (!targetIsPre && hp === 'preraid') continue;
           const rows = [...tbl.querySelectorAll('tr')];
           if (rows.length < 3) continue;
-          const itemCol = detectTableItemColIdx(tbl, 1);
+          const itemCol = whDetectItemCol(tbl, 1);
           for (const tr of rows) {
             const tds = [...tr.querySelectorAll('th, td')];
             if (tds.length < 2) continue;
-            const c0Head = (tds[0].innerText || '').replace(/\\s+/g, ' ').trim().split(/\\(|\\n/)[0].trim();
+            const c0Head = whTxt(tds[0]).split(/\\(|\\n/)[0].trim();
             if (!SLOT_HDR_RE.test(c0Head)) continue;
-            const anchors = getRowItemAnchors(tr, tds, itemCol);
-            const src = tds.length >= 3 ? (tds[2].innerText || '').replace(/\\s+/g, ' ').trim() : '';
+            const anchors = whCellItemAnchors(tds[itemCol] || tds[1]);
+            const src = tds.length >= 3 ? whTxt(tds[2]) : '';
             for (const a of anchors) {
-              addSlotCandidate(sMap, sOrder, c0Head, { name: a.innerText || '', id: parseItemId(a), source: src });
+              const nm = whAnchorName(a);
+              if (nm) addSlotCandidate(sMap, sOrder, c0Head, { name: nm, id: parseItemId(a), source: src });
             }
           }
         }
 
         for (const h of sOrder) rawSlots.push({ slotLabel: h.slotLabel, enchant: h.enchant, candidates: h.candidates });
+
+        // Compact DOM diagnostic if Wowhead only yielded sparse alternatives
+        const totalAlts = rawSlots.reduce((acc, s) => acc + Math.max(0, (s.candidates || []).length - 1), 0);
+        if (totalAlts < 6) {
+          const hSample = headings.map(h => whTxt(h)).filter(t => t && t.length <= 50).slice(0, 10).join(' | ');
+          window.__whDiagNote = 'Wowhead DOM: ' + root.querySelectorAll('table').length + ' tables, ' + togglerTriggers.length + ' togglers, ' + root.querySelectorAll('a[href*="item="]').length + ' item links (' + totalAlts + ' alts parsed). Headings: ' + hSample;
+        }
       }
 
       // -----------------------------------------------------------------------
@@ -2943,6 +3044,71 @@ async function fetchBisSourceData(opts = {}) {
       }
 
       // -----------------------------------------------------------------------
+      // PARSER 7B: SixtySim (Clean flat Phase 1 BiS + 6-9 ranked alts w/ HPS/DPS deltas!)
+      // -----------------------------------------------------------------------
+      if (rawSlots.length < 5 && prefs.provider === 'sixtysim') {
+        const sMap = new Map();
+        const sOrder = [];
+        const lines = fullText.split('\\n').map(l => l.replace(/[ \\t]+/g, ' ').trim()).filter(Boolean);
+        let curSlot = '';
+        let inPhase1 = false;
+        const SLOT_START_RE = /^(Head|Neck|Shoulder|Shoulders|Back|Chest|Wrist|Hands|Waist|Legs|Feet|Finger|Ring\\s*[12]?|Trinket\\s*[12]?|Main\\s*Hand|Off[-\\s]?Hand|Two[-\\s]?Hand|Weapon|Wand|Ranged)\\b\\s*(.*)$/i;
+
+        // First walk DOM lists/cards under Phase 1 gear section (gives exact item IDs & links!)
+        const allSections = [...root.querySelectorAll('section, article, div, ul, ol')];
+        for (const h of root.querySelectorAll('h1, h2, h3, h4')) {
+          const ht = (h.innerText || h.textContent || '').trim().toLowerCase();
+          const wantPre = prefs.phase === 'preraid';
+          if ((wantPre && /pre[-\\s]?raid/.test(ht)) || (!wantPre && /phase\\s*1\\s*gear|phase\\s*1\\s*bis|raid\\s*bis/.test(ht))) {
+            let cur = h.nextElementSibling;
+            for (let step = 0; step < 25 && cur; step++) {
+              if (/^H[1-2]$/.test(cur.tagName)) break;
+              for (const li of cur.querySelectorAll('li')) {
+                const liTxt = (li.textContent || '').replace(/\\s+/g, ' ').trim();
+                const sm = liTxt.match(SLOT_START_RE);
+                if (!sm) continue;
+                const slotLbl = sm[1].trim();
+                const anchors = [...li.querySelectorAll('a')].filter(a => !isMatOrTokenAnchor(a));
+                for (const a of anchors) {
+                  const nm = cleanItemName(a.textContent || '');
+                  if (isBadCandidateName(nm)) continue;
+                  // Look at surrounding text for -X.XX HPS/DPS delta & drop source
+                  const par = a.closest('div, p, tr, span') || a.parentElement;
+                  const pTxt = par ? (par.textContent || '').replace(/\\s+/g, ' ').trim() : liTxt;
+                  const dm = pTxt.match(/([−\\-+]\\d+(?:\\.\\d+)?\\s*(?:HPS|DPS|%))/i);
+                  let src = '';
+                  const smSrc = pTxt.match(/(?:drops\\s+from|sold\\s+by|crafted|quest\\s+reward:|tier\\s*1\\s*piece\\s+for|world\\s+drop|reissued\\s+Dungeon\\s+Set\\s+2)[^−\\-+\\n]{0,70}/i);
+                  if (smSrc) src = smSrc[0].trim();
+                  let ench = '';
+                  const em = pTxt.match(/(Enchant\\s+[A-Za-z -]+|Lesser Arcanum[A-Za-z ()]+|Arcanum of[A-Za-z ()]+|Mystic Rugged[A-Za-z ]+)/i);
+                  if (em) ench = em[1].trim();
+                  addSlotCandidate(sMap, sOrder, slotLbl, { name: nm, id: parseItemId(a), source: src, delta: dm ? dm[1] : '' }, ench);
+                }
+              }
+              cur = cur.nextElementSibling;
+            }
+          }
+        }
+        // Fallback text-line scanner if SixtySim renders items without <a> tags
+        if (sOrder.length < 5) {
+          for (let i = 0; i < lines.length; i++) {
+            const ln = lines[i];
+            if (/^phase\\s*1\\s*gear/i.test(ln)) { inPhase1 = true; continue; }
+            if (inPhase1 && /^pre[-\\s]?raid|^enchants|^consumables/i.test(ln) && sOrder.length >= 10) break;
+            if (!inPhase1) continue;
+            if (SLOT_HDR_RE.test(ln)) { curSlot = ln; continue; }
+            if (!curSlot) continue;
+            const dm = ln.match(/([−\\-+]\\d+(?:\\.\\d+)?\\s*(?:HPS|DPS))/i);
+            const nmCandidate = cleanItemName(ln.replace(/\\d{2,3}$/, '').split(/[−\\-+]/)[0]);
+            if (nmCandidate && !isBadCandidateName(nmCandidate) && !/^(drops|sold|crafted|tier|reissued|world|quest|enchant|\\d+\\s+more)/i.test(nmCandidate)) {
+              addSlotCandidate(sMap, sOrder, curSlot, { name: nmCandidate, id: linkIdByName.get(nmCandidate.toLowerCase()) || null, source: '', delta: dm ? dm[1] : '' });
+            }
+          }
+        }
+        for (const h of sOrder) rawSlots.push({ slotLabel: h.slotLabel, enchant: h.enchant, candidates: h.candidates });
+      }
+
+      // -----------------------------------------------------------------------
       // UNIVERSAL FALLBACK (All Classes, Any Site: Table + DOM TreeWalker!)
       // -----------------------------------------------------------------------
       if (rawSlots.length < 5) {
@@ -3004,6 +3170,7 @@ async function fetchBisSourceData(opts = {}) {
         remoteDate,
         engineHash,
         pageEnchants,
+        diagNote: window.__whDiagNote || '',
         rawSlots: rawSlots.slice(0, 40)
       };
       } catch (e) {
@@ -4017,6 +4184,8 @@ function findPatchRoot(dir) {
     fs.existsSync(path.join(d, "renderer", "gear-planner.css")) ||
     fs.existsSync(path.join(d, "renderer", "sim-hub.js")) ||
     fs.existsSync(path.join(d, "renderer", "sim-hub.css")) ||
+    fs.existsSync(path.join(d, "renderer", "bags-hub.js")) ||
+    fs.existsSync(path.join(d, "renderer", "bags-hub.css")) ||
     fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync.lua")) ||
     fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync.toc")) ||
     fs.existsSync(path.join(d, "addon", "WoWForeverHubSync", "WoWForeverHubSync_Ext.lua"));
@@ -5114,6 +5283,7 @@ ipcMain.handle("clipboard:write", (_e, text) => {
 let watchedWowDir = "";
 let wowPollTimer = null;
 let lastSyncMtimeMs = 0;
+let lastBagBrotherMtimeMs = 0;
 
 function detectDefaultWowForeverDir() {
   const candidates = [
@@ -5331,6 +5501,340 @@ function readWowSyncNow(wowDir) {
   }
 }
 
+// ==============================================================================
+// BagBrother.lua (Bagnon) Direct SavedVariables Reader (v1.22.0)
+// Parses BrotherBags cleanly across all realms/characters: Bags 0..5, Keyring -1,
+// Bank Tabs 6+, Mail, Equipment & Gold — pre-hydrated with item-cache.json icons!
+// ==============================================================================
+function findLatestBagBrotherLuaFile(wowDir) {
+  const acctRoot = path.join(wowDir, "WTF", "Account");
+  if (!fs.existsSync(acctRoot)) return null;
+  let newestFile = null;
+  let newestMtime = 0;
+  try {
+    const accounts = fs.readdirSync(acctRoot, { withFileTypes: true });
+    for (const ent of accounts) {
+      if (!ent.isDirectory() || ent.name.toLowerCase() === "savedvariables") continue;
+      const candidate = path.join(acctRoot, ent.name, "SavedVariables", "BagBrother.lua");
+      if (fs.existsSync(candidate)) {
+        const st = fs.statSync(candidate);
+        if (st.mtimeMs > newestMtime) {
+          newestMtime = st.mtimeMs;
+          newestFile = { path: candidate, mtimeMs: st.mtimeMs };
+        }
+      }
+    }
+  } catch (_) {}
+  return newestFile;
+}
+
+function parseLuaTableText(src) {
+  const s = String(src || "");
+  const n = s.length;
+  let i = 0;
+
+  function skipWs() {
+    while (i < n) {
+      const ch = s[i];
+      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+        i++;
+      } else if (ch === "-" && i + 1 < n && s[i + 1] === "-") {
+        i += 2;
+        while (i < n && s[i] !== "\n") i++;
+      } else {
+        break;
+      }
+    }
+  }
+
+  function parseString() {
+    const q = s[i++];
+    let out = "";
+    while (i < n) {
+      const ch = s[i++];
+      if (ch === "\\") {
+        if (i < n) {
+          const esc = s[i++];
+          if (esc === "n") out += "\n";
+          else if (esc === "r") out += "\r";
+          else if (esc === "t") out += "\t";
+          else out += esc;
+        }
+      } else if (ch === q) {
+        return out;
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+
+  function parseValue() {
+    skipWs();
+    if (i >= n) return null;
+    const ch = s[i];
+    if (ch === "{") return parseTable();
+    if (ch === '"' || ch === "'") return parseString();
+    const numM = s.slice(i, i + 32).match(/^-?\d+(?:\.\d+)?/);
+    if (numM) {
+      i += numM[0].length;
+      return numM[0].includes(".") ? parseFloat(numM[0]) : parseInt(numM[0], 10);
+    }
+    const idM = s.slice(i, i + 40).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+    if (idM) {
+      i += idM[0].length;
+      const w = idM[0];
+      if (w === "true") return true;
+      if (w === "false") return false;
+      if (w === "nil") return null;
+      return w;
+    }
+    i++;
+    return null;
+  }
+
+  function parseTable() {
+    if (s[i] !== "{") return null;
+    i++;
+    const obj = {};
+    let autoIdx = 1;
+    while (i < n) {
+      skipWs();
+      if (i >= n) break;
+      const ch = s[i];
+      if (ch === "}") { i++; return obj; }
+      if (ch === "," || ch === ";") { i++; continue; }
+      if (ch === "[") {
+        i++;
+        const key = parseValue();
+        skipWs();
+        if (i < n && s[i] === "]") i++;
+        skipWs();
+        if (i < n && s[i] === "=") i++;
+        const val = parseValue();
+        if (key !== null && key !== undefined && val !== null && val !== undefined) {
+          obj[String(key)] = val;
+        }
+      } else {
+        const keyEqM = s.slice(i, i + 64).match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+        if (keyEqM) {
+          i += keyEqM[0].length;
+          const val = parseValue();
+          if (val !== null && val !== undefined) obj[keyEqM[1]] = val;
+        } else {
+          const val = parseValue();
+          if (val !== null && val !== undefined) obj[String(autoIdx)] = val;
+          autoIdx++;
+        }
+      }
+    }
+    return obj;
+  }
+
+  const startIdx = s.indexOf("BrotherBags");
+  if (startIdx === -1) return null;
+  const eqIdx = s.indexOf("=", startIdx);
+  if (eqIdx === -1) return null;
+  i = eqIdx + 1;
+  return parseValue();
+}
+
+function parseBagBrotherItemToken(rawToken, slotNum, cacheItems, cacheEnchants) {
+  if (typeof rawToken !== "string" || !rawToken.trim()) return null;
+  const parts = rawToken.trim().split(";");
+  const itemPart = parts[0] || "";
+  const count = parts.length >= 2 ? (parseInt(parts[1], 10) || 1) : 1;
+  const fields = itemPart.split(":");
+  const itemId = parseInt(fields[0], 10);
+  if (!itemId || isNaN(itemId)) return null;
+  const enchRaw = fields.length >= 2 ? String(fields[1] || "").replace(/[^\d]/g, "") : "";
+  const enchId = (enchRaw && enchRaw !== "0") ? enchRaw : "";
+  const cached = cacheItems[String(itemId)] || null;
+  const enchText = enchId ? (KNOWN_ENCHANTS[enchId] || cacheEnchants[enchId] || "") : "";
+
+  return {
+    slot: Number(slotNum) || 0,
+    id: itemId,
+    count,
+    enchantId: enchId,
+    enchantText,
+    name: cached ? (cached.name || "") : "",
+    icon: cached ? (cached.icon || "") : "",
+    quality: cached && cached.quality != null ? cached.quality : null,
+    ilvl: cached ? (cached.ilvl || null) : null,
+    equipSlot: cached ? (cached.slot || "") : ""
+  };
+}
+
+function parseBagBrotherLuaFile(filePath) {
+  const raw = fs.readFileSync(filePath, "utf-8");
+  const root = parseLuaTableText(raw);
+  if (!root || typeof root !== "object") return null;
+
+  const cache = readItemCache();
+  const cacheItems = cache.items || {};
+  const cacheEnchants = cache.enchants || {};
+  const characters = [];
+
+  for (const [realm, realmChars] of Object.entries(root)) {
+    if (realm === "account" || !realmChars || typeof realmChars !== "object") continue;
+    for (const [charName, cdata] of Object.entries(realmChars)) {
+      if (!cdata || typeof cdata !== "object") continue;
+      if (!cdata.class && !cdata.level) continue; // skip guild bank stubs like "Ad Nauseam*"
+
+      const bags = [];
+      for (const bagId of [0, 1, 2, 3, 4, 5]) {
+        const b = cdata[String(bagId)];
+        if (!b || typeof b !== "object") continue;
+        const size = Number(b.size) || 0;
+        if (size <= 0) continue;
+        const rawItems = (b.items && typeof b.items === "object") ? b.items : {};
+        const items = [];
+        for (const [slotStr, tok] of Object.entries(rawItems)) {
+          const slotNum = parseInt(slotStr, 10);
+          if (!slotNum || isNaN(slotNum)) continue;
+          const parsed = parseBagBrotherItemToken(tok, slotNum, cacheItems, cacheEnchants);
+          if (parsed) items.push(parsed);
+        }
+        items.sort((a, b2) => a.slot - b2.slot);
+        const linkId = b.link ? parseInt(String(b.link).split(":")[0], 10) || null : null;
+        const bagMeta = linkId ? cacheItems[String(linkId)] : null;
+        bags.push({
+          bagId,
+          name: bagId === 0 ? "Backpack" : (bagMeta && bagMeta.name ? bagMeta.name : `Bag ${bagId}`),
+          size,
+          linkId,
+          icon: bagMeta ? (bagMeta.icon || "") : "",
+          items
+        });
+      }
+
+      // Keyring (-1)
+      let keyring = null;
+      const kr = cdata["-1"];
+      if (kr && typeof kr === "object" && kr.items && typeof kr.items === "object") {
+        const krItems = [];
+        for (const [slotStr, tok] of Object.entries(kr.items)) {
+          const parsed = parseBagBrotherItemToken(tok, parseInt(slotStr, 10) || 0, cacheItems, cacheEnchants);
+          if (parsed) krItems.push(parsed);
+        }
+        krItems.sort((a, b2) => a.slot - b2.slot);
+        if (krItems.length > 0) {
+          keyring = { bagId: -1, name: "Keyring", size: Number(kr.size) || krItems.length, items: krItems };
+        }
+      }
+
+      // Bank Tabs (bagId >= 6 or bankType != null)
+      const bankTabs = [];
+      const numericKeys = Object.keys(cdata)
+        .map(k => parseInt(k, 10))
+        .filter(k => !isNaN(k) && k >= 6)
+        .sort((a, b2) => a - b2);
+      for (const tabId of numericKeys) {
+        const tb = cdata[String(tabId)];
+        if (!tb || typeof tb !== "object") continue;
+        const size = Number(tb.size) || 0;
+        if (size <= 0) continue;
+        const rawItems = (tb.items && typeof tb.items === "object") ? tb.items : {};
+        const items = [];
+        for (const [slotStr, tok] of Object.entries(rawItems)) {
+          const slotNum = parseInt(slotStr, 10);
+          if (!slotNum || isNaN(slotNum)) continue;
+          const parsed = parseBagBrotherItemToken(tok, slotNum, cacheItems, cacheEnchants);
+          if (parsed) items.push(parsed);
+        }
+        items.sort((a, b2) => a.slot - b2.slot);
+        const linkId = tb.link ? parseInt(String(tb.link).split(":")[0], 10) || null : null;
+        const tabMeta = linkId ? cacheItems[String(linkId)] : null;
+        bankTabs.push({
+          bagId: tabId,
+          name: String(tb.name || `Tab ${tabId - 5}`),
+          size,
+          linkId,
+          icon: tabMeta ? (tabMeta.icon || "") : "",
+          items
+        });
+      }
+
+      // Mail
+      const mail = [];
+      if (cdata.mail && typeof cdata.mail === "object") {
+        for (const [slotStr, tok] of Object.entries(cdata.mail)) {
+          const parsed = parseBagBrotherItemToken(tok, parseInt(slotStr, 10) || 0, cacheItems, cacheEnchants);
+          if (parsed) mail.push(parsed);
+        }
+        mail.sort((a, b2) => a.slot - b2.slot);
+      }
+
+      // Equipped summary
+      const equip = [];
+      if (cdata.equip && typeof cdata.equip === "object") {
+        for (const [slotStr, tok] of Object.entries(cdata.equip)) {
+          const parsed = parseBagBrotherItemToken(tok, parseInt(slotStr, 10) || 0, cacheItems, cacheEnchants);
+          if (parsed) equip.push(parsed);
+        }
+        equip.sort((a, b2) => a.slot - b2.slot);
+      }
+
+      const guildName = (cdata.guild && typeof cdata.guild === "object" && typeof cdata.guild["1"] === "string")
+        ? cdata.guild["1"]
+        : "";
+
+      characters.push({
+        key: `${realm}-${charName}`,
+        realm,
+        name: charName,
+        className: String(cdata.class || ""),
+        race: String(cdata.race || ""),
+        level: Number(cdata.level) || 1,
+        faction: cdata.faction === false ? "Horde" : "Alliance",
+        money: Number(cdata.money) || 0,
+        guild: guildName,
+        bags,
+        keyring,
+        bankTabs,
+        mail,
+        equip
+      });
+    }
+  }
+
+  characters.sort((a, b) => (b.level - a.level) || (b.money - a.money) || a.name.localeCompare(b.name));
+  return { characters };
+}
+
+function readBagBrotherNow(wowDir) {
+  const dir = normalizeWowForeverDir(wowDir || watchedWowDir || detectDefaultWowForeverDir());
+  if (!dir || !fs.existsSync(dir)) {
+    return { ok: false, error: "WoW _forever_ folder not set yet. Click '🧩 Addon' in the top bar to link it." };
+  }
+  const found = findLatestBagBrotherLuaFile(dir);
+  if (!found) {
+    return {
+      ok: false,
+      wowDir: dir,
+      notFound: true,
+      error: "BagBrother.lua not found in WTF\\Account\\<ACCOUNT>\\SavedVariables\\. Make sure Bagnon / BagBrother is installed and you have logged out or /reloaded once."
+    };
+  }
+  try {
+    const parsed = parseBagBrotherLuaFile(found.path);
+    if (!parsed || !Array.isArray(parsed.characters)) {
+      return { ok: false, wowDir: dir, error: "BagBrother.lua exists but contains no BrotherBags character data yet." };
+    }
+    lastBagBrotherMtimeMs = found.mtimeMs;
+    return {
+      ok: true,
+      wowDir: dir,
+      filePath: found.path,
+      mtimeMs: found.mtimeMs,
+      characters: parsed.characters
+    };
+  } catch (err) {
+    return { ok: false, wowDir: dir, error: `Could not parse BagBrother.lua: ${err.message}` };
+  }
+}
+
 function startWowSavedVarsWatcher(wowDir) {
   const dir = normalizeWowForeverDir(wowDir || detectDefaultWowForeverDir());
   watchedWowDir = dir;
@@ -5349,6 +5853,21 @@ function startWowSavedVarsWatcher(wowDir) {
         if (data) {
           lastSyncMtimeMs = found.mtimeMs;
           mainWindow.webContents.send("wow:sync-data", { ok: true, auto: true, data });
+        }
+      } catch (_) {}
+    }
+    const foundBb = findLatestBagBrotherLuaFile(watchedWowDir);
+    if (foundBb && foundBb.mtimeMs > lastBagBrotherMtimeMs) {
+      try {
+        const bbData = parseBagBrotherLuaFile(foundBb.path);
+        if (bbData && Array.isArray(bbData.characters)) {
+          lastBagBrotherMtimeMs = foundBb.mtimeMs;
+          mainWindow.webContents.send("wow:bagbrother-data", {
+            ok: true,
+            auto: true,
+            mtimeMs: foundBb.mtimeMs,
+            characters: bbData.characters
+          });
         }
       } catch (_) {}
     }
@@ -5404,6 +5923,7 @@ ipcMain.handle("wow:addon-status", (_e, wowDir) => getCompanionAddonStatus(wowDi
 ipcMain.handle("wow:install-addon", (_e, wowDir) => installCompanionAddonToWow(wowDir));
 ipcMain.handle("wow:sync-now", (_e, wowDir) => readWowSyncNow(wowDir));
 ipcMain.handle("wow:watch-start", (_e, wowDir) => startWowSavedVarsWatcher(wowDir));
+ipcMain.handle("wow:bagbrother-read", (_e, wowDir) => readBagBrotherNow(wowDir));
 
 // Warcraft Logs Forever v2 API IPC
 ipcMain.handle("wcl:test-auth", (_e, creds) => wclApi.testAuth(creds || {}));
