@@ -1,5 +1,5 @@
 // ==============================================================================
-// Gear Lists & Multi-Source BiS Engine (v1.23.0)
+// Gear Lists & Multi-Source BiS Engine (v1.23.1)
 // • Heavy-hitter live sources: Wowhead, Icy Veins, wowtbc.gg, MythicSim, Zockify, Mobalytics
 // • Scraps stale pre-v1.18.1 hardcoded starter BiS presets (keeps user-made sets!)
 // • Pre-Raid Anti-Downgrade check: detects owned Raid BiS items, 2H OH coverage & higher iLvl
@@ -9,7 +9,7 @@
 // • Strictly uses HTML modals + setViewsSuspended(true/false) — zero native dialogs
 // ==============================================================================
 (function () {
-  const SOURCES_SCHEMA_VERSION = 9;
+  const SOURCES_SCHEMA_VERSION = 10;
 
   const SLOTS = [
     { id: "head", label: "Head", enchantable: true },
@@ -399,7 +399,7 @@
         const old = existingById.get(def.id) || existingByUrlPhase.get(`${def.url.toLowerCase()}|${def.phase || "raid"}`);
         const prevVer = Number(bucket.sourcesVersion) || 0;
         const resetProvidersV5 = new Set(["icyveins", "wowtbc", "zockify", "wowhead", "mythicsim", "mobalytics", "classicwowforever", "gsheet"]);
-        const shouldReset = (prevVer < 5 && resetProvidersV5.has(def.provider)) || (prevVer < 7 && def.provider === "wowhead") || (prevVer < 8 && def.provider === "wowforeverbislist");
+        const shouldReset = (prevVer < 5 && resetProvidersV5.has(def.provider)) || (prevVer < 10 && def.provider === "wowhead") || (prevVer < 8 && def.provider === "wowforeverbislist");
         const keepOldSnap = old && old.snapshot && !shouldReset;
         if (keepOldSnap) {
           return { ...def, snapshot: old.snapshot, lastFetchedAt: old.lastFetchedAt || 0, remoteCheckStamp: old.remoteCheckStamp || "", hasUpstreamUpdate: !!old.hasUpstreamUpdate };
@@ -1108,10 +1108,13 @@
     const statusIcon = ow.state === "equipped" ? "✓" : ow.state === "bank" ? "🏦" : ow.state === "bags" ? "🎒" : "";
     const statusMini = ow.obtained ? `<span class="gl-own-mini ${ow.state}" title="${escHtml(ow.label)}">${statusIcon} ${escHtml(ow.label)}</span>` : "";
     const ilvlMini = cand.ilvl ? `<span class="gl-ilvl-pill">i${escHtml(cand.ilvl)}</span>` : "";
-    const simEp = (!cand.delta && typeof window.simGetEpDeltaBadge === "function")
+    const isNumericDelta = !!(cand.delta && /(?:EP|HPS|DPS|%)/i.test(cand.delta));
+    const simEp = (!isNumericDelta && typeof window.simGetEpDeltaBadge === "function")
       ? window.simGetEpDeltaBadge(cand, slotId)
       : "";
-    const deltaMini = cand.delta ? `<span class="gl-delta-pill">${escHtml(cand.delta)}</span>` : simEp;
+    const deltaMini = (cand.delta && !(rankIdx === 0 && /^(?:BiS|Pre-Raid BiS)$/i.test(cand.delta))
+      ? `<span class="gl-delta-pill">${escHtml(cand.delta)}</span>`
+      : "") + simEp;
     const fcBtn = cand.id ? `<button type="button" class="gl-fc-btn" onclick="event.stopPropagation(); openSite('https://foreverchanges.pro/item/${cand.id}')" title="Check ForeverChanges item diffs">Δ FC</button>` : "";
     const promoteBtn = (!isUpstream && showPromote && rankIdx > 0) ? `<button type="button" class="gl-promote-btn" onclick="event.stopPropagation(); glPromoteCandidate('${slotId}', ${rankIdx})" title="Promote to #1 BiS">↑ #1</button>` : "";
     const srcMini = cand.source ? `<span class="gl-cand-src">${escHtml(cand.source)}</span>` : "";
@@ -1159,7 +1162,7 @@
               <span>— ${escHtml(st.betterOwned.reason)} (skipping Pre-Raid downgrade)</span>
             </div>`
           : "";
-        const altList = entry.candidates.slice(1, 8);
+        const altList = entry.candidates.slice(1, 12);
         const setKey = activeSet && activeSet.id ? activeSet.id : "";
         const isExpanded = isSlotAltsExpanded(setKey, slot.id);
         const primaryHtml = renderCandidatePillHtml(entry.candidates[0], 0, owned, slot.id, isUpstream, entry.candidates.length > 1);
