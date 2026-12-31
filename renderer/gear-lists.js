@@ -1,5 +1,5 @@
 // ==============================================================================
-// Gear Lists & Multi-Source BiS Engine (v1.23.1)
+// Gear Lists & Multi-Source BiS Engine (v1.23.2)
 // • Heavy-hitter live sources: Wowhead, Icy Veins, wowtbc.gg, MythicSim, Zockify, Mobalytics
 // • Scraps stale pre-v1.18.1 hardcoded starter BiS presets (keeps user-made sets!)
 // • Pre-Raid Anti-Downgrade check: detects owned Raid BiS items, 2H OH coverage & higher iLvl
@@ -589,23 +589,31 @@
     return /\b(staff|stave|spire|gallowsbough|benediction|anathema|taldramir|soulrip|polearm|greatsword|greataxe|maul|halberd|spear|quarterstaff|warstaff)\b/i.test(nm);
   }
 
-  // Collect all items listed in Raid / Tier 1 BiS lists for the same specRole
+  // Collect all items listed in Raid / Tier 1 BiS lists for the same specRole (preserving full rank order!)
   function buildRaidBisIndexForRole(specRole) {
     const bucket = getCharBucket();
     const role = specRole || "holy";
-    const bySlot = {}; // slotId -> [{ normName, name, id, rank, sourceLabel }]
+    const bySlot = {}; // slotId -> [{ normName, name, id, rank, rankTag, category, sourceLabel }]
 
     function addFromSet(slotsObj, sourceLabel) {
       if (!slotsObj) return;
       SLOTS.forEach(s => {
         const entry = normalizeSlotEntry(slotsObj[s.id]);
-        entry.candidates.slice(0, 3).forEach((cand, idx) => {
+        entry.candidates.slice(0, 12).forEach((cand, idx) => {
           if (!cand || !cand.name) return;
           const nn = normName(cand.name);
           if (!nn) return;
           if (!bySlot[s.id]) bySlot[s.id] = [];
           if (!bySlot[s.id].some(x => x.normName === nn)) {
-            bySlot[s.id].push({ normName: nn, name: cand.name, id: cand.id ? Number(cand.id) : null, rank: idx + 1, sourceLabel });
+            bySlot[s.id].push({
+              normName: nn,
+              name: cand.name,
+              id: cand.id ? Number(cand.id) : null,
+              rank: idx + 1,
+              rankTag: String(cand.delta || "").trim(),
+              category: cand.category || "Raid",
+              sourceLabel
+            });
           }
         });
       });
@@ -628,11 +636,41 @@
     if (!primaryCand || !primaryCand.name) return null;
     const targetNorm = normName(primaryCand.name);
     const raidList = (raidBisBySlot && raidBisBySlot[slotId]) || [];
-    const targetInRaid = raidList.some(r => r.normName === targetNorm || (primaryCand.id && r.id && Number(primaryCand.id) === r.id));
+    const targetEntry = raidList.find(r => r.normName === targetNorm || (primaryCand.id && r.id && Number(primaryCand.id) === r.id));
+    // If Pre-Raid #1 also appears inside the Raid BiS table (e.g. Virtuous Crown at #5), only items ranked STRICTLY ABOVE it beat it!
+    const targetRank = targetEntry ? targetEntry.rank : 999;
+    const eq = owned.equippedBySlot[slotId] || null;
+    const eqNorm = eq ? normName(eq.name) : "";
+    const eqId = eq && eq.id ? Number(eq.id) : 0;
 
-    // Rule 1: User OWNS (equipped, bags, other set, or bank) a Raid/T1 BiS item for this slot!
-    if (!targetInRaid && raidList.length > 0) {
+    // Rule 1A: Currently EQUIPPED item is ranked strictly higher on the Raid BiS ladder!
+    if (eq && raidList.length > 0) {
+      const eqRaidHit = raidList.find(r =>
+        r.rank < targetRank &&
+        !/^pre[- ]?raid/i.test(r.rankTag || "") &&
+        ((r.id && eqId && r.id === eqId) || (eqNorm && r.normName === eqNorm))
+      );
+      if (eqRaidHit) {
+        return {
+          kind: "better-owned",
+          label: "Better Equipped",
+          obtained: true,
+          isEquipped: true,
+          itemId: eqId || eqRaidHit.id || null,
+          enchantId: eq.enchantId || "",
+          quality: eq.quality != null ? eq.quality : 4,
+          itemName: eq.name || eqRaidHit.name,
+          ilvl: eq.ilvl || null,
+          reason: `${eqRaidHit.sourceLabel} #${eqRaidHit.rank}${eqRaidHit.rankTag ? " (" + eqRaidHit.rankTag + ")" : ""} Raid BiS`
+        };
+      }
+    }
+
+    // Rule 1B: Another OWNED item (bags / other set / bank) is ranked strictly higher on the Raid BiS ladder!
+    if (raidList.length > 0) {
       for (const r of raidList) {
+        if (r.rank >= targetRank) continue;
+        if (/^pre[- ]?raid/i.test(r.rankTag || "")) continue;
         const isOwned = (r.id && (owned.equippedIds.has(r.id) || owned.allOwnedIds.has(r.id) || owned.bankIds.has(r.id)))
           || owned.equippedNames.has(r.normName) || owned.allOwnedNames.has(r.normName) || owned.bankNames.has(r.normName);
         if (isOwned) {
@@ -641,9 +679,13 @@
             kind: "better-owned",
             label: "Better Owned",
             obtained: true,
+            isEquipped: false,
+            itemId: meta.id || r.id || null,
+            enchantId: "",
+            quality: 4,
             itemName: meta.name || r.name,
             ilvl: meta.ilvl || null,
-            reason: `${r.sourceLabel} #${r.rank} Raid BiS`
+            reason: `${r.sourceLabel} #${r.rank}${r.rankTag ? " (" + r.rankTag + ")" : ""} Raid BiS`
           };
         }
       }
@@ -656,14 +698,17 @@
         kind: "better-owned",
         label: "2H Covered",
         obtained: true,
+        isEquipped: true,
+        itemId: (mh && mh.id) ? Number(mh.id) : null,
+        enchantId: (mh && mh.enchantId) || "",
+        quality: (mh && mh.quality != null) ? mh.quality : null,
         itemName: (mh && mh.name) || "2H Weapon",
         ilvl: (mh && mh.ilvl) || null,
         reason: "2H weapon equipped"
       };
     }
 
-    // Rule 3: Direct iLvl check fallback (equipped item >= +3 iLvl above Pre-Raid target)
-    const eq = owned.equippedBySlot[slotId];
+    // Rule 3: Direct iLvl check fallback (equipped item >= +3 iLvl above Pre-Raid target — works even without Raid BiS loaded!)
     const eqIlvl = eq && Number(eq.ilvl) ? Number(eq.ilvl) : 0;
     const tgtIlvl = primaryCand && Number(primaryCand.ilvl) ? Number(primaryCand.ilvl) : 0;
     if (eq && eqIlvl > 0 && tgtIlvl > 0 && eqIlvl >= tgtIlvl + 3) {
@@ -671,6 +716,10 @@
         kind: "higher-ilvl",
         label: "Higher iLvl",
         obtained: true,
+        isEquipped: true,
+        itemId: eqId || null,
+        enchantId: eq.enchantId || "",
+        quality: eq.quality != null ? eq.quality : null,
         itemName: eq.name || `Item #${eq.id}`,
         ilvl: eqIlvl,
         reason: `iLvl ${eqIlvl} vs Pre-Raid iLvl ${tgtIlvl} — likely skip`
@@ -708,11 +757,11 @@
     }
     const primary = entry.candidates[0];
     const pStatus = evaluateCandidateOwnership(primary, owned);
-    if (pStatus.obtained) {
+    if (pStatus.state === "equipped") {
       return { ...pStatus, equippedItem: owned.equippedBySlot[slotId] || null, entry, betterOwned: null };
     }
 
-    // Check Pre-Raid Anti-Downgrade Protection BEFORE flagging Missing!
+    // Check Pre-Raid Anti-Downgrade Protection even if Pre-Raid #1 is in Bank/Bags OR Missing!
     if (ctx && ctx.isPreRaid) {
       const better = evaluateBetterOwnedForPreRaid(slotId, primary, owned, ctx.raidBisBySlot);
       if (better) {
@@ -725,6 +774,10 @@
           betterOwned: better
         };
       }
+    }
+
+    if (pStatus.obtained) {
+      return { ...pStatus, equippedItem: owned.equippedBySlot[slotId] || null, entry, betterOwned: null };
     }
 
     if (entry.manualObtained) {
@@ -1134,6 +1187,97 @@
     `;
   }
 
+  function doesEnchantMatchTarget(curEnchRaw, targetEnchRaw, slotId) {
+    const curRaw = String(curEnchRaw || "").trim();
+    const tgtRaw = String(targetEnchRaw || "").trim();
+    if (!curRaw || !tgtRaw) return false;
+
+    const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9+%]+/g, " ").replace(/\s+/g, " ").trim();
+    const curFull = norm(curRaw);
+    const curNoParen = norm(curRaw.replace(/\([^)]*\)/g, " "));
+    if (!curFull || /^enchant\s*#?\d+$/.test(curFull)) return false;
+
+    // Split multi-option targets like "Arcanum of Focus (+8 Heal/SP) / Voracity"
+    const options = tgtRaw.split(/\s*\/\s*(?![^()]*\))|\s+or\s+/i).map(s => s.trim()).filter(Boolean);
+
+    const ALIAS_RULES = [
+      { targetRe: /\bvoracity\b/i, curRe: /\bvoracity\b|\+8\s+(?:intellect|spirit|stamina|agility|strength)\b/i },
+      { targetRe: /\barcanum\s+of\s+focus\b|\bfocus\b/i, curRe: /\bfocus\b|\+8\s+spell\s+(?:damage|power)|\+8\s+healing/i },
+      { targetRe: /\brumination\b/i, curRe: /\brumination\b|\+150\s+mana\b/i },
+      { targetRe: /\bconstitution\b/i, curRe: /\bconstitution\b|\+100\s+health\b/i },
+      { targetRe: /\brapidity\b/i, curRe: /\brapidity\b|\+?1%\s*(?:attack\s+)?haste\b/i },
+      { targetRe: /\bminor\s+haste\b/i, curRe: /\bminor\s+haste\b|\+?1%\s*(?:spell\s+|attack\s+)?haste\b/i },
+      { targetRe: /\bgreater\s+stats\b/i, curRe: /\bgreater\s+stats\b|\+4\s+(?:all\s+)?stats\b/i },
+      { targetRe: /\bmajor\s+intellect\b/i, curRe: /\bmajor\s+intellect\b|\+10\s+intellect\b/i },
+      { targetRe: /\bmighty\s+intellect\b/i, curRe: /\bmighty\s+intellect\b|\+22\s+intellect\b/i },
+      { targetRe: /\bmighty\s+spirit\b/i, curRe: /\bmighty\s+spirit\b|\+20\s+spirit\b/i },
+      { targetRe: /\bmajor\s+health\b/i, curRe: /\bmajor\s+health\b|\+100\s+health\b/i },
+      { targetRe: /\bmajor\s+mana\b/i, curRe: /\bmajor\s+mana\b|\+100\s+mana\b/i },
+      { targetRe: /\bgreater\s+resistance\b/i, curRe: /\bgreater\s+resistance\b|\+5\s+(?:to\s+)?all\s+resist/i },
+      { targetRe: /\bsuperior\s+defense\b/i, curRe: /\bsuperior\s+defense\b|\+70\s+armor\b/i },
+      { targetRe: /\bgreater\s+fire\s+resistance\b/i, curRe: /\bgreater\s+fire\s+resist|\+15\s+fire\s+resist/i },
+      { targetRe: /\bmana\s+regen(?:eration)?\b|\+4\s*mp5\b/i, curRe: /\bmana\s+regen|\b4\s*mp5\b|4\s+mana\s+per\s+5/i },
+      { targetRe: /\bminor\s+speed\b/i, curRe: /\b(?:minor\s+)?speed\b|move\s+speed/i },
+      { targetRe: /\bspeed\b/i, curRe: /\bspeed\b/i, rejectCurRe: /\bminor\s+speed\b/i },
+      { targetRe: /\binsight\b/i, curRe: /\binsight\b/i },
+      { targetRe: /\bwisdom\b/i, curRe: /\bwisdom\b/i },
+      { targetRe: /\brecovery\b/i, curRe: /\brecovery\b/i },
+      { targetRe: /\brevelation\b/i, curRe: /\brevelation\b/i },
+      { targetRe: /\bcrusader\b/i, curRe: /\bcrusader\b/i },
+      { targetRe: /\bdeflection\b/i, curRe: /\bdeflection\b|\+5\s+defense\b/i },
+      { targetRe: /\bthreat\b/i, curRe: /\bthreat\b/i },
+      { targetRe: /\bmystic\s+rugged\b/i, curRe: /\bmystic\s+rugged\b|\+6\s+spell\s+power/i },
+      { targetRe: /\bsuperior\s+strength\b/i, curRe: /\bsuperior\s+strength\b|\+9\s+strength\b/i },
+      { targetRe: /\bsuperior\s+stamina\b/i, curRe: /\bsuperior\s+stamina\b|\+9\s+stamina\b/i },
+      { targetRe: /\bsuperior\s+agility\b/i, curRe: /\bsuperior\s+agility\b|\+15\s+agility\b/i },
+      { targetRe: /\blesser\s+agility\b/i, curRe: /\blesser\s+agility\b|\+3\s+agility\b/i },
+      { targetRe: /\bhealing\s+power\b|\+55\s+heal|\+24\s+heal|\+11\s+heal/i, curRe: /\bhealing\s+power\b|\+(?:11|24|55)\s+heal/i },
+      { targetRe: /\bspell\s+power\b|\+30\s*sp\b|\+6\s*sp\b/i, curRe: /\bspell\s+power\b|\+(?:6|30)\s+spell/i }
+    ];
+
+    for (const opt of options) {
+      const optNoParen = opt.replace(/\([^)]*\)/g, " ").trim();
+      const core = optNoParen
+        .replace(/^enchant\s+(?:2h\s+weapon|weapon|off[- ]?hand|necklace|cloak|chest|bracer|gloves|boots|shield)\s*[-—:]\s*/i, "")
+        .trim();
+      const coreNorm = norm(core);
+      const optNorm = norm(optNoParen);
+
+      // Guard Minor Speed vs full Speed (+8%)
+      if (coreNorm === "speed" && /\bminor\s+speed\b/i.test(curRaw)) continue;
+
+      if (coreNorm.length >= 4 && (curFull.includes(coreNorm) || curNoParen.includes(coreNorm))) {
+        return true;
+      }
+      if (optNorm.length >= 5 && (curFull.includes(optNorm) || optNorm.includes(curNoParen) && curNoParen.length >= 5)) {
+        return true;
+      }
+
+      for (const rule of ALIAS_RULES) {
+        if (rule.targetRe.test(opt)) {
+          if (rule.rejectCurRe && rule.rejectCurRe.test(curRaw)) continue;
+          if (rule.curRe.test(curRaw)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function renderEquippedItemLinkHtml(eqCur, fallbackText = "Empty") {
+    if (!eqCur || (!eqCur.name && !eqCur.id)) {
+      return `<span>${escHtml(fallbackText)}</span>`;
+    }
+    const label = eqCur.name || `Item #${eqCur.id}`;
+    const url = eqCur.id
+      ? `https://www.wowhead.com/forever/item=${eqCur.id}`
+      : `https://www.wowhead.com/forever/search?q=${encodeURIComponent(label)}`;
+    const whAttr = eqCur.id
+      ? `data-wowhead="item=${eqCur.id}&domain=forever${eqCur.enchantId ? "&ench=" + encodeURIComponent(eqCur.enchantId) : ""}" data-wh-icon-size="0" data-wh-rename-link="false"`
+      : "";
+    const qCls = qualityClass(eqCur.quality);
+    return `<a class="gl-slot-cur-link ${qCls}" href="${escHtml(url)}" ${whAttr} onclick="event.preventDefault(); openSite('${escHtml(url)}')">${escHtml(label)}</a>`;
+  }
+
   function renderBySlotTable(activeSet, isUpstream, isPreRaid, owned) {
     const q = glSearchText.trim().toLowerCase();
     const ctx = { isPreRaid, raidBisBySlot: isPreRaid ? buildRaidBisIndexForRole(activeSet.specRole || "holy") : {} };
@@ -1156,12 +1300,21 @@
 
       let ladderHtml = `<span class="gl-empty-slot">Unassigned — click ✏️ to add #1 BiS &amp; alts</span>`;
       if (entry.candidates.length > 0) {
-        const betterBanner = st.betterOwned
-          ? `<div class="gl-better-banner ${st.betterOwned.kind}">
-              <strong>⬆ Keeping ${escHtml(st.betterOwned.itemName)}${st.betterOwned.ilvl ? ` (i${st.betterOwned.ilvl})` : ""}</strong>
-              <span>— ${escHtml(st.betterOwned.reason)} (skipping Pre-Raid downgrade)</span>
-            </div>`
-          : "";
+        let betterBanner = "";
+        if (st.betterOwned) {
+          const bVerb = st.betterOwned.isEquipped ? "Wearing" : "Keeping";
+          const bUrl = st.betterOwned.itemId
+            ? `https://www.wowhead.com/forever/item=${st.betterOwned.itemId}`
+            : `https://www.wowhead.com/forever/search?q=${encodeURIComponent(st.betterOwned.itemName)}`;
+          const bWh = st.betterOwned.itemId
+            ? `data-wowhead="item=${st.betterOwned.itemId}&domain=forever${st.betterOwned.enchantId ? "&ench=" + encodeURIComponent(st.betterOwned.enchantId) : ""}" data-wh-icon-size="0" data-wh-rename-link="false"`
+            : "";
+          const bLink = `<a class="gl-item-link ${qualityClass(st.betterOwned.quality)}" href="${escHtml(bUrl)}" ${bWh} onclick="event.preventDefault(); openSite('${escHtml(bUrl)}')">${escHtml(st.betterOwned.itemName)}</a>`;
+          betterBanner = `<div class="gl-better-banner ${st.betterOwned.kind}">
+              <strong>⬆ ${bVerb} ${bLink}${st.betterOwned.ilvl ? ` (i${st.betterOwned.ilvl})` : ""}</strong>
+              <span>— ${escHtml(st.betterOwned.reason)} (beats Pre-Raid #1)</span>
+            </div>`;
+        }
         const altList = entry.candidates.slice(1, 12);
         const setKey = activeSet && activeSet.id ? activeSet.id : "";
         const isExpanded = isSlotAltsExpanded(setKey, slot.id);
@@ -1179,14 +1332,24 @@
       let enchantCellHtml = `<span style="color:var(--muted);font-size:11px;">—</span>`;
       if (slot.enchantable) {
         const recEnch = !entry.enchant ? getDefaultP1Enchant(slot.id, activeSet && activeSet.specRole) : "";
+        const effectiveTarget = entry.enchant || recEnch;
+        const hasEqItem = !!(eqCur && (eqCur.name || eqCur.id));
+        const hasTargetEnch = !!(effectiveTarget && hasEqItem && eqCur.enchant && doesEnchantMatchTarget(eqCur.enchant, effectiveTarget, slot.id));
+        const enchStateCls = hasTargetEnch ? "matched" : "unmatched";
         const tgtEnch = entry.enchant
-          ? `<div class="gl-enchant-target">${escHtml(entry.enchant)}</div>`
+          ? `<div class="gl-enchant-target ${enchStateCls}">${hasTargetEnch ? "✓ " : ""}${escHtml(entry.enchant)}</div>`
           : (recEnch
-              ? `<div class="gl-enchant-rec" title="Guide did not specify an enchant — showing WoW: Forever Phase 1 default"><span class="gl-rec-tag">P1 rec</span> ${escHtml(recEnch)}</div>`
+              ? `<div class="gl-enchant-rec ${enchStateCls}" title="Guide did not specify an enchant — showing WoW: Forever Phase 1 default"><span class="gl-rec-tag">P1 rec</span> ${hasTargetEnch ? "✓ " : ""}${escHtml(recEnch)}</div>`
               : `<div style="color:var(--muted);font-size:11px;">No target enchant</div>`);
         let curEnchHtml = "";
-        if ((st.state === "equipped" || st.betterOwned) && eqCur) {
-          curEnchHtml = eqCur.enchant ? `<div class="gl-enchant-cur">Now: ${escHtml(eqCur.enchant)}</div>` : `<div class="gl-enchant-missing">⚠ Equipped unenchanted</div>`;
+        if (hasEqItem) {
+          if (hasTargetEnch) {
+            curEnchHtml = `<div class="gl-enchant-cur matched">On gear: ${escHtml(eqCur.enchant)}</div>`;
+          } else if (eqCur.enchant) {
+            curEnchHtml = `<div class="gl-enchant-cur">Now: ${escHtml(eqCur.enchant)}</div>`;
+          } else {
+            curEnchHtml = `<div class="gl-enchant-missing">⚠ Unenchanted</div>`;
+          }
         }
         enchantCellHtml = tgtEnch + curEnchHtml;
       }
@@ -1203,9 +1366,9 @@
               ? `<span style="color:${st.obtained ? "var(--green)" : "var(--muted)"};">${st.obtained ? "✓" : "○"}</span>`
               : `<input type="checkbox" ${st.obtained ? "checked" : ""} onchange="glToggleManualObtained('${slot.id}', this.checked)" />`}
           </td>
-          <td style="width:142px;">
+          <td style="width:166px;">
             <div class="gl-slot-name">${escHtml(slot.label)}</div>
-            <div class="gl-slot-cur" title="Equipped: ${escHtml(curName)}">Now: ${escHtml(curName)}</div>
+            <div class="gl-slot-cur">Now: ${renderEquippedItemLinkHtml(eqCur, "Empty")}</div>
           </td>
           <td style="width:118px;">
             <span class="gl-status-pill ${pillCls}">${statusIcon}${escHtml(st.label)}</span>
@@ -1226,7 +1389,7 @@
         <thead>
           <tr>
             <th style="width:36px;text-align:center;">Got</th>
-            <th style="width:142px;">Slot &amp; Current</th>
+            <th style="width:166px;">Slot &amp; Current</th>
             <th style="width:118px;">Status</th>
             <th>Ranked BiS Ladder (#1 BiS → Alts &amp; Source)</th>
             <th style="width:190px;">Target Enchant</th>

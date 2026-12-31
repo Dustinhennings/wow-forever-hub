@@ -1,5 +1,5 @@
 /* ==============================================================================
-   Gear Lists & Multi-Source BiS Engine (v1.21.0)
+   Gear Lists & Multi-Source BiS Engine (v1.23.2)
    ============================================================================== */
 
 .gl-top-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
@@ -85,7 +85,10 @@
 .gl-table tr.gl-row-obtained td { background: rgba(52, 211, 153, 0.04); }
 
 .gl-slot-name { font-weight: 800; color: #fff; font-size: 12px; white-space: nowrap; }
-.gl-slot-cur { font-size: 10.8px; color: var(--muted); margin-top: 2px; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gl-slot-cur { font-size: 11px; color: var(--muted); margin-top: 2px; max-width: 168px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gl-slot-cur-link { font-weight: 700; text-decoration: none; cursor: pointer; }
+.gl-slot-cur-link:hover { text-decoration: underline; }
+.gl-slot-cur-link.q-default { color: #cbd5e1; }
 
 .gl-cand-ladder { display: flex; flex-direction: column; gap: 4px; }
 .gl-cand-row {
@@ -147,9 +150,13 @@
 .cat-rep { background: rgba(244, 114, 182, 0.14); color: #f9a8d4; border: 1px solid rgba(244, 114, 182, 0.35); }
 .cat-other { background: rgba(148, 163, 184, 0.12); color: var(--muted); border: 1px solid var(--border); }
 
-.gl-enchant-target { font-size: 11.4px; color: #a7f3d0; white-space: normal; word-break: break-word; line-height: 1.35; }
-.gl-enchant-cur { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
-.gl-enchant-missing { font-size: 10.5px; color: var(--fire); margin-top: 2px; }
+.gl-enchant-target { font-size: 11.4px; font-weight: 600; color: #a7f3d0; white-space: normal; word-break: break-word; line-height: 1.35; }
+.gl-enchant-target.matched, .gl-enchant-rec.matched { color: #6ee7b7; }
+.gl-enchant-target.unmatched, .gl-enchant-rec.unmatched { color: #f87171; }
+.gl-enchant-cur { font-size: 10.5px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
+.gl-enchant-cur.matched { color: rgba(110, 231, 183, 0.78); }
+.gl-enchant-missing { font-size: 10.5px; color: #f87171; margin-top: 2px; opacity: 0.9; }
+.gl-better-banner a.gl-item-link { font-weight: 800; }
 .gl-actions-cell { white-space: nowrap; text-align: right; }
 .gl-actions-cell .mini-btn { margin-left: 3px; }
 .gl-empty-slot { color: var(--muted); font-style: italic; font-size: 12px; }

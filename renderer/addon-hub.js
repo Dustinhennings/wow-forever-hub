@@ -1,5 +1,5 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.23.1)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.23.2)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
 // • Dynamically loads modular route-hub, gear-lists & updates-hub CSS/JS
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
@@ -10,7 +10,7 @@
 // • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.23.1";
+  const HUB_MODULE_VERSION = "1.23.2";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
