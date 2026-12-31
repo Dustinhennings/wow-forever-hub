@@ -17,7 +17,7 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.22.2";
+const APP_VERSION = "1.22.3";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -2192,12 +2192,17 @@ async function fetchBisSourceData(opts = {}) {
       const NOISE_ITEM_RE = /^(view|copy|share|open|wowhead|sim|edit|compare|full guide|overview|list|bis|pre-raid|raid|phase \\d+|empty|none|no off hand|two-handed weapon equipped|situational|biome|alliance|horde|show \\d+ more|more|less|alternatives?|\\d+\\s+alternatives?|show\\s+alternatives?|hide\\s+alternatives?|view\\s+alternatives?|compare\\s+alternatives?|list\\s*#\\d+|notes?|source|slot|item|rank|enchant|enchantment|build|talents?|consumables?|rotations?|faq|guide|loadout|check my upgrades|add a drop|advertisement|follow|add to favorites|class bis lists|priest guides|warrior guides|rogue guides|discipline priest bis|holy priest bis|shadow priest bis|arms warrior bis|fury warrior bis|protection warrior bis|combat rogue bis|new|trending|verified|creator|pve|pvp|leveling|favorites|gamebase|planner|classes|talent calculator|classic data|experimental|\\d+\\s+simmed|legendary|epic|rare|uncommon|best|upgrade|upgrades|drop|switch|select|reset|save|close|done|cancel)$/i;
       const MAT_OR_TOKEN_RE = /^(?:Corrupted\\s+.+\\s+of\\s+the\\s+Sentinel|Rugged\\s+Leather|Cured\\s+Rugged\\s+Hide|Thick\\s+Leather|Heavy\\s+Leather|Enchanted\\s+(?:Leather|Thorium)|Living\\s+Essence|Essence\\s+of\\s+(?:Water|Air|Fire|Earth|Undeath)|Larval\\s+Acid|Bolt\\s+of\\s+(?:Runecloth|Mageweave|Silk|Wool|Linen)|Runecloth|Mooncloth|Felcloth|Ironweb\\s+Spider\\s+Silk|Spider\\s+Silk|Righteous\\s+Orb|Arcanite\\s+Bar|Thorium\\s+Bar|Dark\\s+Iron\\s+(?:Bar|Ore)|Truesilver\\s+Bar|Mithril\\s+Bar|Nexus\\s+Crystal|Large\\s+Brilliant\\s+Shard|Small\\s+Brilliant\\s+Shard|Greater\\s+Eternal\\s+Essence|Illusion\\s+Dust|Black\\s+Lotus|Golden\\s+Pearl|Black\\s+Pearl|Pristine\\s+Black\\s+Diamond|Guardian\\s+Stone|Skin\\s+of\\s+Shadow|Heart\\s+of\\s+the\\s+Wild|Fiery\\s+Core|Lava\\s+Core|Blood\\s+of\\s+the\\s+Mountain|Sulfuron\\s+Ingot|Elementium\\s+Ore|Devilsaur\\s+Leather|Core\\s+Leather|Wicked\\s+Claw|Rugged\\s+Hide|Deeprock\\s+Salt|Refined\\s+Deeprock\\s+Salt|Powerful\\s+Mojo|Demonic\\s+Rune|Dark\\s+Rune|Ghost\\s+Dye|Purple\\s+Dye|Bleach|Rune\\s+Thread|Heavy\\s+Silken\\s+Thread|Arcane\\s+Crystal|Blue\\s+Sapphire|Azerothian\\s+Diamond|Huge\\s+Emerald|Large\\s+Opal|Star\\s+Ruby|Tarnished\\s+Undermine\\s+Real)$/i;
 
+      const BARE_ENCHANT_LABEL_RE = /^(?:Healing Power|Spell Power|Minor Haste|Greater Stats|Major Intellect|Major Health|Major Mana|Greater Resistance|Superior Defense|Greater Fire Resistance|Fire Resistance|Mana Regen(?:eration)?|Minor Speed|Speed|Insight|Wisdom|Recovery|Revelation|Deflection|Crusader|Superior Strength|Superior Stamina|Superior Agility|Lesser Agility|Threat|Arcanum of Focus|Lesser Arcanum of (?:Voracity|Constitution|Rumination|Rapidity)|Mystic Rugged Armor Kit|Forceful Rugged Armor Kit)$/i;
+      const SET_BADGE_NAME_RE = /^(?:Vestments of Conviction|Vestments of Prophecy|Vestments of Transcendence|Virtuous Vestments|Vestments of the Devout|Battlegear of Might|Battlegear of Wrath|Battlegear of Heroism|Nightslayer Armor|Bloodfang Armor|Darkmantle Armor|Shadowcraft Armor|Arcanist Regalia|Netherwind Regalia|Sorcerer's Regalia|Felheart Raiment|Nemesis Raiment|Deathmist Raiment|Cenarion Raiment|Stormrage Raiment|Feralheart Raiment|Giantstalker's Armor|Dragonstalker Armor|Beastmaster Armor|Lawbringer Armor|Judgement Armor|Soulforge Armor|The Earthfury|The Ten Storms|The Five Thunders|Dreadmist Raiment|Magister's Regalia|Lightforge Armor|Wildheart Raiment|Elements|Valor)$/i;
+      const GLUED_SET_SUFFIX_RE = /(?<=[a-z0-9')\]])(?:\\s*)(?:Vestments of Conviction|Vestments of Prophecy|Virtuous Vestments|Vestments of the Devout|Battlegear of Might|Battlegear of Heroism|Nightslayer Armor|Darkmantle Armor|Arcanist Regalia|Sorcerer's Regalia|Felheart Raiment|Deathmist Raiment|Cenarion Raiment|Feralheart Raiment|Giantstalker's Armor|Beastmaster Armor|Lawbringer Armor|Soulforge Armor|The Earthfury|The Five Thunders|Tier\\s*1\\s*Set|T0\\.5\\s*Set)$/i;
+
       function cleanItemName(raw) {
         return String(raw || '')
+          .split(/\\s*·\\s*/)[0]
           .replace(/Classic data/gi, '')
           .replace(/List\\s*#\\d+/gi, '')
           .replace(/^#\\d+\\s*/, '')
-          .replace(/\\s+Vestments of Conviction$/i, '')
+          .replace(GLUED_SET_SUFFIX_RE, '')
           .replace(/^(?:Empty|None)$/i, '')
           .replace(/\\s+/g, ' ')
           .trim();
@@ -2206,6 +2211,8 @@ async function fetchBisSourceData(opts = {}) {
       function isBadCandidateName(nm) {
         if (!nm || nm.length < 3 || nm.length > 70) return true;
         if (NOISE_ITEM_RE.test(nm)) return true;
+        if (BARE_ENCHANT_LABEL_RE.test(nm)) return true;
+        if (SET_BADGE_NAME_RE.test(nm)) return true;
         if (/^\\d+\\s*(alt|option|more|simmed|item|slot|drop|real|ep|hps|dps)/i.test(nm)) return true;
         if (/^(show|hide|view|toggle|expand|collapse|compare)\\s+/i.test(nm)) return true;
         if (/^(off[-\\s]?handempty|empty|no\\s+off\\s*hand)$/i.test(nm)) return true;
@@ -2936,31 +2943,96 @@ async function fetchBisSourceData(opts = {}) {
       }
 
       // -----------------------------------------------------------------------
-      // PARSER 5: wowforeverbislist.com
+      // PARSER 5: wowforeverbislist.com (DOM-first anchor extraction + hardened text fallback!)
       // -----------------------------------------------------------------------
       if (rawSlots.length < 5 && prefs.provider === 'wowforeverbislist') {
         const sMap = new Map();
         const sOrder = [];
-        const lines = fullText.split('\\n').map(l => l.replace(/[ \\t]+/g, ' ').trim()).filter(Boolean);
-        let curSlot = '', pendingName = '', pendingId = null;
-        for (let i = 0; i < lines.length; i++) {
-          const ln = lines[i];
-          if (/^(set bonuses|stat totals|stat priority|enchants|holy priest stat)/i.test(ln)) break;
-          if (SLOT_HDR_RE.test(ln.split('(')[0].trim())) { curSlot = ln.split('(')[0].trim(); pendingName = ''; continue; }
-          if (!curSlot) continue;
-          if (/^Drop:|^Vendor:|^Quest:|^Crafted:/i.test(ln)) {
-            if (pendingName) {
-              const src = ln.replace(/\\d+(?:\\.\\d+)?\\s*EP.*$/i, '').replace(/^(Drop|Vendor|Quest|Crafted):\\s*/i, '').trim();
-              const dM = ln.match(/(-\\d+(?:\\.\\d+)?\\s*EP|\\d+(?:\\.\\d+)?\\s*EP)/i);
-              addSlotCandidate(sMap, sOrder, curSlot, { name: pendingName, id: pendingId, source: src, delta: dM ? dM[1] : '' });
-              pendingName = ''; pendingId = null;
-            }
+
+        // 5A. Walk document in order: slot labels -> item <a> links (never glued to set badges or "· Healing Power"!)
+        let domSlot = '';
+        let stopDom = false;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+        let el;
+        while ((el = walker.nextNode()) && !stopDom) {
+          const tag = el.tagName;
+          const ownTxt = (el.childNodes.length === 1 && el.childNodes[0].nodeType === 3)
+            ? el.childNodes[0].textContent.replace(/\\s+/g, ' ').trim()
+            : '';
+          if (/^H[2-3]$/.test(tag) && /^(set bonuses|stat totals|stat priority|enchants)/i.test((el.textContent || '').trim()) && sOrder.length >= 8) {
+            stopDom = true;
+            break;
+          }
+          if (ownTxt && ownTxt.length <= 24 && SLOT_HDR_RE.test(ownTxt.split('(')[0].trim())) {
+            domSlot = ownTxt.split('(')[0].trim();
             continue;
           }
-          const clean = cleanItemName(ln);
-          if (!isBadCandidateName(clean) && !/EP\\b|⇅/.test(clean) && clean.length <= 50) {
-            pendingName = clean;
-            pendingId = linkIdByName.get(clean.toLowerCase()) || null;
+          if (domSlot && tag === 'A' && isItemLink(el) && !isMatOrTokenAnchor(el)) {
+            const nm = cleanItemName(el.textContent || el.innerText || '');
+            if (isBadCandidateName(nm)) continue;
+            // Read nearest row/card container for Drop/Vendor/Quest source, EP delta, and "· Enchant"
+            let rowEl = el.closest('tr, li, article, [class*="row"], [class*="item"], [class*="alt"], [class*="card"]') || el.parentElement;
+            if (rowEl && rowEl.querySelectorAll('a[href*="item="]').length > 3 && el.parentElement) {
+              rowEl = el.parentElement;
+            }
+            const rTxt = rowEl ? (rowEl.innerText || rowEl.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+            let src = '';
+            let delta = '';
+            let ench = '';
+            const srcM = rTxt.match(/(?:Drop|Vendor|Quest|Crafted|Reputation|PvP):\\s*([^\\n]+?)(?=\\s*(?:-?\\d+(?:\\.\\d+)?\\s*EP|⇅|$))/i);
+            if (srcM) src = srcM[1].trim();
+            const dM = rTxt.match(/(-?\\d+(?:\\.\\d+)?\\s*EP)/i);
+            if (dM) delta = dM[1].trim();
+            const eM = rTxt.match(/·\\s*([A-Za-z0-9 +'-]{3,42}?)(?=\\s*(?:Drop:|Vendor:|Quest:|Crafted:|Reputation:|-?\\d+(?:\\.\\d+)?\\s*EP|$))/);
+            if (eM && (BARE_ENCHANT_LABEL_RE.test(eM[1].trim()) || ENCHANT_TXT_RE.test(eM[1].trim()))) {
+              ench = eM[1].trim();
+            }
+            addSlotCandidate(sMap, sOrder, domSlot, { name: nm, id: parseItemId(el), source: src, delta }, ench);
+          }
+        }
+
+        // 5B. Hardened text-line fallback (splits "Item · Enchant", strips glued set names, never lets enchant/set pills overwrite item!)
+        if (sOrder.length < 5) {
+          const lines = fullText.split('\\n').map(l => l.replace(/[ \\t]+/g, ' ').trim()).filter(Boolean);
+          let curSlot = '', pendingName = '', pendingId = null, pendingEnch = '';
+          for (let i = 0; i < lines.length; i++) {
+            const ln = lines[i];
+            if (/^(set bonuses|stat totals|stat priority|enchants|holy priest stat)/i.test(ln)) break;
+            if (SLOT_HDR_RE.test(ln.split('(')[0].trim())) {
+              curSlot = ln.split('(')[0].trim();
+              pendingName = ''; pendingId = null; pendingEnch = '';
+              continue;
+            }
+            if (!curSlot) continue;
+            if (/^(?:Drop|Vendor|Quest|Crafted|Reputation|PvP):/i.test(ln)) {
+              if (pendingName) {
+                const src = ln.replace(/-?\\d+(?:\\.\\d+)?\\s*EP.*$/i, '').replace(/^(?:Drop|Vendor|Quest|Crafted|Reputation|PvP):\\s*/i, '').trim();
+                const dM = ln.match(/(-?\\d+(?:\\.\\d+)?\\s*EP)/i);
+                addSlotCandidate(sMap, sOrder, curSlot, { name: pendingName, id: pendingId, source: src, delta: dM ? dM[1] : '' }, pendingEnch);
+                pendingName = ''; pendingId = null; pendingEnch = '';
+              }
+              continue;
+            }
+            // Check for "Item Name · Enchant Label" on a single line
+            const dotParts = ln.split(/\\s*·\\s*/);
+            if (dotParts.length >= 2) {
+              const maybeEnch = dotParts[dotParts.length - 1].trim();
+              if (BARE_ENCHANT_LABEL_RE.test(maybeEnch) || ENCHANT_TXT_RE.test(maybeEnch)) {
+                pendingEnch = maybeEnch;
+              }
+            }
+            const rawTrim = ln.replace(/^·\\s*/, '').trim();
+            if (BARE_ENCHANT_LABEL_RE.test(rawTrim) || ENCHANT_TXT_RE.test(rawTrim)) {
+              pendingEnch = rawTrim;
+              continue;
+            }
+            if (SET_BADGE_NAME_RE.test(rawTrim)) continue;
+            if (/EP\\b|⇅/.test(ln)) continue;
+            const clean = cleanItemName(ln);
+            if (!isBadCandidateName(clean) && clean.length <= 58) {
+              pendingName = clean;
+              pendingId = linkIdByName.get(clean.toLowerCase()) || null;
+            }
           }
         }
         for (const h of sOrder) rawSlots.push({ slotLabel: h.slotLabel, enchant: h.enchant, candidates: h.candidates });

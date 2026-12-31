@@ -1,5 +1,5 @@
 // ==============================================================================
-// Gear Lists & Multi-Source BiS Engine (v1.22.0)
+// Gear Lists & Multi-Source BiS Engine (v1.22.3)
 // • Heavy-hitter live sources: Wowhead, Icy Veins, wowtbc.gg, MythicSim, Zockify, Mobalytics
 // • Scraps stale pre-v1.18.1 hardcoded starter BiS presets (keeps user-made sets!)
 // • Pre-Raid Anti-Downgrade check: detects owned Raid BiS items, 2H OH coverage & higher iLvl
@@ -9,7 +9,7 @@
 // • Strictly uses HTML modals + setViewsSuspended(true/false) — zero native dialogs
 // ==============================================================================
 (function () {
-  const SOURCES_SCHEMA_VERSION = 7;
+  const SOURCES_SCHEMA_VERSION = 8;
 
   const SLOTS = [
     { id: "head", label: "Head", enchantable: true },
@@ -425,7 +425,7 @@
         const old = existingById.get(def.id) || existingByUrlPhase.get(`${def.url.toLowerCase()}|${def.phase || "raid"}`);
         const prevVer = Number(bucket.sourcesVersion) || 0;
         const resetProvidersV5 = new Set(["icyveins", "wowtbc", "zockify", "wowhead", "mythicsim", "mobalytics", "classicwowforever", "gsheet"]);
-        const shouldReset = (prevVer < 5 && resetProvidersV5.has(def.provider)) || (prevVer < 7 && def.provider === "wowhead");
+        const shouldReset = (prevVer < 5 && resetProvidersV5.has(def.provider)) || (prevVer < 7 && def.provider === "wowhead") || (prevVer < 8 && def.provider === "wowforeverbislist");
         const keepOldSnap = old && old.snapshot && !shouldReset;
         if (keepOldSnap) {
           return { ...def, snapshot: old.snapshot, lastFetchedAt: old.lastFetchedAt || 0, remoteCheckStamp: old.remoteCheckStamp || "", hasUpstreamUpdate: !!old.hasUpstreamUpdate };
