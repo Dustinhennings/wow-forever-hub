@@ -1,5 +1,5 @@
 // ==============================================================================
-// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.21.0)
+// Centralized WoW Sync, Addon Manager & Data Hygiene (v1.21.2)
 // • Single source of truth for #appVersionBadge (reads from main.js app:info + module ver)
 // • Dynamically loads modular route-hub, gear-lists & updates-hub CSS/JS
 // • Top-bar 🧩 Addon pill & modal + Clear Item Cache & Re-Resolve button
@@ -10,7 +10,7 @@
 // • Fixes non-Priest spec labels & per-character Alchemy recipe bleed
 // ==============================================================================
 (function () {
-  const HUB_MODULE_VERSION = "1.21.0";
+  const HUB_MODULE_VERSION = "1.21.2";
   let lastAddonStatus = null;
   let lastSyncTimestampMs = 0;
 
@@ -477,7 +477,7 @@
         }
       }
 
-      // C. Ingest persistent Bank Equippable Gear Snapshot from WoWForeverHubSync_Ext.lua (v2.5.0)!
+      // C. Ingest persistent Bank Equippable Gear Snapshot from WoWForeverHubSync_Ext.lua (v2.5.1)!
       if (Array.isArray(data.bankItems) && rec.character) {
         const prevById = new Map();
         (rec.character.bankItems || []).forEach(b => {
@@ -488,9 +488,10 @@
           .map(b => {
             const idNum = Number(b.id);
             const prev = prevById.get(idNum);
+            const incomingName = typeof b.name === "string" ? b.name.trim() : "";
             return {
               id: idNum,
-              name: (prev && prev.name) || "",
+              name: incomingName || (prev && prev.name) || "",
               ilvl: (prev && prev.ilvl) || null,
               stats: (prev && prev.stats) || [],
               equipLoc: b.equipLoc || (prev && prev.equipLoc) || "",
@@ -498,12 +499,16 @@
             };
           });
         rec.character.bankScannedAt = Number(data.bankScannedAt) || Date.now();
-        // Background-resolve names for newly cached bank items
-        const unresolvedBank = rec.character.bankItems.filter(b => !b.name);
+        // Background-resolve missing names/ilvls AND patch BOTH rec.character & active state.character!
+        const unresolvedBank = rec.character.bankItems.filter(b => !b.name || !b.ilvl);
         if (unresolvedBank.length > 0 && window.wowHub && typeof window.wowHub.resolveItems === "function") {
+          const targetCharName = String(rec.character.name || "").toLowerCase();
           window.wowHub.resolveItems(unresolvedBank.map(b => ({ id: b.id, enchantId: b.enchantId || "" }))).then(r => {
-            if (r && r.ok && r.results && rec.character && Array.isArray(rec.character.bankItems)) {
-              rec.character.bankItems.forEach(b => {
+            if (!r || !r.ok || !r.results) return;
+            const applyTo = (arr) => {
+              if (!Array.isArray(arr)) return;
+              arr.forEach(b => {
+                if (!b || !b.id) return;
                 const info = r.results[`${b.id}:${b.enchantId || ""}`] || r.results[String(b.id)];
                 if (info && info.name) {
                   b.name = info.name;
@@ -511,9 +516,16 @@
                   b.stats = info.stats || b.stats;
                 }
               });
-              if (typeof scheduleSave === "function") scheduleSave();
-              if (typeof renderGearListsTab === "function") renderGearListsTab();
+            };
+            applyTo(rec.character && rec.character.bankItems);
+            if (typeof state === "object" && state && state.character && String(state.character.name || "").toLowerCase() === targetCharName) {
+              applyTo(state.character.bankItems);
             }
+            installBankRenderHook();
+      if (typeof renderCharacter === "function") renderCharacter();
+      resolveUnresolvedActiveBankItems();
+            if (typeof renderGearListsTab === "function") renderGearListsTab();
+            if (typeof scheduleSave === "function") scheduleSave();
           }).catch(() => {});
         }
       }
@@ -976,6 +988,103 @@
       if (typeof scheduleSave === "function") {
         scheduleSave();
       }
+    }
+  }
+
+  function escHub(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function renderBankedGearCard() {
+    const bagCard = document.getElementById("bagItemsCard");
+    if (!bagCard || !bagCard.parentElement) return;
+    let bankCard = document.getElementById("bankItemsCard");
+    if (!bankCard) {
+      bankCard = document.createElement("div");
+      bankCard.id = "bankItemsCard";
+      bankCard.className = "card";
+      bankCard.innerHTML = `
+        <div class="card-head">
+          <h2>🏦 Banked Equippable Gear <span class="tag accent" id="bankCountTag">0 items</span></h2>
+          <span id="bankScanMeta" style="font-size:11px;color:var(--muted);"></span>
+        </div>
+        <div class="card-body">
+          <div id="bankItemsList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+      `;
+      bagCard.insertAdjacentElement("afterend", bankCard);
+    }
+
+    const c = (typeof state === "object" && state && state.character) || {};
+    const bankItems = Array.isArray(c.bankItems) ? c.bankItems.filter(b => b && b.id) : [];
+    const cntTag = document.getElementById("bankCountTag");
+    const metaEl = document.getElementById("bankScanMeta");
+    const listEl = document.getElementById("bankItemsList");
+    if (!cntTag || !listEl) return;
+
+    if (!bankItems.length) {
+      cntTag.textContent = "0 synced";
+      if (metaEl) metaEl.textContent = "Open your bank in WoW once with Addon v2.5.1, then /reload";
+      listEl.innerHTML = `<span style="font-size:11.8px;color:var(--muted);">No banked gear cached yet — visit a Banker in-game with <code>WoWForeverHubSync v2.5.1</code>, type <code>/hubext</code> to verify, then <code>/reload</code> or log out.</span>`;
+      return;
+    }
+
+    cntTag.textContent = `${bankItems.length} banked item${bankItems.length === 1 ? "" : "s"}`;
+    if (metaEl) {
+      const ts = Number(c.bankScannedAt) || 0;
+      const ms = ts > 0 && ts < 1e12 ? ts * 1000 : ts;
+      metaEl.textContent = ms ? `Scanned ${formatRelativeOrClock(ms)}` : "Auto-synced from WoW";
+    }
+    listEl.innerHTML = bankItems.map(b => {
+      const id = Number(b.id);
+      const lbl = escHub(b.name || `Item #${id}`);
+      const ilvlStr = b.ilvl ? ` <span style="opacity:.7;font-size:10px;">i${escHub(b.ilvl)}</span>` : "";
+      return `<span class="tag accent" style="padding:4px 8px;"><a class="wow-link" href="https://www.wowhead.com/forever/item=${id}" data-wowhead="item=${id}&domain=forever" onclick="event.preventDefault(); openSite('https://www.wowhead.com/forever/item=${id}')">${lbl}</a>${ilvlStr}</span>`;
+    }).join("");
+    try {
+      if (window.$WowheadPower && typeof window.$WowheadPower.refreshLinks === "function") {
+        window.$WowheadPower.refreshLinks();
+      }
+    } catch (_) {}
+  }
+
+  async function resolveUnresolvedActiveBankItems() {
+    const c = (typeof state === "object" && state && state.character) || {};
+    const bankItems = Array.isArray(c.bankItems) ? c.bankItems : [];
+    const missing = bankItems.filter(b => b && b.id && (!b.name || !b.ilvl));
+    if (!missing.length || !window.wowHub || typeof window.wowHub.resolveItems !== "function") return;
+    try {
+      const res = await window.wowHub.resolveItems(missing.map(b => ({ id: b.id, enchantId: b.enchantId || "" })));
+      if (!res || !res.ok || !res.results) return;
+      let changed = false;
+      bankItems.forEach(b => {
+        if (!b || !b.id) return;
+        const info = res.results[`${b.id}:${b.enchantId || ""}`] || res.results[String(b.id)];
+        if (info && info.name && (!b.name || !b.ilvl)) {
+          b.name = info.name;
+          b.ilvl = info.ilvl || b.ilvl;
+          b.stats = info.stats || b.stats;
+          changed = true;
+        }
+      });
+      if (changed) {
+        renderBankedGearCard();
+        if (typeof renderGearListsTab === "function") renderGearListsTab();
+        if (typeof scheduleSave === "function") scheduleSave();
+      }
+    } catch (_) {}
+  }
+
+  function installBankRenderHook() {
+    if (typeof window.renderCharacter === "function" && !window.renderCharacter._bankCardHooked) {
+      const origRc = window.renderCharacter;
+      const wrappedRc = function () {
+        const out = origRc.apply(this, arguments);
+        renderBankedGearCard();
+        return out;
+      };
+      wrappedRc._bankCardHooked = true;
+      window.renderCharacter = wrappedRc;
     }
   }
 

@@ -1,5 +1,5 @@
 // ==============================================================================
-// Gear Lists & Multi-Source BiS Engine (v1.21.0)
+// Gear Lists & Multi-Source BiS Engine (v1.21.2)
 // • Heavy-hitter live sources: Wowhead, Icy Veins, wowtbc.gg, MythicSim, Zockify, Mobalytics
 // • Scraps stale pre-v1.18.1 hardcoded starter BiS presets (keeps user-made sets!)
 // • Pre-Raid Anti-Downgrade check: detects owned Raid BiS items, 2H OH coverage & higher iLvl
@@ -9,7 +9,7 @@
 // • Strictly uses HTML modals + setViewsSuspended(true/false) — zero native dialogs
 // ==============================================================================
 (function () {
-  const SOURCES_SCHEMA_VERSION = 5;
+  const SOURCES_SCHEMA_VERSION = 6;
 
   const SLOTS = [
     { id: "head", label: "Head", enchantable: true },
@@ -419,8 +419,10 @@
 
       const merged = freshDefaults.map(def => {
         const old = existingById.get(def.id) || existingByUrlPhase.get(`${def.url.toLowerCase()}|${def.phase || "raid"}`);
-        const resetProviders = new Set(["icyveins", "wowtbc", "zockify", "wowhead", "mythicsim", "mobalytics", "classicwowforever", "gsheet"]);
-        const keepOldSnap = old && old.snapshot && !((Number(bucket.sourcesVersion) || 0) < 5 && resetProviders.has(def.provider));
+        const prevVer = Number(bucket.sourcesVersion) || 0;
+        const resetProvidersV5 = new Set(["icyveins", "wowtbc", "zockify", "wowhead", "mythicsim", "mobalytics", "classicwowforever", "gsheet"]);
+        const shouldReset = (prevVer < 5 && resetProvidersV5.has(def.provider)) || (prevVer < 6 && def.provider === "wowhead");
+        const keepOldSnap = old && old.snapshot && !shouldReset;
         if (keepOldSnap) {
           return { ...def, snapshot: old.snapshot, lastFetchedAt: old.lastFetchedAt || 0, remoteCheckStamp: old.remoteCheckStamp || "", hasUpstreamUpdate: !!old.hasUpstreamUpdate };
         }
@@ -1179,7 +1181,7 @@
               <span>— ${escHtml(st.betterOwned.reason)} (skipping Pre-Raid downgrade)</span>
             </div>`
           : "";
-        const altList = entry.candidates.slice(1, 6);
+        const altList = entry.candidates.slice(1, 8);
         const setKey = activeSet && activeSet.id ? activeSet.id : "";
         const isExpanded = isSlotAltsExpanded(setKey, slot.id);
         const primaryHtml = renderCandidatePillHtml(entry.candidates[0], 0, owned, slot.id, isUpstream, entry.candidates.length > 1);

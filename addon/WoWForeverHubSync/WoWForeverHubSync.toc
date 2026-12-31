@@ -2,7 +2,7 @@
 ## Title: WoW Forever Hub Sync
 ## Notes: Auto-syncs gear, enchants, professions, bank gear, cooldowns, gold, Reals, reps, and raid lockouts to WoW Forever Companion Hub.
 ## Author: Stunnashadez
-## Version: 2.5.0
+## Version: 2.5.1
 ## SavedVariables: WoWForeverHubSyncDB, WoWForeverHubSyncExtDB
 
 WoWForeverHubSync.lua

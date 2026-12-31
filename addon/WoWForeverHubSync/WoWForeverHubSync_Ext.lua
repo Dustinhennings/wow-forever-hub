@@ -1,14 +1,17 @@
 -- ============================================================================
--- WoWForeverHubSync_Ext.lua (v2.5.0 — Interface: 16001 / WoW: Forever 1.60.1)
+-- WoWForeverHubSync_Ext.lua (v2.5.1 — Interface: 16001 / WoW: Forever 1.60.1)
 -- Modular extension loaded after WoWForeverHubSync.lua without modifying it:
 --   • Live Profession Skill Ranks (GetProfessions / GetProfessionInfo +
 --     C_TradeSkillUI fallback — never calls removed Classic GetSkillLineInfo!)
---   • Persistent Bank Equippable Gear Snapshot (BANKFRAME_OPENED / C_Container)
+--   • Persistent Bank Equippable Gear Snapshot supporting BOTH WoW: Forever
+--     Character Bank Tabs (C_Bank + PLAYER_INTERACTION_MANAGER_FRAME_SHOW)
+--     AND Classic Bank bags (BANK_CONTAINER + bank bag slots)
+--   • Extracts item names synchronously from hyperlinks ([Item Name])
 --   • Combat-safe (InCombatLockdown + pcall everywhere)
 --   • Separate SavedVariables table (WoWForeverHubSyncExtDB) serialized as JSON
 -- ============================================================================
 
-local EXT_VERSION = "2.5.0"
+local EXT_VERSION = "2.5.1"
 
 local PRIMARY_PROF_NAMES = {
   ["alchemy"] = true,
@@ -142,7 +145,6 @@ local function scanProfessionRanks(entry)
   if InCombatLockdown and InCombatLockdown() then return false end
   local byLow = {}
 
-  -- Keep existing professions if API returns nothing temporarily (e.g. zoning)
   if type(entry.professions) == "table" then
     for _, p in ipairs(entry.professions) do
       if type(p) == "table" and type(p.name) == "string" then
@@ -153,7 +155,6 @@ local function scanProfessionRanks(entry)
 
   local foundAny = false
 
-  -- Path 1: Mainline / Forever 12.1 GetProfessions() + GetProfessionInfo()
   if GetProfessions and GetProfessionInfo then
     local ok, p1, p2, p3, p4, p5, p6 = pcall(GetProfessions)
     if ok then
@@ -177,7 +178,6 @@ local function scanProfessionRanks(entry)
     end
   end
 
-  -- Path 2: C_TradeSkillUI.GetAllProfessionTradeSkillLines (catches Forever/secondary edges)
   if C_TradeSkillUI and C_TradeSkillUI.GetAllProfessionTradeSkillLines and C_TradeSkillUI.GetProfessionInfoBySkillLineID then
     local okL, lineIds = pcall(C_TradeSkillUI.GetAllProfessionTradeSkillLines)
     if okL and type(lineIds) == "table" then
@@ -195,7 +195,6 @@ local function scanProfessionRanks(entry)
     end
   end
 
-  -- Path 3: Active open crafting window (instant 299 -> 300 skill-up capture!)
   if C_TradeSkillUI and C_TradeSkillUI.GetBaseProfessionInfo then
     local okB, binfo = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
     if okB and type(binfo) == "table" and type(binfo.professionName) == "string" and binfo.professionName ~= "" then
@@ -246,6 +245,24 @@ local function parseEnchantFromLink(link)
   return num > 0 and num or 0
 end
 
+local function parseNameFromLink(link, itemId)
+  if type(link) == "string" then
+    local bracketed = link:match("%[(.-)%]")
+    if bracketed and bracketed ~= "" then return bracketed end
+  end
+  if itemId and itemId > 0 then
+    if C_Item and C_Item.GetItemNameByID then
+      local ok, nm = pcall(C_Item.GetItemNameByID, itemId)
+      if ok and type(nm) == "string" and nm ~= "" then return nm end
+    end
+    if GetItemInfo then
+      local ok, nm = pcall(GetItemInfo, itemId)
+      if ok and type(nm) == "string" and nm ~= "" then return nm end
+    end
+  end
+  return ""
+end
+
 local function collectBankBagIds()
   local ids = {}
   local seen = {}
@@ -256,20 +273,43 @@ local function collectBankBagIds()
     end
   end
 
-  if Enum and Enum.BagIndex then
-    if type(Enum.BagIndex.Bank) == "number" then add(Enum.BagIndex.Bank) end
-    for i = 1, 7 do
-      local k = "BankBag_" .. i
-      if type(Enum.BagIndex[k]) == "number" then add(Enum.BagIndex[k]) end
+  -- 1. Authoritative Retail / WoW: Forever 16001 Character Bank Tabs (C_Bank)
+  if C_Bank then
+    local charBankType = (Enum and Enum.BankType and Enum.BankType.Character) or 0
+    if C_Bank.FetchPurchasedBankTabIDs then
+      local okIds, tabIds = pcall(C_Bank.FetchPurchasedBankTabIDs, charBankType)
+      if okIds and type(tabIds) == "table" then
+        for _, tid in ipairs(tabIds) do
+          add(tid)
+        end
+      end
     end
-    for i = 1, 6 do
-      local k = "CharacterBankTab_" .. i
-      if type(Enum.BagIndex[k]) == "number" then add(Enum.BagIndex[k]) end
+    if C_Bank.FetchPurchasedBankTabData then
+      local okData, tabData = pcall(C_Bank.FetchPurchasedBankTabData, charBankType)
+      if okData and type(tabData) == "table" then
+        for _, tab in ipairs(tabData) do
+          if type(tab) == "table" and type(tab.ID) == "number" then
+            add(tab.ID)
+          end
+        end
+      end
     end
   end
 
-  -- Safe Classic / fallback indices
-  add(-1)
+  -- 2. Dynamic Enum.BagIndex scan (handles CharacterBankTab_1..6, Characterbanktab_1..6, Bank, BankBag_1..7)
+  if Enum and Enum.BagIndex then
+    for k, val in pairs(Enum.BagIndex) do
+      if type(k) == "string" and type(val) == "number" then
+        local low = k:lower()
+        if low:find("bank") and not low:find("account") and not low:find("warband") then
+          add(val)
+        end
+      end
+    end
+  end
+
+  -- 3. Classic Bank fallback (BANK_CONTAINER = -1 and bank bag slots 5..11 or 6..12)
+  add(BANK_CONTAINER or -1)
   local firstBankBag = (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4) + 1
   local numBankBags = NUM_BANKBAGSLOTS or 7
   for i = firstBankBag, firstBankBag + numBankBags - 1 do
@@ -279,28 +319,53 @@ local function collectBankBagIds()
 end
 
 local bankIsOpen = false
+local lastBankBagsScanned = 0
+local lastBankSlotsScanned = 0
 
-local function scanBankGear(entry)
-  if not bankIsOpen then return false end
+local function isBankCurrentlyOpen()
+  if bankIsOpen then return true end
+  if BankFrame and BankFrame.IsShown then
+    local ok, shown = pcall(BankFrame.IsShown, BankFrame)
+    if ok and shown then return true end
+  end
+  if C_PlayerInteractionManager and C_PlayerInteractionManager.IsInteractingWithNpcOfType then
+    local bankerType = (Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker) or 8
+    local ok, interacting = pcall(C_PlayerInteractionManager.IsInteractingWithNpcOfType, bankerType)
+    if ok and interacting then return true end
+  end
+  return false
+end
+
+local function scanBankGear(entry, forceProbe)
+  if not forceProbe and not isBankCurrentlyOpen() then return false end
   if InCombatLockdown and InCombatLockdown() then return false end
   if not (C_Container and C_Container.GetContainerNumSlots) then return false end
 
   local found = {}
   local seenItem = {}
   local totalSlotsSeen = 0
+  local nonEmptyBags = 0
 
   for _, bagId in ipairs(collectBankBagIds()) do
     local okN, numSlots = pcall(C_Container.GetContainerNumSlots, bagId)
     if okN and type(numSlots) == "number" and numSlots > 0 then
+      nonEmptyBags = nonEmptyBags + 1
       totalSlotsSeen = totalSlotsSeen + numSlots
       for slot = 1, numSlots do
         local itemId = 0
         local itemLink = nil
-        if C_Container.GetContainerItemID then
+        if C_Container.GetContainerItemInfo then
+          local okInfo, info = pcall(C_Container.GetContainerItemInfo, bagId, slot)
+          if okInfo and type(info) == "table" then
+            if type(info.itemID) == "number" then itemId = info.itemID end
+            if type(info.hyperlink) == "string" then itemLink = info.hyperlink end
+          end
+        end
+        if itemId == 0 and C_Container.GetContainerItemID then
           local okId, rawId = pcall(C_Container.GetContainerItemID, bagId, slot)
           if okId and type(rawId) == "number" then itemId = rawId end
         end
-        if C_Container.GetContainerItemLink then
+        if not itemLink and C_Container.GetContainerItemLink then
           local okLk, rawLk = pcall(C_Container.GetContainerItemLink, bagId, slot)
           if okLk and type(rawLk) == "string" then itemLink = rawLk end
         end
@@ -312,11 +377,13 @@ local function scanBankGear(entry)
           local equippable, equipLoc = isEquippableItem(itemId)
           if equippable then
             local enchId = parseEnchantFromLink(itemLink)
+            local itemName = parseNameFromLink(itemLink, itemId)
             local dedupeKey = tostring(itemId) .. ":" .. tostring(enchId)
             if not seenItem[dedupeKey] then
               seenItem[dedupeKey] = true
               found[#found + 1] = {
                 id = itemId,
+                name = itemName,
                 equipLoc = equipLoc,
                 enchant = enchId,
               }
@@ -327,8 +394,9 @@ local function scanBankGear(entry)
     end
   end
 
-  -- Only commit if the bank actually reported slots (prevents blank wipe during close/teardown)
   if totalSlotsSeen > 0 then
+    lastBankBagsScanned = nonEmptyBags
+    lastBankSlotsScanned = totalSlotsSeen
     entry.bankItems = found
     entry.bankScannedAt = time()
     return true
@@ -347,11 +415,11 @@ local function flushExtJson()
   WoWForeverHubSyncExtDB.json = encodeJsonValue(payload)
 end
 
-local function runExtScan(includeBank)
+local function runExtScan(includeBank, forceProbe)
   local entry = ensureExtCharEntry()
   scanProfessionRanks(entry)
-  if includeBank and bankIsOpen then
-    scanBankGear(entry)
+  if includeBank and (forceProbe or isBankCurrentlyOpen()) then
+    scanBankGear(entry, forceProbe)
   end
   flushExtJson()
   return entry
@@ -372,29 +440,63 @@ safeRegister("TRADE_SKILL_DATA_SOURCE_CHANGED")
 safeRegister("BANKFRAME_OPENED")
 safeRegister("BANKFRAME_CLOSED")
 safeRegister("PLAYERBANKSLOTS_CHANGED")
+safeRegister("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+safeRegister("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
+safeRegister("BAG_UPDATE_DELAYED")
+safeRegister("BANK_TABS_CHANGED")
+safeRegister("BANK_TAB_SETTINGS_UPDATED")
 safeRegister("PLAYER_LOGOUT")
 
 local lastBankScan = 0
 
-extFrame:SetScript("OnEvent", function(_self, event)
+local function onBankOpened()
+  bankIsOpen = true
+  lastBankScan = time()
+  runExtScan(true, true)
+  -- Delayed rescan 0.5s later in case C_Bank Character Bank Tabs hydrate asynchronously
+  if C_Timer and C_Timer.After then
+    C_Timer.After(0.5, function()
+      if isBankCurrentlyOpen() then
+        runExtScan(true, true)
+      end
+    end)
+  end
+end
+
+local function onBankClosed()
+  if bankIsOpen then
+    runExtScan(true, true)
+  end
+  bankIsOpen = false
+end
+
+local function isBankerInteraction(interactionType)
+  local bankerEnum = (Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker) or 8
+  return interactionType == bankerEnum
+end
+
+extFrame:SetScript("OnEvent", function(_self, event, arg1)
   if event == "BANKFRAME_OPENED" then
-    bankIsOpen = true
-    runExtScan(true)
-    lastBankScan = time()
+    onBankOpened()
   elseif event == "BANKFRAME_CLOSED" then
-    if bankIsOpen then
-      runExtScan(true)
+    onBankClosed()
+  elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
+    if isBankerInteraction(arg1) then
+      onBankOpened()
     end
-    bankIsOpen = false
-  elseif event == "PLAYERBANKSLOTS_CHANGED" then
-    if bankIsOpen and (time() - lastBankScan >= 1) then
+  elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+    if isBankerInteraction(arg1) then
+      onBankClosed()
+    end
+  elseif event == "PLAYERBANKSLOTS_CHANGED" or event == "BAG_UPDATE_DELAYED" or event == "BANK_TABS_CHANGED" or event == "BANK_TAB_SETTINGS_UPDATED" then
+    if isBankCurrentlyOpen() and (time() - lastBankScan >= 1) then
       lastBankScan = time()
-      runExtScan(true)
+      runExtScan(true, true)
     end
   elseif event == "PLAYER_LOGOUT" then
-    runExtScan(false)
+    runExtScan(false, false)
   else
-    runExtScan(false)
+    runExtScan(false, false)
   end
 end)
 
@@ -402,15 +504,32 @@ end)
 SLASH_WOWHUBEXT1 = "/hubext"
 SlashCmdList["WOWHUBEXT"] = function(msg)
   local cmd = tostring(msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-  local entry = runExtScan(bankIsOpen)
+  local openNow = isBankCurrentlyOpen()
+  local entry = runExtScan(openNow or cmd == "scan", openNow or cmd == "scan")
   local profParts = {}
   for _, p in ipairs(entry.professions or {}) do
     local tag = p.primary and "" or " (Sec)"
     profParts[#profParts + 1] = string.format("%s %d/%d%s", p.name, p.rank, p.maxRank, tag)
   end
   local profLine = (#profParts > 0) and table.concat(profParts, ", ") or "none detected yet"
-  local bankCount = #(entry.bankItems or {})
+  local bankItems = entry.bankItems or {}
+  local bankCount = #bankItems
   local prefix = "|cff38bdf8[WoWHubSync v" .. EXT_VERSION .. "]|r "
   DEFAULT_CHAT_FRAME:AddMessage(prefix .. "Professions: " .. profLine)
-  DEFAULT_CHAT_FRAME:AddMessage(prefix .. "Cached Bank Gear: " .. tostring(bankCount) .. " equippable item(s)" .. (cmd == "scan" and " (rescanned)" or ""))
+  local bankExtra = ""
+  if lastBankSlotsScanned > 0 then
+    bankExtra = string.format(" (scanned %d tab/bag(s), %d slots)", lastBankBagsScanned, lastBankSlotsScanned)
+  elseif bankCount == 0 and not openNow then
+    bankExtra = " — open your Bank once, then /reload"
+  end
+  DEFAULT_CHAT_FRAME:AddMessage(prefix .. "Cached Bank Gear: " .. tostring(bankCount) .. " equippable item(s)" .. bankExtra)
+  if bankCount > 0 then
+    local sample = {}
+    for i = 1, math.min(5, bankCount) do
+      local it = bankItems[i]
+      sample[#sample + 1] = (it.name and it.name ~= "") and it.name or ("#" .. tostring(it.id))
+    end
+    local more = bankCount > 5 and (" +" .. tostring(bankCount - 5) .. " more") or ""
+    DEFAULT_CHAT_FRAME:AddMessage(prefix .. "Bank Sample: " .. table.concat(sample, ", ") .. more)
+  end
 end
