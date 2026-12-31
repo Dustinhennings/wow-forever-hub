@@ -17,7 +17,7 @@ const https = require("https");
 const { execFile } = require("child_process");
 const wclApi = require("./wcl-api");
 
-const APP_VERSION = "1.22.3";
+const APP_VERSION = "1.23.0";
 const APP_DIR = __dirname;
 const SAVE_FILE = path.join(APP_DIR, "save.json");
 const BACKUP_FILE = path.join(APP_DIR, "save.bak.json");
@@ -3370,6 +3370,200 @@ async function fetchBisSourceData(opts = {}) {
   }
 }
 
+
+// ==============================================================================
+// Wowhead Live DOM & Markup Inspector (v1.23.0 — Zero-Guesswork Diagnostic)
+// Captures exact headings, tables, tabs/togglers, WH.Markup BBCode snippets,
+// and exact ancestor paths around key items so Wowhead parsing is deterministic!
+// ==============================================================================
+async function inspectWowheadPageStructure(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!/^https?:\/\/.*wowhead\.com/i.test(url)) {
+    return { ok: false, error: "Please pass a valid Wowhead guide URL." };
+  }
+  let win = null;
+  let timer = null;
+  try {
+    win = new BrowserWindow({
+      show: false,
+      width: 1360,
+      height: 940,
+      webPreferences: {
+        partition: SESSION_PARTITION,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false
+      }
+    });
+    win.webContents.setAudioMuted(true);
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      let finishWaitTimer = null;
+      const done = (fn, val) => {
+        if (settled) return;
+        settled = true;
+        if (finishWaitTimer) clearTimeout(finishWaitTimer);
+        fn(val);
+      };
+      timer = setTimeout(() => done(resolve, true), 16000);
+      win.webContents.once("dom-ready", () => {
+        finishWaitTimer = setTimeout(() => done(resolve, true), 4500);
+      });
+      win.webContents.once("did-finish-load", () => {
+        if (finishWaitTimer) clearTimeout(finishWaitTimer);
+        setTimeout(() => done(resolve, true), 1500);
+      });
+      win.webContents.on("did-fail-load", (_e, code, desc, _failedUrl, isMainFrame) => {
+        if (!isMainFrame || code === -3 || code === -20) return;
+        done(reject, new Error(`Load failed (${code}): ${desc || ""}`));
+      });
+      win.loadURL(url).catch(err => {
+        const msg = String((err && err.message) || err);
+        if (/ERR_ABORTED|ERR_BLOCKED_BY_CLIENT|-3|-20/i.test(msg)) return;
+        done(reject, err);
+      });
+    });
+
+    if (win.isDestroyed()) throw new Error("Inspector window closed");
+
+    const report = await win.webContents.executeJavaScript(`(() => {
+      const root = document.querySelector('#guide-body, .guide-body, main, article') || document.body;
+      const txt = (el) => (el ? String(el.textContent || '').replace(/\\s+/g, ' ').trim() : '');
+      const describeEl = (el) => {
+        if (!el || !el.tagName) return '';
+        let s = el.tagName.toLowerCase();
+        if (el.id) s += '#' + el.id;
+        const cls = typeof el.className === 'string' ? el.className.trim().split(/\\s+/).slice(0, 3).join('.') : '';
+        if (cls) s += '.' + cls;
+        return s;
+      };
+      const ancestorPath = (el) => {
+        const p = [];
+        let c = el;
+        for (let i = 0; i < 8 && c && c !== document.body; i++) {
+          p.unshift(describeEl(c));
+          c = c.parentElement;
+        }
+        return p.join(' > ');
+      };
+
+      // 1. Check for raw WH.Markup.printHtml BBCode inside <script> tags
+      let bbcodeHit = null;
+      for (const sc of document.querySelectorAll('script')) {
+        const s = sc.textContent || '';
+        if (s.includes('WH.Markup.printHtml') || s.includes('[table') || s.includes('[tabs')) {
+          const idxHead = s.search(/Head|Helm|Halo of Conviction|Headdress of Enduring Faith/i);
+          bbcodeHit = {
+            totalLen: s.length,
+            hasPrintHtml: s.includes('WH.Markup.printHtml'),
+            hasTabsTag: s.includes('[tabs'),
+            hasTogglerTag: s.includes('[toggler'),
+            hasTableTag: s.includes('[table'),
+            headSnippet: idxHead >= 0 ? s.slice(Math.max(0, idxHead - 250), idxHead + 1800) : s.slice(0, 1600)
+          };
+          break;
+        }
+      }
+
+      // 2. Headings outline
+      const headings = [...root.querySelectorAll('h1, h2, h3, h4')].slice(0, 60).map(h => ({
+        tag: h.tagName,
+        text: txt(h).slice(0, 90),
+        parent: describeEl(h.parentElement)
+      }));
+
+      // 3. Tabs / Tablists / Togglers
+      const tabWidgets = [...root.querySelectorAll('ul.tabs, [role="tablist"], .tabs, .markup-tabs-header, [class*="tab"]')].filter(el => el.children.length >= 2 && el.children.length <= 25).slice(0, 15).map(el => ({
+        el: describeEl(el),
+        nextSib: describeEl(el.nextElementSibling),
+        labels: [...el.children].slice(0, 18).map(c => txt(c).slice(0, 35))
+      }));
+
+      const togglers = [...root.querySelectorAll('a.toggler, [data-toggle], [data-markup-toggler], .guide-toggler, details > summary, [class*="toggl"]')].slice(0, 25).map(el => ({
+        el: describeEl(el),
+        text: txt(el).slice(0, 70),
+        dataToggle: el.getAttribute('data-toggle') || el.getAttribute('data-markup-toggler') || '',
+        nextSib: describeEl(el.nextElementSibling)
+      }));
+
+      // 4. All tables inside root
+      const tables = [...root.querySelectorAll('table')].slice(0, 30).map((tbl, i) => {
+        const rows = [...tbl.querySelectorAll('tr')];
+        const sampleRows = rows.slice(0, 4).map(tr => {
+          const cells = [...tr.querySelectorAll('th, td')].map(c => {
+            const links = [...c.querySelectorAll('a[href*="item="], a[data-wowhead*="item="]')].map(a => {
+              const h = a.getAttribute('href') || a.getAttribute('data-wowhead') || '';
+              const m = h.match(/item=(\\d+)/);
+              return (txt(a) || '(empty)') + (m ? '#' + m[1] : '');
+            });
+            return txt(c).slice(0, 45) + (links.length ? ' [' + links.slice(0, 2).join(', ') + ']' : '');
+          });
+          return cells.join(' | ');
+        });
+        return {
+          idx: i,
+          el: describeEl(tbl),
+          path: ancestorPath(tbl),
+          visible: tbl.offsetParent !== null,
+          rowCount: rows.length,
+          sampleRows
+        };
+      });
+
+      // 5. Find exact DOM location of key Head items & any links on the page
+      const allItemLinks = [...root.querySelectorAll('a[href*="item="], a[data-wowhead*="item="]')];
+      const probeNames = ['halo of conviction', 'headdress of enduring faith', 'virtuous crown', 'hood of twisted renewal', 'circlet of preserved moments'];
+      const probeHits = [];
+      for (const a of allItemLinks) {
+        const nm = txt(a).toLowerCase();
+        const href = (a.getAttribute('href') || '') + ' ' + (a.getAttribute('data-wowhead') || '');
+        if (probeNames.some(p => nm.includes(p) || href.toLowerCase().includes(p.replace(/\\s+/g, '-')))) {
+          const row = a.closest('tr, li, p, div');
+          probeHits.push({
+            text: txt(a).slice(0, 50),
+            href: href.slice(0, 110),
+            visible: a.offsetParent !== null,
+            path: ancestorPath(a),
+            rowText: row ? txt(row).slice(0, 140) : ''
+          });
+          if (probeHits.length >= 16) break;
+        }
+      }
+
+      // 6. Check for related guide links (e.g., separate Pre-Raid URL or slot sub-pages!)
+      const guideLinks = [...document.querySelectorAll('a[href*="/forever/guide/"]')].map(a => ({
+        text: txt(a).slice(0, 60),
+        href: a.getAttribute('href') || ''
+      })).filter((v, idx, arr) => v.text && arr.findIndex(x => x.href === v.href) === idx).slice(0, 20);
+
+      return {
+        url: location.href,
+        title: document.title || '',
+        rootEl: describeEl(root),
+        totalItemLinks: allItemLinks.length,
+        bbcodeHit,
+        headings,
+        tabWidgets,
+        togglers,
+        tables,
+        probeHits,
+        guideLinks
+      };
+    })()`);
+
+    return { ok: true, report };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (win && !win.isDestroyed()) {
+      try { win.destroy(); } catch (_) {}
+    }
+  }
+}
+
 async function checkTrackedBisSources(sourcesList) {
   const list = Array.isArray(sourcesList) ? sourcesList.slice(0, 12) : [];
   const results = [];
@@ -4415,6 +4609,7 @@ ipcMain.handle("raid:guides-status", () => getRaidGuidesStatus());
 // Multi-Source BiS Fetcher & Watcher IPC (v1.18.0)
 ipcMain.handle("bis:fetch-source", (_e, opts) => fetchBisSourceData(opts || {}));
 ipcMain.handle("bis:check-sources", (_e, sources) => checkTrackedBisSources(sources || []));
+ipcMain.handle("bis:inspect-wowhead", (_e, url) => inspectWowheadPageStructure(url));
 
 // Automated Offscreen MythicSim Runner IPC (v1.19.0)
 ipcMain.handle("sim:run-mythicsim", (_e, opts) => runMythicSimAutoWindow(opts || {}));

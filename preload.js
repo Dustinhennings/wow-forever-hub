@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld("wowHub", {
   // Multi-Source BiS Fetcher & Watcher (v1.18.0)
   fetchBisSource: (opts) => ipcRenderer.invoke("bis:fetch-source", opts || {}),
   checkBisSources: (sources) => ipcRenderer.invoke("bis:check-sources", sources || []),
+  inspectWowheadPage: (url) => ipcRenderer.invoke("bis:inspect-wowhead", url),
 
   // In-App Auto-Sim Runner (v1.19.0)
   runMythicSimAuto: (opts) => ipcRenderer.invoke("sim:run-mythicsim", opts || {}),
